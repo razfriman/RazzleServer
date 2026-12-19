@@ -4,7 +4,6 @@ import { Social } from './social.ts';
 import type { Instance } from './instance.ts';
 import type { Item } from './character.ts';
 import { Writer, type Point } from '../protocol/packet.ts';
-import { Broadcast } from '../protocol/transport.ts';
 import { Out } from '../protocol/opcodes.ts';
 import { permanent, remote, type Body } from '../protocol/character.ts';
 import { point, type Data, type Spawn, type MapInfo, type MobInfo } from './data.ts';
@@ -161,8 +160,8 @@ export class Field {
     for (const s of info.SpawnPoints) this.spawn(s);
   }
   broadcast(w: Writer, except?: Player) {
-    const shared = this.players.size > (except ? 2 : 1) ? new Broadcast(w) : w;
-    for (const player of this.players.values()) if (player !== except) player.send(shared);
+    // Packets are read, never changed, so every player can share one.
+    for (const player of this.players.values()) if (player !== except) player.send(w);
   }
   join(p: Player) {
     for (const other of this.players.values()) {

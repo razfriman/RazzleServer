@@ -117,19 +117,6 @@ export function enter(c: Character, data: Data, channel: number, sequence: numbe
   const seeds = randomBytes(12);
   return characterData(w.bytes(seeds).bytes(seeds.subarray(8)), c, data).zeros(48);
 }
-export function shopPackets(c: Character, data: Data) {
-  const w = characterData(new Writer(Out.SetFieldCashShop, 1536), c, data, true)
-    .bool(true)
-    .string(c.name)
-    .i16(0);
-  for (let category = 1; category <= 8; category++) {
-    for (let i = 0; i < 10; i++)
-      w.i32(category)
-        .i32(i < 5 ? 0 : 1)
-        .i32(0);
-  }
-  return [w.i16(0).zeros(72)];
-}
 
 export interface Body {
   position: Point;

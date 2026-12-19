@@ -12,7 +12,7 @@ test('live settings validate, apply at once and save only what changed', (t) => 
   const file = join(dir, 'appsettings.json');
   const original = {
     RazzleServerConfig: {
-      LoginPort: 9000,
+      WebPort: 9000,
       Worlds: [{ Id: 0, Name: 'Tespia', Channels: 2, ExperienceRate: 10 }],
     },
   };
@@ -42,7 +42,7 @@ test('live settings validate, apply at once and save only what changed', (t) => 
     [2.5, 1, false, 'Hello'],
   );
   const saved = JSON.parse(readFileSync(file, 'utf8')).RazzleServerConfig;
-  assert.equal(saved.LoginPort, 9000);
+  assert.equal(saved.WebPort, 9000);
   assert.equal(saved.EnableAutoRegister, false);
   assert.deepEqual(saved.Worlds[0], {
     Id: 0,

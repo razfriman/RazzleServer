@@ -14,6 +14,8 @@ import { boatStatus } from './travel.ts';
 
 type Handler = (p: Player, r: Reader) => void;
 type Opcode = (typeof In)[keyof typeof In];
+// Sign-in, channel and Cash Shop requests from the original client. The
+// browser server signs players in itself, so these have no game route.
 export const sessionOpcodes = [
   In.Login,
   In.SelectChannel,

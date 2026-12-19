@@ -3,14 +3,13 @@ services:
     build: .
     init: true
     restart: unless-stopped
-    environment:
-      RAZZLE_ADVERTISE: '127.0.0.1'
     ports:
-      - '127.0.0.1:8484:8484'
-      - '127.0.0.1:7575-7577:7575-7577'
-      - '127.0.0.1:8787:8787'
+      - '127.0.0.1:3000:3000'
     volumes:
       - saves:/srv/razzle/Data/DB
       - ./Data/appsettings.json:/srv/razzle/Data/appsettings.json:ro
+      # The original client's Data.wz supplies art, sound and ladders. It is
+      # not part of this repository; see the README.
+      - ./Data/WZ:/srv/razzle/Data/WZ:ro
 volumes:
   saves:

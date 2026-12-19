@@ -1,11 +1,11 @@
-# v40b coverage
+# Feature coverage
 
-The automated suite exercises the server with TypeScript protocol clients and direct game fixtures. Graphical v40b compatibility remains unverified. See [playtest operations](operations.md) for diagnostics and recovery.
+The automated suite exercises the game through direct fixtures and real browser connections over WebSockets. See [playtest operations](operations.md) for diagnostics and recovery.
 
 | Area | Implemented | Remaining limitations |
 | --- | --- | --- |
-| Transport | v40b handshake, IV rotation, fragmented and coalesced frames, shared broadcasts, backpressure, liveness and shutdown | Version 40.1 only. Packet layouts need client validation |
-| Login | Account registration, duplicate session prevention, world and channel selection, character creation and deletion, single-use transfers | No EF Core import or birthday verification |
+| Connections | WebSocket sign-in, same-origin checks, schema-checked commands, rate limits, slow-reader cutoff, liveness pings and 30 Hz snapshots | Plain HTTP; use a reverse proxy for HTTPS |
+| Login | Account registration and guest saves, one connection per account, channel selection, character creation with the client's looks and dice | Plays the first configured world only. No EF Core import |
 | Fields | 621 maps, portals, four scheduled ship routes, hazards, respawns, loot, events and private instances | Some scripted transitions and map restrictions are approximate. Portal `top00` in map 800020000 leads to absent map 800020100 and is blocked |
 | Progression | Level 200 cap, AP, SP, four job families, optional advancement trials, 72 custom quests, Kerning party quest | The supplied quest cache is empty. Stories, objectives and rewards are server-authored. Original quest journal rendering is unverified |
 | Combat | Melee, ranged and magic attacks, ammo, equipment and defense bounds, timed effects, healing, party bonuses, summons, doors, shared EXP, death and revival | Movement and hit rolls depend on client reports. Skill effects, prerequisites, monster AI, status packets, bosses and formulas are partial |
@@ -13,7 +13,7 @@ The automated suite exercises the server with TypeScript protocol clients and di
 | Economy | Equipment requirements, upgrade rolls, item instances, potions, drops, trades, player shops and shared storage | 204 scroll rules. Some equipment, pet gear and stock rules are unsupported |
 | Shop | Account points, local products, wishlist, locker deposit and withdrawal, gifts via command, expiring pets | Seven local products use server IDs. No original commodity catalog, real payments or coupon redemption |
 | Social | Chat, whispers, reports, buddy requests and presence, fame limits, parties across channels, messenger rooms | Parties and rooms last for the session. No guild system or complete minigame collection |
-| Operations | Validated settings, local CLI, SQLite WAL and verified backups, counters, Docker Compose, CI, benchmarks and TCP tests | Single process. No distributed world coordination or production capacity guarantee |
+| Operations | Validated settings, local CLI, SQLite WAL and verified backups, counters, Docker Compose, CI, benchmarks and WebSocket load tests | Single process. No distributed world coordination or production capacity guarantee |
 
 ## Playtest routes
 
@@ -24,19 +24,18 @@ The automated suite exercises the server with TypeScript protocol clients and di
 - Use `!catalog` and `!points` to check products and balances. `!exchange 5` spends 5,000 mesos for five points. `!buy 1` purchases product 1. `!gift 1 Name` sends that product to another character's account. `!claim 1` withdraws the first item in the locker. Commands use the configured `CommandIndicator`.
 - Administrators can start a three-minute coconut event using `!coconut` on maps 109080000–109080002 and cancel it with `!reset`. For the Zakum encounter, a level 50 or higher character can activate the altar three times on map 280030000.
 
-## Client acceptance checklist
+## Browser playtest checklist
 
-Use a disposable database and record the client build, channel and map for each check. Avoid capturing credentials.
+Use a disposable database. Avoid capturing credentials.
 
-- [ ] Submit a new login twice, select a channel and create a character. Confirm equipped items and stats render correctly in the roster and starting field.
+- [ ] Sign in, create a character and roll its stats. Confirm the look and stats match on the character screen and in the starting field.
 - [ ] Open the guide, accept supplies, cancel a menu and reopen it. Check there is no duplicate reward.
-- [ ] Travel to the training grounds. Walk, jump, attack a moving monster, pick up mesos and items, use a potion and spend AP.
-- [ ] Cross a portal, change channel, disconnect and log back in. Confirm the map, equipment, experience and balances persist.
-- [ ] Join with a second account. Check appearance, movement, attacks, chat and monster control after the first player leaves.
-- [ ] Buy, sell, deposit and withdraw items. Confirm a cancelled trade leaves both inventories intact.
+- [ ] Travel to the training grounds. Walk, jump, climb, attack a moving monster, pick up mesos and items, use a potion from a hotkey and spend AP.
+- [ ] Cross a portal, sign out and back in. Confirm the map, equipment, experience and mesos persist.
+- [ ] Join with a second account. Check appearance, movement, attacks, chat and that monsters keep moving after the first player leaves.
+- [ ] Buy and sell at a shop, and store and take back items and mesos at storage.
 - [ ] Advance a job and test an attack and a timed buff. Verify death and revival.
-- [ ] Visit the shop and return to the same channel.
-- [ ] Accept and complete a quest. Check progress after reconnecting and try a turn-in with a full inventory.
-- [ ] Invite buddies and party members, switch channels and test party chat and HP updates. Run Kerning with two parties on the same channel and verify isolation.
-- [ ] Test ticket refunds, ship arrival, scroll success and failure, summon expiry, a pet, a gift and locker withdrawal.
-- [ ] Exercise each boss phase, verify reactor updates and collect any packet or rendering mismatches with the client build and reproduction steps.
+- [ ] Accept and complete a quest. Check progress after signing back in and try a turn-in with a full inventory.
+- [ ] As an administrator, spawn monsters, give items, warp and change a rate; check other players see the rate notice.
+
+Parties, buddies, trades, player shops, the messenger, pets and the Cash Shop exist in the game logic, and some have chat commands, but the browser has no windows for them yet.

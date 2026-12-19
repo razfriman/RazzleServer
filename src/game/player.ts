@@ -6,7 +6,6 @@ import { type Instance, privateMap } from './instance.ts';
 import { specialNpc, recoverTrip, tickTravel } from './travel.ts';
 import { questScript, showQuests } from './quests.ts';
 import { dispatch } from './handlers.ts';
-import type { Outgoing } from '../protocol/transport.ts';
 import type { Config } from '../config.ts';
 import type { Store } from '../server/store.ts';
 import { Reader, Writer } from '../protocol/packet.ts';
@@ -33,7 +32,7 @@ interface Dependencies {
   store: Store;
   character: Character;
   admin: boolean;
-  send: (packet: Outgoing) => void;
+  send: (packet: Writer) => void;
   announce?: (packet: Writer) => void;
   lookup: (name: string) => Player | undefined;
 }

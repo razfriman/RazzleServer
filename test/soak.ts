@@ -1,10 +1,11 @@
+// Keep a crowd of browser players walking and chatting for a while and check
+// nothing fails or falls behind. Usage: node test/soak.ts [players] [seconds]
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { settings } from '../src/config.ts';
+import { startBrowser } from '../src/browser/host.ts';
 import { Runtime } from '../src/server/runtime.ts';
-import { Client } from './client.ts';
-import { In, Out } from '../src/protocol/opcodes.ts';
-import { Writer } from '../src/protocol/packet.ts';
+import { player } from './web.ts';
 
 const count = Number(process.argv[2] ?? 16),
   seconds = Number(process.argv[3] ?? 60);
@@ -17,44 +18,29 @@ if (
   seconds > 86400
 )
   throw Error('Expected 2–100 players and 1–86400 seconds');
-const server = await new Runtime(
+const server = new Runtime(
   settings.parse({ Database: ':memory:', Worlds: [{ Id: 0, Name: 'Tespia', Channels: 1 }] }),
-).start(true);
-const clients: Client[] = [],
-  ids: number[] = [];
+).start();
+const web = await startBrowser(server, 0);
+const players: Awaited<ReturnType<typeof player>>[] = [];
 try {
-  for (let i = 0; i < count; i++) {
-    const login = await Client.open(server.endpoints[0]!.port);
-    try {
-      const name = 'Soak' + i;
-      await login.register(name);
-      const id = await login.create(name),
-        client = await Client.open(await login.select(id));
-      clients.push(client);
-      ids.push(id);
-      await client.load(id);
-    } finally {
-      login.close();
-    }
-  }
+  for (let i = 0; i < count; i++)
+    players.push(await player(web.port, 'Soak' + i, true, (seconds + 120) * 1000));
   const start = performance.now(),
     sample: number[] = [];
   let round = 0,
     next = 10000;
   while (performance.now() - start < seconds * 1000) {
     const time = performance.now(),
-      x = round % 200;
-    for (const c of clients) c.send(new Writer(In.PlayerMovement).u8(1).i16(x).i16(10).zeros(2));
+      text = 'round ' + round;
+    for (const p of players) {
+      p.send({ type: 'walk', dir: round % 4 < 2 ? 1 : -1 });
+      p.send({ type: 'chat', text });
+    }
     await Promise.all(
-      clients.map(async (c, index) => {
-        const seen = new Set<number>();
-        while (seen.size < count - 1) {
-          const r = await c.read(Out.RemotePlayerMove, true);
-          const id = r.i32();
-          assert(id !== ids[index] && ids.includes(id) && !seen.has(id));
-          assert.equal(r.i16(), x);
-          seen.add(id);
-        }
+      players.map(async (p) => {
+        const seen = new Set<string>();
+        while (seen.size < count) seen.add((await p.read('chat', (c) => c.text === text)).name);
       }),
     );
     const duration = performance.now() - time;
@@ -64,7 +50,8 @@ try {
       console.log(JSON.stringify({ round, ...server.snapshot() }));
       next += 10000;
     }
-    await sleep(Math.max(1, 100 - duration));
+    // Chat allows one line every 250 ms per player.
+    await sleep(Math.max(1, 300 - duration));
   }
   assert.equal(server.channels[0]!.online.size, count);
   assert.equal(server.metrics.failures + server.metrics.protocolErrors + server.metrics.slowReaders, 0);
@@ -73,12 +60,13 @@ try {
     JSON.stringify({
       count,
       seconds,
-      deliveries: round * count * (count - 1),
+      deliveries: round * count * count,
       roundP95Ms: sample[Math.ceil(round * 0.95) - 1],
       ...server.snapshot(),
     }),
   );
 } finally {
-  for (const c of clients) c.close();
-  await server.close();
+  for (const p of players) p.ws.close();
+  await web.close();
+  server.close();
 }

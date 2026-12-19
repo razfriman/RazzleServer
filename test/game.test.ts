@@ -54,7 +54,7 @@ test('experience limits, world validation and v40 loot filtering', (t) => {
   assert.equal(c.exp, 33);
   gainExp(c, 1000, true);
   assert(c.level > 3);
-  assert.throws(() => settings.parse({ ...config, LoginPort: config.ChannelPort }));
+  assert.throws(() => settings.parse({ ...config, PublicHosts: ['bad host'] }));
   assert.throws(() => settings.parse({ ...config, Worlds: [config.Worlds[0], config.Worlds[0]] }));
   assert.equal(loot.size, 155);
   assert.equal([...loot.values()].flat().length, 3069);

@@ -9,11 +9,11 @@
     "node": ">=24.0.0"
   },
   "scripts": {
-    "dev": "node --watch src/main.ts",
-    "play": "pnpm build && node dist/play.js",
-    "start": "node src/main.ts",
+    "dev": "pnpm build && node --watch src/main.ts",
+    "start": "pnpm build && node dist/main.js",
+    "play": "pnpm start",
     "account": "node src/account.ts",
-    "build": "tsc -p tsconfig.build.json",
+    "build": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "format": "prettier --write src test web/*.html web/*.css package.json \"tsconfig*.json\" .github/workflows docker-compose.yml",
     "format:check": "prettier --check src test web/*.html web/*.css package.json \"tsconfig*.json\" .github/workflows docker-compose.yml",

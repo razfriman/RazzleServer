@@ -49,12 +49,6 @@ function current(store: Store, c: Character, now: number) {
   wallet.items = wallet.items.filter((i) => !i.expires || i.expires > now);
   return wallet;
 }
-export function shopInfo(store: Store, c: Character) {
-  const wallet = current(store, c, Date.now());
-  const items = packet(28).u8(wallet.items.length);
-  for (const item of wallet.items) cashItem(items, c, item);
-  return [balance(wallet), wish(wallet), items.i16(3)];
-}
 function buy(
   store: Store,
   data: Data,

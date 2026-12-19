@@ -1,8 +1,14 @@
 **
 !package.json
 !pnpm-lock.yaml
+!tsconfig.json
+!tsconfig.build.json
 !src/
 !src/**
+!web/
+!web/**
+!docs/brand/
+!docs/brand/**
 !Data/appsettings.json
 !Data/DataCache/*.cache
 **/.DS_Store

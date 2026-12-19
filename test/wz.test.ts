@@ -311,7 +311,7 @@ test('the browser host serves client art and refuses other paths', { skip }, asy
       ClientArchive: clientPath,
       Worlds: [{ Id: 0, Name: 'Tespia', Channels: 1 }],
     }),
-  ).start(true);
+  ).start();
   const host = await startBrowser(runtime, 0);
   t.after(async () => {
     await host.close();

@@ -1,15 +1,12 @@
 import assert from 'node:assert/strict';
-import { on, once } from 'node:events';
+import { once } from 'node:events';
 import test from 'node:test';
 import WebSocket from 'ws';
 import { settings } from '../src/config.ts';
 import { startBrowser } from '../src/browser/host.ts';
-import type { Command, Event } from '../src/browser/messages.ts';
 import { Motion } from '../src/browser/physics.ts';
-import { In, Out } from '../src/protocol/opcodes.ts';
-import { Writer } from '../src/protocol/packet.ts';
 import { Runtime } from '../src/server/runtime.ts';
-import { Client } from './client.ts';
+import { connect, player } from './web.ts';
 
 test('movement lands on sloped footholds, jumps through platforms and drops down', () => {
   const m = new Motion(
@@ -39,18 +36,18 @@ test('movement lands on sloped footholds, jumps through platforms and drops down
 });
 
 test(
-  'web and v40 clients share authentication, chat, fields and persisted progress',
+  'browser players share authentication, chat, fields and persisted progress',
   { timeout: 12000 },
   async (t) => {
     const runtime = await new Runtime(
       settings.parse({ Database: ':memory:', Worlds: [{ Id: 0, Name: 'Tespia', Channels: 1 }] }),
-    ).start(true);
+    ).start();
     const host = await startBrowser(runtime, 0);
     const origin = 'http://127.0.0.1:' + host.port;
     const url = 'ws://127.0.0.1:' + host.port + '/play';
-    const tcp: Client[] = [];
+    const others: WebSocket[] = [];
     t.after(async () => {
-      for (const c of tcp) c.close();
+      for (const ws of others) ws.close();
       await host.close();
       await runtime.close();
     });
@@ -58,20 +55,7 @@ test(
     assert.equal((await fetch(origin + '/Data/appsettings.json')).status, 404);
     const denied = new WebSocket(url, { origin: 'https://example.com' });
     await assert.rejects(once(denied, 'open'), /403/);
-    const client = new WebSocket(url, { origin });
-    const incoming = on(client, 'message', { signal: AbortSignal.timeout(9500) });
-    function send(cmd: Command) {
-      client.send(JSON.stringify(cmd));
-    }
-    async function read<T extends Event['type']>(type: T) {
-      for (;;) {
-        const next = await incoming.next();
-        assert(!next.done);
-        const msg = JSON.parse(String(next.value[0])) as Event;
-        if (msg.type === type) return msg as Extract<Event, { type: T }> & Event;
-        if (msg.type === 'error') assert.fail(msg.text);
-      }
-    }
+    const { ws: client, send, read } = connect(host.port, 9500);
     assert.equal((await read('hello')).world, 'Tespia');
     send({ type: 'login', name: 'Online', password: 'testing', register: true });
     assert.equal((await read('roster')).characters.length, 0);
@@ -103,22 +87,19 @@ test(
     await read('error');
     send({ type: 'enter', id, channel: 0 });
     assert.equal((await read('field')).self, id);
-    const login = await Client.open(runtime.endpoints[0]!.port);
-    tcp.push(login);
-    assert.equal(await login.login('Online'), 7);
-    await login.register('Native');
-    const other = await login.create('Native');
-    const game = await Client.open(await login.select(other));
-    tcp.push(game);
-    await game.load(other);
-    send({ type: 'chat', text: 'hello from the browser' });
-    const text = await game.read(Out.RemotePlayerChat, true);
-    assert.equal(text.i32(), id);
-    text.skip(1);
-    assert.equal(text.string(), 'hello from the browser');
-    assert.equal((await read('chat')).name, 'WebHero');
-    game.send(new Writer(In.PlayerChat).string('hello from TCP'));
-    assert.equal((await read('chat')).text, 'hello from TCP');
+    // A second sign-in to the same account is refused while the first plays.
+    const twice = connect(host.port, 9500);
+    others.push(twice.ws);
+    await twice.read('hello');
+    twice.send({ type: 'login', name: 'Online', password: 'testing', register: false });
+    assert.equal((await twice.read('error')).text, 'Account already in use.');
+    const friend = await player(host.port, 'Friend', true, 9500);
+    others.push(friend.ws);
+    send({ type: 'chat', text: 'hello from the first' });
+    const heard = await friend.read('chat', (c) => c.text === 'hello from the first');
+    assert.equal(heard.name, 'WebHero');
+    friend.send({ type: 'chat', text: 'hello from the second' });
+    assert.equal((await read('chat', (c) => c.text === 'hello from the second')).name, 'Friend');
     send({ type: 'action', key: 'talk' });
     assert.deepEqual((await read('dialogue')).options, ['No', 'Yes']);
     send({ type: 'reply', answer: 1 });
@@ -141,9 +122,8 @@ test(
     assert.equal(saved.items.find((i) => i.id === 2000000)?.quantity, 5);
     client.close();
     await once(client, 'close');
-    const again = await Client.open(runtime.endpoints[0]!.port);
-    tcp.push(again);
-    assert.equal(await again.login('Online'), 0);
+    twice.send({ type: 'login', name: 'Online', password: 'testing', register: false });
+    assert.equal((await twice.read('roster')).characters[0]!.name, 'WebHero');
   },
 );
 

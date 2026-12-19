@@ -28,12 +28,23 @@ class BrowserSession {
     this.socket = socket;
     socket.on('message', (data, binary) => {
       if (socket.readyState !== WebSocket.OPEN) return;
+      const { metrics } = this.runtime;
+      metrics.inbound++;
+      metrics.inboundBytes += (data as Buffer).length ?? 0;
       try {
-        if (binary || --this.budget < 0) return socket.close(1008);
+        if (binary || --this.budget < 0) {
+          metrics.protocolErrors++;
+          return socket.close(1008);
+        }
         const input = command.safeParse(JSON.parse(data.toString()));
         if (!input.success) return this.error('Check your input and try again.');
         this.route(input.data);
-      } catch {
+      } catch (e) {
+        if (e instanceof SyntaxError) metrics.protocolErrors++;
+        else {
+          metrics.failures++;
+          console.error('Browser message failed', e);
+        }
         socket.close(1007);
       }
     });
@@ -54,8 +65,15 @@ class BrowserSession {
   }
   private send = (msg: Event, encoded?: string) => {
     if (this.socket.readyState !== WebSocket.OPEN) return;
-    if (this.socket.bufferedAmount > 1024 * 1024) return this.socket.terminate();
-    this.socket.send(encoded ?? JSON.stringify(msg));
+    const { metrics } = this.runtime;
+    if (this.socket.bufferedAmount > 1024 * 1024) {
+      metrics.slowReaders++;
+      return this.socket.terminate();
+    }
+    const text = encoded ?? JSON.stringify(msg);
+    metrics.outbound++;
+    metrics.outboundBytes += text.length;
+    this.socket.send(text);
   };
   private error(text: string) {
     this.send({ type: 'error', text });
@@ -158,7 +176,7 @@ class BrowserSession {
       return this.list();
     }
     if (msg.type !== 'enter') return;
-    const channel = this.runtime.destination(this.world.Id, msg.channel)?.channel;
+    const channel = this.runtime.channel(this.world.Id, msg.channel);
     const character = store.list(account.id, this.world.Id).find((c) => c.id === msg.id);
     if (!channel || !character) return this.error('Character or channel unavailable.');
     const worldChannels = channels.filter((ch) => ch.world === this.world);
@@ -260,7 +278,7 @@ function clientAsset(client: ClientAssets | undefined, url: string) {
 }
 
 // Serve a fixed manifest. No access to configuration, reference archives or saves.
-export async function startBrowser(runtime: Runtime, port = 3000) {
+export async function startBrowser(runtime: Runtime, port = runtime.config.WebPort) {
   const assets = new Map<string, { type: string; path: string; body?: Buffer }>();
   function add(route: string, path: string, type: string) {
     assets.set(route, { type, path });
@@ -317,18 +335,19 @@ export async function startBrowser(runtime: Runtime, port = 3000) {
   const sessions = new Map<WebSocket, BrowserSession>();
   const closing = new Set<Promise<void>>();
   http.on('upgrade', (req, socket, head) => {
-    const host = req.headers.host;
-    const targets = [`127.0.0.1:${address.port}`, `localhost:${address.port}`];
+    const host = req.headers.host ?? '';
+    const origin = req.headers.origin;
     if (
       req.url !== '/play' ||
-      !host ||
-      !targets.includes(host) ||
-      req.headers.origin !== 'http://' + host ||
+      !allowedHost(host) ||
+      (origin !== 'http://' + host && origin !== 'https://' + host) ||
       sessions.size >= runtime.config.MaxConnections
     ) {
+      runtime.metrics.rejected++;
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       return;
     }
+    runtime.metrics.accepted++;
     ws.handleUpgrade(req, socket, head, (client) => {
       const session = new BrowserSession(runtime, client);
       sessions.set(client, session);
@@ -342,9 +361,24 @@ export async function startBrowser(runtime: Runtime, port = 3000) {
       });
     });
   });
-  http.listen(port, '127.0.0.1');
+  http.listen(port, runtime.config.Bind);
   await once(http, 'listening');
   const address = http.address() as AddressInfo;
+  // Only same-origin pages may open a game connection. On a loopback address
+  // the Host must also be this machine (or a listed proxy name), which keeps
+  // other sites from reaching the game through DNS rebinding.
+  const loopback = runtime.config.Bind.startsWith('127.');
+  const local = new Set(['127.0.0.1', 'localhost', ...runtime.config.PublicHosts]);
+  function allowedHost(host: string) {
+    if (!host) return false;
+    if (!loopback) return true;
+    const at = host.lastIndexOf(':');
+    const name = at > 0 ? host.slice(0, at) : host;
+    return (
+      runtime.config.PublicHosts.includes(name) ||
+      (local.has(name) && host === `${name}:${address.port}`)
+    );
+  }
   let frame = 0;
   const timer = setInterval(() => {
     frame++;

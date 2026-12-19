@@ -1,41 +1,13 @@
 import assert from 'node:assert/strict';
-import { on, once } from 'node:events';
+import { once } from 'node:events';
 import test from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import WebSocket from 'ws';
 import { settings } from '../src/config.ts';
 import { startBrowser } from '../src/browser/host.ts';
-import type { Command, Event } from '../src/browser/messages.ts';
 import { Runtime } from '../src/server/runtime.ts';
+import { player, type Of } from './web.ts';
 
-type Of<T extends Event['type']> = Event & { type: T };
-
-/** A browser player: sends commands and waits for the events it cares about. */
-async function player(port: number, name: string, register: boolean) {
-  const origin = 'http://127.0.0.1:' + port;
-  const ws = new WebSocket('ws://127.0.0.1:' + port + '/play', { origin });
-  const incoming = on(ws, 'message', { signal: AbortSignal.timeout(14000) });
-  const send = (cmd: Command) => ws.send(JSON.stringify(cmd));
-  async function read<T extends Event['type']>(type: T, match: (e: Of<T>) => boolean = () => true) {
-    for (;;) {
-      const next = await incoming.next();
-      assert(!next.done);
-      const msg = JSON.parse(String(next.value[0])) as Event;
-      if (msg.type === type && match(msg as Of<T>)) return msg as Of<T>;
-      if (msg.type === 'error') assert.fail(msg.text);
-    }
-  }
-  await read('hello');
-  send({ type: 'login', name, password: 'testing', register });
-  let roster = await read('roster');
-  if (!roster.characters.length) {
-    send({ type: 'create', name, style: 0, choice: [0, 0, 0, 0, 0, 0, 0, 0], stats: [4, 13, 4, 4] });
-    roster = await read('roster');
-  }
-  send({ type: 'enter', id: roster.characters[0]!.id, channel: 0 });
-  const field = await read('field');
-  return { ws, send, read, field };
-}
 const count = (s: Of<'stats'>, id: number) =>
   s.items.filter((i) => i.id === id && i.slot > 0).reduce((n, i) => n + i.quantity, 0);
 
@@ -45,7 +17,7 @@ test(
   async (t) => {
     const runtime = await new Runtime(
       settings.parse({ Database: ':memory:', Worlds: [{ Id: 0, Name: 'Tespia', Channels: 1 }] }),
-    ).start(true);
+    ).start();
     const host = await startBrowser(runtime, 0);
     const open: WebSocket[] = [];
     t.after(async () => {

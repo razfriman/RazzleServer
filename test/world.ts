@@ -9,8 +9,24 @@ import { Channel } from '../src/game/field.ts';
 import { Player } from '../src/game/player.ts';
 import { In } from '../src/protocol/opcodes.ts';
 import { Reader, Writer } from '../src/protocol/packet.ts';
-import { creation } from './client.ts';
 export const config = loadConfig();
+/** The create-character request a player sends: name, starter look and dice-rolled stats. */
+export function creation(name: string, str = 7) {
+  return new Writer(In.CreateCharacter)
+    .string(name)
+    .i32(20000)
+    .i32(30030)
+    .i32(0)
+    .i32(0)
+    .i32(1040002)
+    .i32(1060002)
+    .i32(1072001)
+    .i32(1302000)
+    .u8(str)
+    .u8(6)
+    .u8(6)
+    .u8(6);
+}
 export const data = loadData(config.CacheFolder);
 export const loot = loadLoot(config.CacheFolder, data);
 export function character(name: string, account = 1) {

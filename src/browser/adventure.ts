@@ -5,7 +5,6 @@ import { experience } from '../game/experience.ts';
 import { In, Out } from '../protocol/opcodes.ts';
 import { statBits } from '../protocol/character.ts';
 import { Reader, Writer } from '../protocol/packet.ts';
-import type { Outgoing } from '../protocol/transport.ts';
 import { canLearn } from '../game/jobs.ts';
 import { Motion, terrain, walls } from './physics.ts';
 import { equipped } from '../game/equipment.ts';
@@ -26,8 +25,8 @@ export function lookKey(c: Pick<Character, 'skin' | 'face' | 'hair' | 'items'>) 
   const ids = [...worn.values()].filter((id) => tab(id) === 1).sort((a, b) => a - b);
   return [c.skin, c.face, c.hair, ...ids.slice(0, 16)].join('.');
 }
-// Climbing and prone stances follow the later client numbering. Browser
-// renderers infer walking from motion, so native stances also display.
+// Climbing and prone stances follow the later client numbering. The renderer
+// also infers walking from motion.
 const stances = { ladder: 14, rope: 16, prone: 10, jump: 6 } as const;
 function act(stance: number, alive: boolean): Act {
   if (!alive) return 'dead';
@@ -144,9 +143,9 @@ export class Adventure {
     };
     this.send(this.map);
   }
-  // Translate the same responses used by TCP sessions. Keep raw packets and
-  // character/account objects on the server side of the browser boundary.
-  receive(packet: Outgoing) {
+  // Turn the game's responses into browser events. Raw responses and
+  // character/account objects stay on the server side of the browser boundary.
+  receive(packet: Writer) {
     const r = new Reader(packet.build()),
       op = r.u8();
     const { field, data } = this.p;
@@ -408,29 +407,11 @@ export class Adventure {
       this.lastFrame = value;
     }
   }
-  // Only the assigned field controller drives monsters. The herd moves them
-  // every tick and reports their paths to native peers several times a second.
+  // Only the field's controller drives its monsters, so each moves once a tick.
   private patrol() {
     const p = this.p;
     if (p.field.controller !== p) return;
-    const now = p.channel.now();
-    for (const { mob, from, to, duration } of this.herd.step(p.field.mobs.values(), now, 1 / 30))
-      this.packet(
-        In.MobMovement,
-        new Writer()
-          .i32(mob.oid)
-          .i16(0)
-          .zeros(2)
-          .point(from)
-          .point(from)
-          .u8(1)
-          .u8(0)
-          .point(to)
-          .zeros(4)
-          .i16(mob.foothold)
-          .u8(mob.stance)
-          .i16(Math.min(32767, duration)),
-      );
+    this.herd.step(p.field.mobs.values(), p.channel.now(), 1 / 30);
   }
   step(now: number) {
     this.patrol();

@@ -55,17 +55,13 @@ interface Brain {
   hitAt: number;
   /** Turns in a row without moving: a monster boxed in stands still. */
   bumps: number;
-  /** The last position and time reported to native clients. */
-  sent: Point;
-  sentAt: number;
 }
 
 const gravity = 2000,
   hopSpeed = 300,
   knockSpeed = 90,
   hitTime = 600,
-  chaseTime = 12000,
-  report = 200;
+  chaseTime = 12000;
 const random = (lo: number, hi: number) => lo + Math.random() * (hi - lo);
 
 export class Herd {
@@ -86,16 +82,14 @@ export class Herd {
     this.target = target;
   }
 
-  /** Advance every monster by dt seconds. Returns the moves to report. */
+  /** Advance every monster by dt seconds. */
   step(mobs: Iterable<Mob>, now: number, dt: number) {
-    const moves: { mob: Mob; from: Point; to: Point; duration: number }[] = [];
     const live = new Set<number>();
     for (const m of mobs) {
       live.add(m.oid);
       const b = this.brain(m, now);
       const g = this.gaitOf(m.spawn.MapleId);
       const frozen = (m.frozenUntil ?? 0) > now;
-      const before = b.act;
       if ((m.hitAt ?? 0) > b.hitAt) this.flinch(m, b, now);
       if (frozen) {
         b.vx = 0;
@@ -107,14 +101,8 @@ export class Herd {
       m.position = { x: Math.round(b.x), y: Math.round(b.y) };
       m.foothold = b.foothold;
       m.stance = actions[b.act] * 2 + (b.left ? 1 : 0);
-      if (now - b.sentAt >= report || b.act !== before) {
-        moves.push({ mob: m, from: b.sent, to: m.position, duration: Math.max(1, now - b.sentAt) });
-        b.sent = m.position;
-        b.sentAt = now;
-      }
     }
     for (const id of this.brains.keys()) if (!live.has(id)) this.brains.delete(id);
-    return moves;
   }
 
   private brain(m: Mob, now: number) {
@@ -132,8 +120,6 @@ export class Herd {
         foothold: floor?.id ?? m.foothold,
         hitAt: m.hitAt ?? 0,
         bumps: 0,
-        sent: m.position,
-        sentAt: now,
       };
       this.brains.set(m.oid, b);
     }

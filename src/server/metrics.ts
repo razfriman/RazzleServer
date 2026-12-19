@@ -1,20 +1,22 @@
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import type { Runtime } from './runtime.ts';
 
-// Only aggregate counters are retained. Packet contents, names and addresses
+// Only aggregate counters are retained. Message contents, names and addresses
 // are never included in samples.
 export class Metrics {
+  /** WebSocket connections accepted and refused. */
   accepted = 0;
   rejected = 0;
+  /** Connections closed for bad input, and unexpected failures. */
   protocolErrors = 0;
   failures = 0;
+  /** Messages and bytes in each direction. */
   inbound = 0;
   outbound = 0;
   inboundBytes = 0;
   outboundBytes = 0;
+  /** Connections dropped because they stopped reading. */
   slowReaders = 0;
-  deferredReads = 0;
-  unknown = 0;
   private interval?: NodeJS.Timeout;
   private stopDelay?: () => void;
   start(server: Runtime, seconds: number) {
@@ -46,8 +48,6 @@ export class Metrics {
       inboundBytes,
       outboundBytes,
       slowReaders,
-      deferredReads,
-      unknown,
     } = this;
     return {
       accepted,
@@ -59,8 +59,6 @@ export class Metrics {
       inboundBytes,
       outboundBytes,
       slowReaders,
-      deferredReads,
-      unknown,
     };
   }
   stop() {

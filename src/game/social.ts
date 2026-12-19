@@ -51,9 +51,6 @@ export class Social {
     else this.refresh(p);
     this.presence(p);
   }
-  expire(id: number) {
-    if (!this.online.has(id)) this.remove(id);
-  }
   private roster(w: Writer, g: Party) {
     const ids = [...g.members];
     for (let i = 0; i < 6; i++) w.i32(ids[i] ?? 0);

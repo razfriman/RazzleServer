@@ -6,16 +6,16 @@ export const rate = z.number().min(0).max(1000).default(1);
 export const ticker = z.string().max(200).default('');
 export const settings = z
   .strictObject({
+    // The web server players connect to. Keep 127.0.0.1 unless the game is
+    // meant to be reachable from other machines.
     Bind: z.ipv4().default('127.0.0.1'),
-    Advertise: z.ipv4().optional(),
-    LoginPort: port.default(8484),
-    ChannelPort: port.default(7575),
-    ShopPort: port.default(8787),
+    WebPort: port.default(3000),
+    // Host names a reverse proxy forwards to this server, such as play.example.com.
+    PublicHosts: z.array(z.string().regex(/^[a-z0-9.-]{1,253}$/i)).default([]),
     CacheFolder: z.string().default('Data/DataCache'),
     ClientArchive: z.string().default('Data/WZ/Data.wz'),
     Database: z.string().min(1).default('Data/DB/razzle.sqlite'),
     DefaultMapId: z.int().nonnegative().default(180000000),
-    PingTimeout: z.int().min(10).max(600).default(30),
     EnableAutoRegister: z.boolean().default(true),
     MetricsIntervalSeconds: z.int().min(0).max(3600).default(0),
     RequireJobTrials: z.boolean().default(false),
@@ -39,14 +39,7 @@ export const settings = z
   })
   .superRefine((s, ctx) => {
     const ids = new Set(s.Worlds.map((w) => w.Id));
-    const last = s.ChannelPort + s.Worlds.reduce((n, w) => n + w.Channels, 0) - 1;
     if (ids.size !== s.Worlds.length) ctx.addIssue({ code: 'custom', message: 'Duplicate world id' });
-    if (
-      last > 65535 ||
-      s.LoginPort === s.ShopPort ||
-      [s.LoginPort, s.ShopPort].some((p) => p >= s.ChannelPort && p <= last)
-    )
-      ctx.addIssue({ code: 'custom', message: 'Conflicting or out of range listener ports' });
   });
 export type Config = z.infer<typeof settings>;
 export type World = Config['Worlds'][number];
@@ -56,7 +49,7 @@ export function loadConfig(path = configFile()) {
   return settings.parse({
     ...input,
     Bind: process.env.RAZZLE_BIND ?? input.Bind,
-    Advertise: process.env.RAZZLE_ADVERTISE ?? input.Advertise,
+    WebPort: process.env.RAZZLE_WEB_PORT ? Number(process.env.RAZZLE_WEB_PORT) : input.WebPort,
     ClientArchive: process.env.RAZZLE_WZ ?? input.ClientArchive,
   });
 }

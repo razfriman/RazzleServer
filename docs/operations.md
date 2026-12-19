@@ -1,6 +1,6 @@
 # Playtest operations
 
-Run commands from the project root with Node 24 and the pinned pnpm version. The defaults bind to loopback. Use disposable accounts and a separate database for tests. The original game client has yet to be exercised.
+Run commands from the project root with Node 24 and the pinned pnpm version. The defaults bind to loopback. Use disposable accounts and a separate database for tests.
 
 ## Back up and restore
 
@@ -20,7 +20,7 @@ The command uses the database selected by `RAZZLE_CONFIG` or the default configu
 
 ## Instrumentation and load
 
-Set `MetricsIntervalSeconds` to a positive integer up to 3600 in `RazzleServerConfig` for JSON logs. Zero disables periodic logging. The process reports cumulative connections, errors, frames, bytes, slow readers, deferred reads and unknown opcodes. It also reports active sessions, pending transfers, memory, per-channel activity and the interval's p99 event-loop delay. Monster counts cover public fields. Private runs have a separate instance count.
+Set `MetricsIntervalSeconds` to a positive integer up to 3600 in `RazzleServerConfig` for JSON logs. Zero disables periodic logging. The process reports cumulative connections accepted and refused, bad input, failures, messages and bytes in each direction, and slow readers. It also reports signed-in accounts, memory, per-channel activity and the interval's p99 event-loop delay. Monster counts cover public fields. Private runs have a separate instance count.
 
 ```sh
 pnpm check
@@ -31,6 +31,6 @@ pnpm soak 32 90
 pnpm bench
 ```
 
-The smoke and soak commands use ephemeral TCP ports and in-memory saves. Smoke checks all-to-all chat. Soak accepts 2–100 clients and a duration in seconds. Each client sends a movement each round. The test waits for every other player to receive it and checks senders and coordinates. The reported p95 measures the time to complete a whole round on loopback, including the clients. Compare runs with the same player count, hardware and Node version. Watch for sustained memory growth, errors, unexpected disconnects and rising delays.
+The smoke and soak commands start their own server on a free port with in-memory saves, and sign in browser players over WebSockets. Smoke checks all-to-all chat. Soak accepts 2–100 players and a duration in seconds. Each round, every player walks and sends a chat line, and the test waits until everyone has received every line. The reported p95 measures the time to complete a whole round on loopback, including the test players. Compare runs with the same player count, hardware and Node version. Watch for sustained memory growth, errors, unexpected disconnects and rising delays.
 
 These tests omit graphical rendering, WAN conditions and production disk load. Benchmark your intended workload separately before choosing connection limits. Run one server process per database.
