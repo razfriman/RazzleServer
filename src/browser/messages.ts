@@ -178,6 +178,8 @@ export interface Frame {
     max: number;
     act: 'stand' | 'move' | 'jump' | 'hit';
     left: boolean;
+    /** Bosses get a bar across the top of the screen. */
+    boss?: true;
   })[];
   /** A new drop carries the point it was released from, and mesos their amount. */
   drops: (Point & { id: number; item: number; from?: Point; meso?: number })[];

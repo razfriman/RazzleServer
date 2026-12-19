@@ -6,6 +6,7 @@ import * as art from './art.ts';
 import { Lobby, type Step } from './lobby.ts';
 import { Desk, type Spec } from './desk.ts';
 import { attachTip } from './tooltip.ts';
+import { Minimap } from './minimap.ts';
 import * as keyset from './keys.ts';
 import type { Binding, WinKey } from './keys.ts';
 
@@ -1436,6 +1437,7 @@ const downward = () => keys.has('ArrowDown') || keys.has('KeyS');
 function run(b: Binding) {
   switch (b.t) {
     case 'act':
+      if (b.k === 'map') return toggleMap();
       return action(b.k === 'jump' && downward() ? 'drop' : b.k);
     case 'win':
       return openWindow(b.k, true);
@@ -1445,6 +1447,23 @@ function run(b: Binding) {
       return send({ type: 'use', id: b.id });
   }
 }
+// The minimap folds away and remembers it.
+const minimap = new Minimap(el<HTMLCanvasElement>('minimap'));
+scene.minimap = minimap;
+function toggleMap(show = el('where').classList.contains('nomap')) {
+  el('where').classList.toggle('nomap', !show);
+  try {
+    localStorage.setItem('razzle.minimap', show ? '1' : '0');
+  } catch {
+    // The choice lasts for this visit.
+  }
+}
+try {
+  if (localStorage.getItem('razzle.minimap') === '0') toggleMap(false);
+} catch {
+  // Storage is unavailable; keep the map showing.
+}
+el('where').onclick = () => toggleMap();
 function boundKeys(b: Binding) {
   return [...new Set(keymap.keysFor((x) => keyset.same(x, b)).map(keyset.label))];
 }

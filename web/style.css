@@ -3771,11 +3771,10 @@ body.binding .cap:not(.fixed) {
 #ticker {
   position: absolute;
   z-index: 11;
-  /* Below the map name and corner buttons, so it never covers them. */
+  /* Under the corner buttons, clear of the map name and minimap. */
   top: calc(64px * var(--ui, 1));
-  left: 50%;
-  width: min(560px, 56vw);
-  translate: -50% 0;
+  right: 10px;
+  width: min(440px, 38vw);
   overflow: hidden;
   padding: 5px 0;
   border: 1px solid #0b0d11;
@@ -4116,4 +4115,22 @@ body.binding .cap:not(.fixed) {
   border-top: 1px solid #ffffff1c;
   color: #ffd66b;
   font-size: 11px;
+}
+
+/* Minimap: the field's platforms, portals, NPCs and players, folded away by
+   clicking the map name or pressing M. */
+.client #where {
+  cursor: pointer;
+}
+#minimap {
+  display: block;
+  max-width: 100%;
+  margin-top: 5px;
+  border: 1px solid #ffffff26;
+  border-radius: 7px;
+  background: linear-gradient(#0e1726cc, #0a111ccc);
+  zoom: var(--ui, 1);
+}
+#where.nomap #minimap {
+  display: none;
 }

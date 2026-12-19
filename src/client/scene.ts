@@ -2,6 +2,7 @@ import type { Actor, Frame, MapView, Point } from '../browser/messages.ts';
 import { hero, monster, treasure } from './sprites.ts';
 import * as art from './art.ts';
 import { music, sfx } from './sound.ts';
+import type { Minimap } from './minimap.ts';
 const mobSound = (template: number, kind: 'Damage' | 'Die') =>
   `Mob/${String(template).padStart(7, '0')}/${kind}`;
 type Pen = CanvasRenderingContext2D;
@@ -58,6 +59,23 @@ function questMark(c: Pen, mark: 'new' | 'busy' | 'ready', x: number, y: number,
   c.textBaseline = 'middle';
   c.fillText(mark === 'new' ? '!' : '?', 0, 1.5);
   c.restore();
+}
+/** A monster's HP bar: a dark rounded frame with a fill from green to red. */
+function hpBar(c: Pen, x: number, y: number, frac: number, width = 54) {
+  const f = Math.max(0, Math.min(1, frac));
+  c.fillStyle = '#0b1424d9';
+  c.beginPath();
+  c.roundRect(x - width / 2 - 2, y - 2, width + 4, 9, 4);
+  c.fill();
+  const g = c.createLinearGradient(0, y, 0, y + 5);
+  const [top, bottom] =
+    f > 0.5 ? ['#a6f07a', '#4bb83a'] : f > 0.2 ? ['#ffd86b', '#e59b1c'] : ['#ff8c7a', '#d8352a'];
+  g.addColorStop(0, top);
+  g.addColorStop(1, bottom);
+  c.fillStyle = g;
+  c.beginPath();
+  c.roundRect(x - width / 2, y, Math.max(2, width * f), 5, 2.5);
+  c.fill();
 }
 function shadow(c: Pen, x: number, y: number) {
   c.fillStyle = '#232b3544';
@@ -134,6 +152,8 @@ export class Scene {
   private ctx: Pen;
   private backdrop = new Image();
   private field?: MapView;
+  /** Drawn each frame with everyone's position, when present. */
+  minimap?: Minimap;
   /** Quest badges by NPC template, from the quest log. */
   marks: Record<string, 'new' | 'busy' | 'ready'> = {};
   private frame?: Frame;
@@ -196,6 +216,7 @@ export class Scene {
   }
   open(field: MapView) {
     this.field = field;
+    this.minimap?.open(field);
     this.frame = undefined;
     this.camera = undefined;
     this.positions.clear();
@@ -355,6 +376,10 @@ export class Scene {
     const mine = view?.players.find((v) => v.p.id === field.self);
     if (!view || !mine) return;
     const me = { ...mine.p, x: mine.x, y: mine.y };
+    this.minimap?.draw(
+      me,
+      view.players.filter((v) => v.p.id !== field.self),
+    );
     const s = art.scene(field.id);
     if (s && this.tune !== field.id) {
       this.tune = field.id;
@@ -473,6 +498,7 @@ export class Scene {
           1 - (now - d.start) / 1200,
         );
     }
+    let boss: Frame['mobs'][number] | undefined;
     for (const { p: m, x: mx, y: my } of view.mobs) {
       if (mx + ox < -70 || mx + ox > w + 70 || my + oy < -40 || my + oy > h + 70) continue;
       const state = this.mobs.get(m.id);
@@ -505,13 +531,15 @@ export class Scene {
         monster(c, m.template);
         c.restore();
       }
-      if (m.hp < m.max || Math.hypot(me.x - mx, me.y - my) < 130) {
-        label(c, m.name, mx, my + top);
-        c.fillStyle = '#492535';
-        c.fillRect(mx - 22, my + top + 6, 44, 5);
-        c.fillStyle = '#94dc50';
-        c.fillRect(mx - 21, my + top + 7, (42 * m.hp) / m.max, 3);
+      // Name and HP show near you and for a while after a hit.
+      if (
+        !m.boss &&
+        (now - state.hit < 5000 || m.hp < m.max || Math.hypot(me.x - mx, me.y - my) < 130)
+      ) {
+        tag(c, m.name, mx, my + 2);
+        hpBar(c, mx, my + top, m.hp / m.max);
       }
+      if (m.boss) boss = m;
     }
     for (const d of frame.drops) {
       const state = this.drops.get(d.id);
@@ -603,6 +631,22 @@ export class Scene {
       c.strokeText(pop.text, pop.at.x, pop.at.y - 66 - t * 55);
       c.fillText(pop.text, pop.at.x, pop.at.y - 66 - t * 55);
       c.globalAlpha = 1;
+    }
+    // A boss's HP runs across the top of the screen.
+    if (boss) {
+      c.setTransform(scale, 0, 0, scale, 0, 0);
+      const bw = Math.min(520, w * 0.46),
+        bx = w / 2,
+        by = 20;
+      c.fillStyle = '#0b1424e6';
+      c.beginPath();
+      c.roundRect(bx - bw / 2 - 10, by - 6, bw + 20, 40, 10);
+      c.fill();
+      c.font = '900 13px Nunito, sans-serif';
+      c.textAlign = 'center';
+      c.fillStyle = '#ffd66b';
+      c.fillText(boss.name + '  ·  ' + Math.ceil((boss.hp / boss.max) * 100) + '%', bx, by + 9);
+      hpBar(c, bx, by + 17, boss.hp / boss.max, bw);
     }
   };
 }

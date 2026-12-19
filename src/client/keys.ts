@@ -2,7 +2,7 @@
 // Any key outside the fixed movement and system keys can hold an action, a
 // window, a skill or an item such as a potion.
 
-export type ActKey = 'attack' | 'jump' | 'loot' | 'talk';
+export type ActKey = 'attack' | 'jump' | 'loot' | 'talk' | 'map';
 export type WinKey =
   'items' | 'equip' | 'stats' | 'skills' | 'quests' | 'keys' | 'menu' | 'admin' | 'help';
 export type Binding =
@@ -16,6 +16,7 @@ export const actNames: Record<ActKey, string> = {
   jump: 'Jump',
   loot: 'Pick up',
   talk: 'Talk',
+  map: 'Minimap',
 };
 export const winNames: Record<WinKey, string> = {
   items: 'Items',
@@ -51,6 +52,7 @@ export const defaults: Record<string, Binding> = {
   Space: { t: 'act', k: 'jump' },
   KeyZ: { t: 'act', k: 'loot' },
   KeyE: { t: 'act', k: 'talk' },
+  KeyM: { t: 'act', k: 'map' },
   KeyH: { t: 'item', id: 2000000, name: 'Red Potion' },
   KeyJ: { t: 'item', id: 2000003, name: 'Blue Potion' },
   KeyI: { t: 'win', k: 'items' },
@@ -109,10 +111,12 @@ export class Keymap {
       const saved = localStorage.getItem('razzle.keys.v1.' + owner);
       if (saved) {
         this.map = JSON.parse(saved) as Record<string, Binding>;
-        // Windows added since the save get their default key when it is free.
-        const bound = new Set(Object.values(this.map).map((b) => (b.t === 'win' ? b.k : '')));
+        // Windows and actions added since the save get their default key when it is free.
+        const bound = new Set(
+          Object.values(this.map).map((b) => (b.t === 'win' || b.t === 'act' ? b.k : '')),
+        );
         for (const [code, b] of Object.entries(defaults))
-          if (b.t === 'win' && !bound.has(b.k) && !this.map[code]) this.map[code] = b;
+          if ((b.t === 'win' || b.t === 'act') && !bound.has(b.k) && !this.map[code]) this.map[code] = b;
       }
     } catch {
       // Keep the defaults when storage is unavailable or the save is damaged.

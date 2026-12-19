@@ -295,7 +295,18 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
   add('/valley.png', 'web/valley.png', 'image/png');
   add('/logo.png', 'docs/brand/razzle-logo.png', 'image/png');
   add('/icon.png', 'docs/brand/razzle-icon.png', 'image/png');
-  for (const name of ['main', 'scene', 'sprites', 'sound', 'art', 'lobby', 'desk', 'keys', 'tooltip'])
+  for (const name of [
+    'main',
+    'scene',
+    'sprites',
+    'sound',
+    'art',
+    'lobby',
+    'desk',
+    'keys',
+    'tooltip',
+    'minimap',
+  ])
     add('/' + name + '.js', 'dist/client/' + name + '.js', 'text/javascript');
   const security = {
     'X-Content-Type-Options': 'nosniff',

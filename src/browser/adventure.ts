@@ -400,6 +400,7 @@ export class Adventure {
           max: m.info.MaxHealth,
           act: mobAct(m.stance),
           left: !!(m.stance & 1),
+          ...(m.info.IsBoss && { boss: true as const }),
         });
       }
     const now = this.p.channel.now();
