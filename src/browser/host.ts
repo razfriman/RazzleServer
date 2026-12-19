@@ -192,7 +192,7 @@ class BrowserSession {
       this.socket.ping();
     }
     this.game?.step(now);
-    if (frame % 2 === 0) this.game?.snapshot();
+    this.game?.snapshot();
   }
   private leave() {
     const p = this.player;

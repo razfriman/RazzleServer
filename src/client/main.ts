@@ -1,7 +1,7 @@
 import type { Action, Command, Event as Message, Stats, MapView } from '../browser/messages.ts';
 import { hero } from './sprites.ts';
 import { Scene } from './scene.ts';
-import { sfx, tone, toggle } from './sound.ts';
+import { sfx, soundOn, tone, toggle } from './sound.ts';
 import * as art from './art.ts';
 import { Lobby, type Step } from './lobby.ts';
 
@@ -84,15 +84,49 @@ function close() {
   dialog.close();
   modal = '';
 }
+// Inventory, stats and skills float over the field like the client's windows:
+// the game keeps its keys while they are open. Other panels are modal.
+const floating = new Set(['bag', 'stats', 'skills']);
+const isFloating = () => dialog.open && floating.has(modal);
+const focusables = () => [
+  ...dialog.querySelectorAll<HTMLElement>('button:not(:disabled), input, [tabindex="0"]'),
+];
 function panel(title: string, kind = 'menu', canClose = true) {
-  reset();
+  const float = floating.has(kind);
+  if (!float) reset();
+  // A refresh of the same window keeps keyboard focus on the same control.
+  const keep =
+    dialog.open && modal === kind ? focusables().indexOf(document.activeElement as HTMLElement) : -1;
+  if (dialog.open && dialog.matches(':modal') === float) dialog.close();
   modal = kind;
-  dialog.className = classic ? 'win win-' + kind : '';
+  const own = float || kind === 'dialogue';
+  dialog.className =
+    (classic ? 'win win-' + kind + (own ? '' : ' plain') : '') + (float ? ' floating' : '');
   el('close').hidden = !canClose;
   dialog.querySelector('h1')!.textContent = title;
   content.replaceChildren();
-  if (!dialog.open) dialog.showModal();
-  dialog.scrollTop = 0;
+  if (!dialog.open) {
+    if (float) dialog.show();
+    else dialog.showModal();
+    dialog.scrollTop = 0;
+  }
+  queueMicrotask(() => {
+    if (keep >= 0) focusables()[keep]?.focus({ preventScroll: true });
+    // Opening a floating window leaves the keys with the game.
+    else if (float && dialog.contains(document.activeElement))
+      (document.activeElement as HTMLElement).blur();
+    // Modal panels start on their first action rather than the close button.
+    else if (
+      !float &&
+      (document.activeElement === el('close') || !dialog.contains(document.activeElement))
+    )
+      content.querySelector<HTMLElement>('button:not(:disabled), input')?.focus({ preventScroll: true });
+  });
+}
+/** Open a floating window, or close it when it is already showing. */
+function toggleWindow(kind: string, open: () => void) {
+  if (dialog.open && modal === kind) close();
+  else open();
 }
 // Draw the client's composed character when available, retrying while its
 // parts load. Fall back to the pixel hero otherwise.
@@ -462,36 +496,18 @@ const jobs: Record<number, string> = {
   900: 'GM',
 };
 const pngPath = (src: string) => '/wz/png/' + src.split('/').map(encodeURIComponent).join('/');
-const png = (src: string) => `url("${pngPath(src)}")`;
-// Give a button the client's normal, hover, pressed and disabled art at its natural size.
-function dress(
-  b: HTMLElement,
-  base = b.dataset.art!,
-  states = ['normal', 'mouseOver', 'pressed', 'disabled'],
-  frame = '/0',
-) {
-  const keys: Record<string, string> = {
-    normal: '--n',
-    mouseOver: '--o',
-    pressed: '--p',
-    disabled: '--d',
-  };
-  for (const st of states) b.style.setProperty(keys[st]!, png(`${base}/${st}${frame}`));
-  const img = new Image();
-  img.onload = () => {
-    b.style.width = img.naturalWidth + 'px';
-    b.style.height = img.naturalHeight + 'px';
-  };
-  img.src = pngPath(`${base}/normal${frame}`);
-}
-const stepLabels: Partial<Record<Step, number>> = { world: 1, roster: 2, create: 3 };
+const stepLabels: Partial<Record<Step, [number, string]>> = {
+  world: [1, 'Choose a world'],
+  roster: [2, 'Choose a character'],
+  create: [3, 'Create a character'],
+};
 function go(step: Step) {
   lobby.go(step);
   home.dataset.step = step;
   const n = stepLabels[step],
-    label = el<HTMLImageElement>('step-label');
+    label = el('step-label');
   label.hidden = !n;
-  if (n) label.src = `/wz/png/UI/Login.img/Common/step/${n}`;
+  if (n) label.replaceChildren(node('b', 'Step ' + n[0]), n[1]);
   lobby.standees = step === 'roster' ? standees() : step === 'create' ? [preview()] : [];
   if (step === 'world') worlds();
   if (step === 'roster') pick(selected);
@@ -509,24 +525,15 @@ function worlds() {
   const box = el('channels');
   box.replaceChildren();
   for (let i = 0; i < hello.channels; i++) {
-    const b = button(
-      '',
-      () => {
-        channel = i;
-        for (const x of box.children) x.setAttribute('aria-pressed', String(x === b));
-      },
-      'art',
-    );
+    const b = button('Ch. ' + (i + 1), () => {
+      channel = i;
+      for (const x of box.children) x.setAttribute('aria-pressed', String(x === b));
+    });
     b.setAttribute('aria-label', 'Channel ' + (i + 1));
     b.setAttribute('aria-pressed', String(i === channel));
     b.ondblclick = enterWorld;
-    dress(b, `UI/Login.img/WorldSelect/channel/${i}`, ['normal', 'disabled'], '');
     box.append(b);
   }
-  // The scroll unrolls just far enough for its channels and the go button.
-  const height = 30 + Math.ceil(hello.channels / 4) * 40 + 56;
-  box.style.height = height + 'px';
-  el('bt-goworld').style.top = -700 + height - 52 + 'px';
 }
 function enterWorld() {
   chosenChannel = true;
@@ -584,7 +591,7 @@ function enter() {
 }
 // Creation follows the client's eight rows, each cycling through the server's options.
 const rows = ['Faces', 'Hairs', 'HairColors', 'Skins', 'Tops', 'Bottoms', 'Shoes', 'Weapons'] as const;
-const rowArt = [0, 1, 2, 3, 4, 5, 6, 7]; // UI/Login.img/NewChar/avatarSel order matches creation order
+const rowNames = ['Face', 'Hair', 'Color', 'Skin', 'Top', 'Bottom', 'Shoes', 'Weapon'];
 const hairColors = ['Black', 'Red', 'Orange', 'Blonde', 'Green', 'Blue', 'Violet', 'Brown'];
 const skins = ['Light', 'Tanned', 'Dark', 'Pale'];
 let choice = [0, 0, 0, 0, 0, 0, 0, 0],
@@ -614,7 +621,6 @@ function avatarRows() {
   box.replaceChildren(
     ...rows.map((_, i) => {
       const row = node('div');
-      row.style.setProperty('--row', png(`UI/Login.img/NewChar/avatarSel/${rowArt[i]}/normal`));
       const out = node('output', label(i));
       const step = (d: number) => () => {
         const n = roster?.options[rows[i]!]?.length ?? 1;
@@ -622,13 +628,11 @@ function avatarRows() {
         out.textContent = label(i);
         lobby.standees = [preview()];
       };
-      const left = button('', step(-1), 'art'),
-        right = button('', step(1), 'art');
-      left.setAttribute('aria-label', 'Previous');
-      right.setAttribute('aria-label', 'Next');
-      dress(left, 'UI/Login.img/NewChar/BtLeft');
-      dress(right, 'UI/Login.img/NewChar/BtRight');
-      row.append(left, out, right);
+      const left = button('', step(-1)),
+        right = button('', step(1));
+      left.setAttribute('aria-label', 'Previous ' + rowNames[i]!.toLowerCase());
+      right.setAttribute('aria-label', 'Next ' + rowNames[i]!.toLowerCase());
+      row.append(node('b', rowNames[i]), left, out, right);
       return row;
     }),
   );
@@ -673,10 +677,6 @@ async function setupLobby() {
   if (!(await art.ready('/wz/login.json'))) return;
   classic = true;
   document.body.classList.add('client');
-  for (const b of document.querySelectorAll<HTMLElement>('.art[data-art]')) dress(b);
-  el('save-id').style.setProperty('--check', png('UI/Login.img/Title/check/0'));
-  el('channels').style.setProperty('--panel-art', png('UI/Login.img/WorldSelect/chBackgrn'));
-  el('char-info').style.setProperty('--info-art', png('UI/Login.img/CharSelect/charInfo'));
   try {
     const saved = localStorage.getItem('razzle.login.v1');
     if (saved) {
@@ -729,7 +729,7 @@ document.addEventListener('keydown', (e) => {
   } else if (lobby.step === 'world' && e.key === 'Enter') enterWorld();
 });
 
-// ---- In-game interface from UI/StatusBar.img -------------------------------
+// ---- In-game interface: status bar and quick slots, drawn in CSS -----------
 
 let quickWeapon = '';
 const quick: { key: string; label: string; run: () => void; icon?: number }[] = [
@@ -759,47 +759,25 @@ function uiScale() {
   );
   document.documentElement.style.setProperty('--ui', String(ui));
 }
-// Write text with the status bar's bitmap digits.
-function digits(target: Element, text: string) {
-  const names: Record<string, string> = {
-    '[': 'Lbracket',
-    ']': 'Rbracket',
-    '/': 'slash',
-    '%': 'percent',
-  };
-  target.replaceChildren(
-    ...[...text].map((ch) => {
-      const name = names[ch] ?? ch;
-      const i = node('i', '', 'd ' + name);
-      i.style.backgroundImage = png('UI/StatusBar.img/number/' + name);
-      return i;
-    }),
-  );
-}
 function statusBar(s: Stats) {
-  el('sb-level').textContent = String(s.level);
+  el('sb-level').replaceChildren(node('b', String(s.level)));
   el('sb-name').querySelector('b')!.textContent = s.name;
   el('sb-name').querySelector('small')!.textContent = jobs[s.job] ?? '';
   const gauge = (k: string, value: number, max: number, text: string) => {
     const g = el('sb-gauges').querySelector<HTMLElement>(`[data-k="${k}"]`)!;
     const ratio = max > 0 ? Math.max(0, Math.min(1, value / max)) : 0;
-    g.style.setProperty('--empty', (1 - ratio) * 100 + '%');
-    digits(g.querySelector('span')!, text);
+    g.style.setProperty('--fill', ratio * 100 + '%');
+    g.querySelector('span')!.textContent = text;
   };
-  gauge('hp', s.hp, s.maxHp, `[${s.hp}/${s.maxHp}]`);
-  gauge('mp', s.mp, s.maxMp, `[${s.mp}/${s.maxMp}]`);
-  const pct = s.next > 0 ? Math.floor((s.exp / s.next) * 100) : 0;
-  gauge('exp', s.exp, s.next, `${s.exp}[${pct}%]`);
+  gauge('hp', s.hp, s.maxHp, `${s.hp} / ${s.maxHp}`);
+  gauge('mp', s.mp, s.maxMp, `${s.mp} / ${s.maxMp}`);
+  const pct = s.next > 0 ? ((s.exp / s.next) * 100).toFixed(2) : '0.00';
+  gauge('exp', s.exp, s.next, `${s.exp} [${pct}%]`);
 }
 // ---- Windows: HTML recreations of the v40 client's windows ------------------
 // Frames, headers, slots, labels and buttons are CSS so they stay sharp at any
 // size. Only item and skill icons and NPC portraits come from the client art.
 
-function at<T extends HTMLElement>(e: T, x: number, y: number) {
-  e.style.left = x + 'px';
-  e.style.top = y + 'px';
-  return e;
-}
 function picture(src: string) {
   const img = node('img');
   img.alt = '';
@@ -820,13 +798,45 @@ function clientButton(label: string, click: () => void, tone = 'orange') {
   return button(label, click, 'cb ' + tone);
 }
 type Item = Stats['items'][number];
+const tabNames = ['Equip', 'Use', 'Setup', 'Etc', 'Cash'];
+const tabOf = (item: Item) => Math.floor(item.id / 1000000);
+// The info bar under the item grid names the slot under the pointer or focus.
+let info: HTMLElement | undefined;
+function describe(item: Item | undefined, label = '') {
+  if (!info) return;
+  if (!item) {
+    info.replaceChildren(
+      node('span', label ? label + ' · empty' : 'Hover over an item to see it here.', 'hint'),
+    );
+    return;
+  }
+  const icon = node('span', '', 'icon');
+  iconOf(item.id, icon);
+  const text = node('div');
+  text.append(node('b', item.name));
+  const how =
+    item.slot < 0
+      ? 'Equipped'
+      : item.usable
+        ? tabOf(item) === 1
+          ? 'Double-click to equip'
+          : 'Double-click to use'
+        : '';
+  text.append(
+    node('small', [item.quantity > 1 ? '× ' + item.quantity : '', how].filter(Boolean).join(' · ')),
+  );
+  info.replaceChildren(icon, text);
+}
 // One inventory slot: double-click or Enter uses or equips, like the client.
 function cell(item: Item | undefined, index: number, label = '') {
   const b = button('', () => b.focus());
   b.className = 'slot';
-  if (label) b.append(node('span', label, 'hint'));
+  b.onpointerenter = b.onfocus = () => describe(item, label);
   if (!item) {
-    b.disabled = true;
+    if (label) b.append(node('span', label, 'hint'));
+    b.setAttribute('aria-label', label ? label + ', empty' : 'Empty slot');
+    b.classList.add('empty');
+    b.tabIndex = -1;
     return b;
   }
   b.title = item.name + (item.quantity > 1 ? ' × ' + item.quantity : '');
@@ -840,117 +850,226 @@ function cell(item: Item | undefined, index: number, label = '') {
   };
   return b;
 }
-// Equipment slots on the client's 5 × 7 grid: [slot, column, row, label].
+// Equipment around the character: a column each side, weapon, rings and pet
+// accessory along the bottom. [slot, column, row, label]
 const equipSlots: [number, number, number, string][] = [
-  [-1, 1, 0, 'Cap'], [-2, 1, 1, 'Forehead'], [-12, 3, 1, 'Ring'], [-13, 4, 1, 'Ring'],
-  [-3, 2, 2, 'Eye Acc'], [-4, 3, 2, 'Ear Acc'], [-9, 0, 3, 'Mantle'], [-5, 1, 3, 'Clothes'],
-  [-11, 3, 3, 'Weapon'], [-10, 4, 3, 'Shield'], [-8, 0, 4, 'Gloves'], [-6, 1, 4, 'Pants'],
-  [-15, 3, 4, 'Ring'], [-16, 4, 4, 'Ring'], [-7, 1, 5, 'Shoes'], [-14, 3, 6, 'Pet Acc'],
+  [-1, 1, 1, 'Cap'],
+  [-2, 1, 2, 'Face'],
+  [-3, 1, 3, 'Eye'],
+  [-4, 1, 4, 'Ear'],
+  [-9, 1, 5, 'Mantle'],
+  [-5, 6, 1, 'Top'],
+  [-6, 6, 2, 'Bottom'],
+  [-7, 6, 3, 'Shoes'],
+  [-8, 6, 4, 'Gloves'],
+  [-10, 6, 5, 'Shield'],
+  [-11, 1, 6, 'Weapon'],
+  [-12, 2, 6, 'Ring'],
+  [-13, 3, 6, 'Ring'],
+  [-15, 4, 6, 'Ring'],
+  [-16, 5, 6, 'Ring'],
+  [-14, 6, 6, 'Pet'],
 ];
 let bagTab = 1;
 function itemWindow(s: Stats) {
-  const slotOf = (slot: number) => s.items.findIndex((i) => i.slot === slot);
-  const equip = frame('w-equip', 'Equipment Inventory');
-  const grid = node('div', '', 'equip');
-  for (const [slot, x, y, label] of equipSlots) {
-    const i = slotOf(slot);
-    grid.append(at(cell(s.items[i], i, label), 4 + x * 33, 4 + y * 33));
+  const equip = frame('w-equip', 'Equipment');
+  const doll = node('div', '', 'doll');
+  const face = node('canvas', '', 'portrait');
+  face.width = 288;
+  face.height = 360;
+  const look = el('avatar').dataset.look;
+  if (look) drawPortrait(face, look);
+  doll.append(face);
+  for (const [slot, col, row, label] of equipSlots) {
+    const i = s.items.findIndex((it) => it.slot === slot);
+    const c = cell(s.items[i], i, label);
+    c.style.gridArea = `${row} / ${col}`;
+    doll.append(c);
   }
-  equip.append(grid, node('footer'));
-  const inv = frame('w-item', 'Item Inventory');
-  const tabs = node('nav', '', 'tabs');
-  ['Equip', 'Use', 'Setup', 'Etc', 'Cash'].forEach((name, t) => {
-    const tab = button(name, () => {
+  const worn = equipSlots.filter(([slot]) => s.items.some((it) => it.slot === slot)).length;
+  const summary = node('footer');
+  summary.append(node('b', 'Equipped'), node('output', `${worn} / ${equipSlots.length}`, 'box'));
+  equip.append(doll, summary);
+
+  const inv = frame('w-item', 'Inventory');
+  const tabs = node('div', '', 'tabs');
+  tabs.setAttribute('role', 'tablist');
+  tabNames.forEach((name, t) => {
+    const count = s.items.filter((it) => it.slot > 0 && tabOf(it) === t + 1).length;
+    const tab = button('', () => {
       bagTab = t + 1;
       bag();
     });
-    tab.setAttribute('aria-pressed', String(bagTab === t + 1));
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-selected', String(bagTab === t + 1));
+    tab.append(name);
+    if (count) tab.append(node('small', String(count)));
     tabs.append(tab);
   });
+  const mine = s.items.filter((it) => it.slot > 0 && tabOf(it) === bagTab);
+  const size = Math.max(24, Math.ceil(Math.max(0, ...mine.map((it) => it.slot)) / 6) * 6);
   const slots = node('div', '', 'slots');
-  for (let n = 0; n < 24; n++) {
-    const i = s.items.findIndex((it) => it.slot === n + 1 && Math.floor(it.id / 1000000) === bagTab);
+  for (let n = 1; n <= size; n++) {
+    const i = s.items.findIndex((it) => it.slot === n && tabOf(it) === bagTab);
     slots.append(cell(s.items[i], i));
   }
+  info = node('div', '', 'info');
+  describe(undefined);
   const foot = node('footer');
-  foot.append(node('i', '', 'coin'), node('output', s.meso.toLocaleString(), 'box wide'), node('b', 'Mesos'));
-  inv.append(tabs, slots, foot);
+  foot.append(
+    node('i', '', 'coin'),
+    node('output', s.meso.toLocaleString(), 'box wide'),
+    node('b', 'Mesos'),
+  );
+  inv.append(tabs, slots, info, foot);
   content.append(equip, inv);
 }
 const statKeys = ['str', 'dex', 'int', 'luk', 'maxHp', 'maxMp'] as const;
+// The character stat window: a portrait card, gauges and ability tiles. It
+// follows the client's pink and green labels at twice the client's size.
 function statWindow(s: Stats) {
   const w = frame('w-stat', 'Character Stat');
-  const list = node('div', '', 'rows');
-  const row = (label: string, value: string, tone: 'pink' | 'green', key?: (typeof statKeys)[number]) => {
-    const r = node('div', '', 'row ' + tone);
-    r.append(node('span', label, 'label'), node('span', value, 'value'));
-    if (key) {
-      const up = button('', () => send({ type: 'stat', key }), 'up');
-      up.setAttribute('aria-label', 'Raise ' + label);
-      up.disabled = !s.ap;
-      r.append(up);
-    }
-    list.append(r);
+  const raise = (key: (typeof statKeys)[number], name: string) => {
+    const up = button('', () => send({ type: 'stat', key }), 'up');
+    up.setAttribute('aria-label', 'Raise ' + name);
+    up.title = s.ap ? 'Spend 1 AP on ' + name : 'No ability points';
+    up.disabled = !s.ap;
+    return up;
   };
-  row('Name', s.name, 'pink');
-  row('Job', jobs[s.job] ?? 'Job ' + s.job, 'pink');
-  row('Level', String(s.level), 'pink');
-  row('Guild', '-', 'pink');
-  row('HP', `${s.hp} / ${s.maxHp}`, 'pink', 'maxHp');
-  row('MP', `${s.mp} / ${s.maxMp}`, 'pink', 'maxMp');
-  row('Exp.', `${s.exp} (${s.next ? Math.floor((s.exp / s.next) * 100) : 0}%)`, 'pink');
-  row('Fame', String(s.fame), 'pink');
-  list.append(node('hr'));
-  row('STR', String(s.str), 'green', 'str');
-  row('DEX', String(s.dex), 'green', 'dex');
-  row('INT', String(s.int), 'green', 'int');
-  row('LUK', String(s.luk), 'green', 'luk');
+  const card = node('div', '', 'card');
+  const face = node('canvas');
+  face.width = 240;
+  face.height = 240;
+  const look = el('avatar').dataset.look;
+  if (look) drawPortrait(face, look);
+  const who = node('div', '', 'who');
+  const level = node('span', '', 'lv');
+  level.append(node('small', 'Lv.'), String(s.level));
+  who.append(node('b', s.name, 'name'), node('span', jobs[s.job] ?? 'Job ' + s.job, 'job'), level);
+  const facts = node('dl');
+  for (const [k, v] of [
+    ['Guild', '-'],
+    ['Fame', String(s.fame)],
+  ])
+    facts.append(node('dt', k), node('dd', v));
+  who.append(facts);
+  card.append(face, who);
+  const gauges = node('div', '', 'gauges');
+  const gauge = (
+    k: string,
+    label: string,
+    value: number,
+    max: number,
+    text: string,
+    key?: 'maxHp' | 'maxMp',
+  ) => {
+    const g = node('div', '', 'meter ' + k);
+    const bar = node('i');
+    bar.style.setProperty('--fill', (max > 0 ? Math.min(1, value / max) * 100 : 0) + '%');
+    bar.append(node('span', text));
+    g.append(node('b', label), bar);
+    if (key) g.append(raise(key, label));
+    gauges.append(g);
+  };
+  gauge('hp', 'HP', s.hp, s.maxHp, `${s.hp} / ${s.maxHp}`, 'maxHp');
+  gauge('mp', 'MP', s.mp, s.maxMp, `${s.mp} / ${s.maxMp}`, 'maxMp');
+  const pct = s.next > 0 ? ((s.exp / s.next) * 100).toFixed(2) : '0.00';
+  gauge('exp', 'EXP', s.exp, s.next, `${s.exp} / ${s.next} (${pct}%)`);
+  const tiles = node('div', '', 'abilities');
+  for (const [key, name, value] of [
+    ['str', 'STR', s.str],
+    ['dex', 'DEX', s.dex],
+    ['int', 'INT', s.int],
+    ['luk', 'LUK', s.luk],
+  ] as const) {
+    const t = node('div', '', 'tile');
+    t.append(node('b', name), node('output', String(value)), raise(key, name));
+    tiles.append(t);
+  }
   const foot = node('footer');
   foot.append(node('b', 'Ability Point'), node('output', String(s.ap), 'box' + (s.ap ? ' lit' : '')));
-  w.append(list, foot);
+  w.append(card, gauges, node('h3', 'Abilities'), tiles, foot);
   content.append(w);
+}
+// Draw the player's standing look at twice the field size into a square canvas.
+function drawPortrait(canvas: HTMLCanvasElement, look: string, attempt = 0) {
+  const l = art.look(look);
+  const c = canvas.getContext('2d')!;
+  if (l) {
+    // 80 field units across, feet near the bottom whatever the aspect.
+    const k = canvas.width / 80,
+      h = canvas.height / k;
+    c.setTransform(k, 0, 0, k, 0, 0);
+    c.imageSmoothingEnabled = false;
+    c.clearRect(0, 0, 80, h);
+    if (art.drawLook(c, l, l.stand, 0, 40, h - 6, true)) return;
+  }
+  if (attempt < 40) setTimeout(() => canvas.isConnected && drawPortrait(canvas, look, attempt + 1), 100);
 }
 const skillIcon = (id: number) =>
   `Skill/${String(Math.floor(id / 10000)).padStart(3, '0')}.img/skill/${String(id).padStart(7, '0')}/icon`;
 function skillWindow(s: Stats) {
-  const w = frame('w-skill', 'Skill Inventory');
-  const tabs = node('nav', '', 'tabs');
-  tabs.append(node('span', jobs[s.job] ?? 'Skills', 'current'));
-  const book = node('div', '', 'book');
-  book.append(node('span', 'Skill Book', 'badge'), node('b', jobs[s.job] ?? ''));
-  const list = node('div', '', 'skills');
-  if (!s.skills.length)
-    list.append(node('p', 'Visit a job instructor after reaching level 8 for Magician or 10 for other paths.'));
+  const w = frame('w-skill', 'Skills');
+  const card = node('div', '', 'well job');
+  const job = jobs[s.job] ?? 'Job ' + s.job;
+  card.append(node('span', job.slice(0, 1), 'crest'));
+  const who = node('div');
+  who.append(
+    node('b', job),
+    node('small', s.skills.length ? s.skills.length + ' skills' : 'No skills yet'),
+  );
+  card.append(who);
+  const list = node('div', '', 'well skills');
+  if (!s.skills.length) {
+    const empty = node('div', '', 'empty');
+    empty.append(
+      node('b', 'Your skill book is empty'),
+      node(
+        'p',
+        'Reach level 10, or level 8 to become a Magician, then visit a job instructor in Victoria Island.',
+      ),
+    );
+    list.append(empty);
+  }
   for (const k of s.skills) {
     const r = node('div', '', 'skill');
+    const bound = k.id === equippedSkill;
+    r.classList.toggle('bound', bound);
+    r.classList.toggle('passive', !k.active);
     const icon = node('span', '', 'icon');
     icon.append(picture(skillIcon(k.id)));
-    const text = node('div');
-    text.append(node('b', k.name), node('small', `Lv. ${k.level} / ${k.max}`));
+    if (bound) icon.append(node('kbd', 'V'));
+    const text = node('div', '', 'text');
+    const bar = node('i', '', 'bar');
+    bar.style.setProperty('--fill', (k.max ? (k.level / k.max) * 100 : 0) + '%');
+    text.append(
+      node('b', k.name),
+      bar,
+      node('small', `Level ${k.level} / ${k.max}${k.active ? '' : ' · passive'}`),
+    );
     r.append(icon, text);
     if (k.active && k.level) {
-      r.tabIndex = 0;
-      r.title = 'Double-click to bind to V';
-      r.classList.toggle('bound', k.id === equippedSkill);
       const bind = () => {
         equippedSkill = k.id;
         slotSkill();
         skills();
       };
+      const set = button(bound ? 'On V' : 'Set V', bind, 'bind');
+      set.setAttribute('aria-label', bound ? k.name + ' is bound to V' : 'Bind ' + k.name + ' to V');
+      set.disabled = bound;
+      r.append(set);
       r.ondblclick = bind;
-      r.onkeydown = (e) => {
-        if (e.key === 'Enter') bind();
-      };
     }
     const up = button('', () => send({ type: 'learn', id: k.id }), 'up');
     up.setAttribute('aria-label', 'Raise ' + k.name);
+    up.title = k.level >= k.max ? 'Mastered' : s.sp ? 'Spend 1 SP' : 'No skill points';
     up.disabled = !s.sp || k.level >= k.max;
     r.append(up);
     list.append(r);
   }
   const foot = node('footer');
-  foot.append(node('b', 'Skill Point'), node('output', String(s.sp), 'box' + (s.sp ? ' lit' : '')));
-  w.append(tabs, book, list, foot);
+  foot.append(node('b', 'Skill points'), node('output', String(s.sp), 'box' + (s.sp ? ' lit' : '')));
+  w.append(card, list, foot);
   content.append(w);
 }
 function slotSkill() {
@@ -978,8 +1097,13 @@ function npcWindow(d: Extract<Message, { type: 'dialogue' }>) {
   const foot = node('footer');
   foot.append(clientButton('End chat', () => close(), 'green'));
   const right = node('div', '', 'right');
-  const tones: Record<string, string> = { next: 'blue', back: 'blue', previous: 'blue' };
-  const plain = /^(ok|next|yes|no|back|previous|accept|decline|close)$/i;
+  const tones: Record<string, string> = {
+    next: 'blue',
+    continue: 'blue',
+    back: 'blue',
+    previous: 'blue',
+  };
+  const plain = /^(ok|next|continue|yes|no|back|previous|accept|decline|close)$/i;
   if (d.range) {
     const n = node('input');
     n.type = 'number';
@@ -996,7 +1120,10 @@ function npcWindow(d: Extract<Message, { type: 'dialogue' }>) {
     const list = node('ul', '', 'choices');
     d.options.forEach((o, i) => {
       const li = node('li');
-      li.append(button(o, () => reply(i)));
+      const b = button('', () => reply(i));
+      if (i < 9) b.append(node('kbd', String(i + 1)));
+      b.append(node('span', o));
+      li.append(b);
       list.append(li);
     });
     text.append(list);
@@ -1022,25 +1149,15 @@ function drawNpc(canvas: HTMLCanvasElement, template: number, attempt = 0) {
 }
 
 function setupGameUI() {
-  const bar = el('statusbar');
-  bar.style.setProperty('--sb-back', png('UI/StatusBar.img/base/backgrnd'));
-  bar.style.setProperty('--sb-left', png('UI/StatusBar.img/base/backgrnd2'));
-  bar.style.setProperty('--sb-target', png('UI/StatusBar.img/base/chatTarget'));
-  bar.style.setProperty('--sb-bar', png('UI/StatusBar.img/gauge/bar'));
-  bar.style.setProperty('--sb-grad', png('UI/StatusBar.img/gauge/graduation'));
-  bar.style.setProperty('--sb-gray', png('UI/StatusBar.img/gauge/gray'));
-  bar.style.setProperty('--sb-slots', png('UI/StatusBar.img/base/quickSlot'));
   el('sb-chatline').append(el('chat'));
   message.placeholder = 'Press Enter to chat';
   const box = el('quickslot');
   box.replaceChildren(
-    ...quick.map((q, i) => {
+    ...quick.map((q) => {
       const b = button('', q.run);
       b.dataset.key = q.key;
       b.title = `${q.label} (${q.key})`;
       b.setAttribute('aria-label', q.label);
-      b.style.left = 8 + (i % 4) * 35 + 'px';
-      b.style.top = 8 + Math.floor(i / 4) * 35 + 'px';
       b.append(node('em', q.label), node('kbd', q.key));
       return b;
     }),
@@ -1195,13 +1312,36 @@ function movement() {
     send({ type: 'climb', dir: climb });
   }
 }
+const controlKeys = new Set([
+  'Enter',
+  'NumpadEnter',
+  'Space',
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+]);
 function keyDown(e: KeyboardEvent) {
-  if (!field || dialog.open || e.altKey || e.metaKey) return;
+  if (!field || e.altKey || e.metaKey) return;
   if (document.activeElement === message) {
     if (e.key === 'Escape') message.blur();
     return;
   }
+  // Modal panels such as NPC chat and the menu handle their own keys.
+  if (dialog.open && !isFloating()) return;
   if (e.code === 'Tab') return;
+  // After tabbing into a floating window, its focused control takes Enter,
+  // Space and the arrows, and Escape returns the keys to the game.
+  const target = e.target as HTMLElement;
+  if (
+    isFloating() &&
+    dialog.contains(target) &&
+    target !== dialog &&
+    (controlKeys.has(e.code) || target.tagName === 'INPUT')
+  ) {
+    if (e.code === 'Escape') close();
+    return;
+  }
   e.preventDefault();
   if (e.repeat) return;
   keys.add(e.code);
@@ -1212,19 +1352,20 @@ function keyDown(e: KeyboardEvent) {
       message.focus();
       break;
     case 'KeyI':
-      bag();
+      toggleWindow('bag', bag);
       break;
     case 'KeyK':
-      skills();
+      toggleWindow('skills', skills);
       break;
     case 'KeyV':
       cast();
       break;
     case 'KeyC':
-      attributes();
+      toggleWindow('stats', attributes);
       break;
     case 'Escape':
-      menu();
+      if (isFloating()) close();
+      else menu();
       break;
     case 'Space':
       action(keys.has('ArrowDown') || keys.has('KeyS') ? 'drop' : 'jump');
@@ -1272,6 +1413,37 @@ el('world').addEventListener('pointerup', (e) => {
 });
 
 el('close').onclick = close;
+// A click inside a floating window hands the keys back to the game, so Space
+// jumps instead of pressing the button again.
+dialog.addEventListener('pointerup', () => {
+  if (isFloating())
+    queueMicrotask(() => {
+      const a = document.activeElement as HTMLElement | null;
+      if (a && dialog.contains(a) && a.tagName !== 'INPUT') a.blur();
+    });
+});
+// In modal panels the arrows move between buttons, and 1 to 9 pick an NPC's options.
+dialog.addEventListener('keydown', (e) => {
+  if (isFloating() || (e.target as HTMLElement).tagName === 'INPUT') return;
+  const n = /^(Digit|Numpad)([1-9])$/.exec(e.code);
+  if (n) {
+    const choice = content.querySelectorAll<HTMLButtonElement>('.choices button, #content > button')[
+      Number(n[2]) - 1
+    ];
+    if (choice) {
+      e.preventDefault();
+      choice.click();
+    }
+    return;
+  }
+  const d = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.code];
+  const items = focusables().filter((b) => b.id !== 'close' && b.offsetParent);
+  if (!d || !items.length) return;
+  e.preventDefault();
+  const i = items.indexOf(document.activeElement as HTMLElement);
+  const next = i < 0 ? (d > 0 ? 0 : items.length - 1) : (i + d + items.length) % items.length;
+  items[next]!.focus();
+});
 dialog.oncancel = (e) => {
   e.preventDefault();
   if (!el('close').hidden) close();
@@ -1282,6 +1454,7 @@ el('options').onclick = menu;
 play.onclick = quickPlay;
 signin.onclick = () => account();
 el('register').onclick = () => account(true);
+el('audio').setAttribute('aria-pressed', String(soundOn()));
 el('audio').onclick = () => el('audio').setAttribute('aria-pressed', String(toggle()));
 el('fullscreen').onclick = () => {
   void (

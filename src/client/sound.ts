@@ -1,7 +1,28 @@
 import * as art from './art.ts';
 
 let ctx: AudioContext | undefined;
-let enabled = false;
+const key = 'razzle.sound.v1';
+// Sound starts on unless the player turned it off before.
+let enabled = (() => {
+  try {
+    return localStorage.getItem(key) !== 'off';
+  } catch {
+    return true;
+  }
+})();
+export const soundOn = () => enabled;
+// Browsers start audio only after the first click or key press.
+function unlock() {
+  ctx ??= new AudioContext();
+  void ctx.resume();
+  sync();
+  if (ctx.state === 'running' || !bgm.paused) {
+    removeEventListener('pointerdown', unlock, true);
+    removeEventListener('keydown', unlock, true);
+  }
+}
+addEventListener('pointerdown', unlock, true);
+addEventListener('keydown', unlock, true);
 const bgm = new Audio();
 bgm.loop = true;
 bgm.volume = 0.35;
@@ -68,6 +89,11 @@ export function toggle() {
   ctx ??= new AudioContext();
   void ctx.resume();
   enabled = !enabled;
+  try {
+    localStorage.setItem(key, enabled ? 'on' : 'off');
+  } catch {
+    // Storage is optional.
+  }
   sfx('UI/BtMouseClick');
   tone(660, 0.22);
   tone(990, 0.28, 0.1);

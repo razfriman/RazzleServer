@@ -263,7 +263,7 @@ export class Adventure {
     const { field, data, body } = this.p;
     const visible = (at: Point) =>
       Math.abs(body.position.x - at.x) < 1100 && Math.abs(body.position.y - at.y) < 800;
-    const frame: Frame = { type: 'frame', players: [], mobs: [], drops: [] };
+    const frame: Frame = { type: 'frame', t: Date.now(), players: [], mobs: [], drops: [] };
     for (const { body: b, c } of field.players.values())
       if (visible(b.position))
         frame.players.push({

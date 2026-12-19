@@ -1,4 +1,4 @@
-import type { Frame, MapView, Point } from '../browser/messages.ts';
+import type { Actor, Frame, MapView, Point } from '../browser/messages.ts';
 import { hero, monster, treasure } from './sprites.ts';
 import * as art from './art.ts';
 import { music, sfx } from './sound.ts';
@@ -74,6 +74,15 @@ function ledge(c: Pen, x: number, y: number, x2: number, y2: number, id: number)
   c.restore();
 }
 // Drops take this long to fly out of a monster and rise this high above the line.
+type Mob = Frame['mobs'][number];
+interface Snap {
+  t: number;
+  players: Map<number, Actor>;
+  mobs: Map<number, Mob>;
+}
+/** How far behind the newest snapshot the view runs, so there is always a
+ * later snapshot to move toward. The server sends 30 a second. */
+const interpDelay = 50;
 const dropFlight = 600,
   dropArc = 60;
 interface MobState {
@@ -109,15 +118,51 @@ export class Scene {
     )?.id;
   }
   private active = false;
+  private snaps: Snap[] = [];
+  /** Local clock minus server clock, taken from the fastest arrival. */
+  private offset = Infinity;
+  private arrival = 0;
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
-    this.ctx = canvas.getContext('2d')!;
+    this.ctx = canvas.getContext('2d', { alpha: false })!;
+  }
+  // Players and monsters between the two snapshots around the render time,
+  // with how far each moved between them. Past the newest snapshot motion
+  // continues for up to half an interval.
+  private view(now: number) {
+    const s = this.snaps;
+    if (!s.length) return;
+    const rt = now - this.offset - interpDelay;
+    let a = 0;
+    while (a + 1 < s.length && s[a + 1]!.t <= rt) a++;
+    const b = Math.min(a + 1, s.length - 1);
+    if (a === b && a > 0) a--;
+    const A = s[a]!,
+      B = s[b]!;
+    const span = B.t - A.t;
+    const k = span > 0 ? Math.max(0, Math.min(1.5, (rt - A.t) / span)) : 1;
+    const at = <T extends Point>(to: T, from: T | undefined) =>
+      from
+        ? {
+            p: to,
+            x: from.x + (to.x - from.x) * k,
+            y: from.y + (to.y - from.y) * k,
+            vx: to.x - from.x,
+            vy: to.y - from.y,
+          }
+        : { p: to, x: to.x, y: to.y, vx: 0, vy: 0 };
+    return {
+      players: [...B.players.values()].map((p) => at(p, A.players.get(p.id))),
+      mobs: [...B.mobs.values()].map((m) => at(m, A.mobs.get(m.id))),
+    };
   }
   open(field: MapView) {
     this.field = field;
     this.frame = undefined;
     this.camera = undefined;
     this.positions.clear();
+    this.snaps = [];
+    this.offset = Infinity;
     this.swings.clear();
     this.mobs.clear();
     this.drops.clear();
@@ -140,6 +185,18 @@ export class Scene {
   update(frame: Frame) {
     const now = performance.now();
     this.frame = frame;
+    const lag = now - frame.t;
+    // Follow the fastest arrival, relax slowly for clock drift, and start over
+    // when the server clock jumps.
+    this.offset =
+      lag - this.offset > 250 ? lag : Math.min(lag, this.offset + (now - this.arrival) * 0.002);
+    this.arrival = now;
+    this.snaps.push({
+      t: frame.t,
+      players: new Map(frame.players.map((p) => [p.id, p])),
+      mobs: new Map(frame.mobs.map((m) => [m.id, m])),
+    });
+    if (this.snaps.length > 12) this.snaps.shift();
     for (const id of this.positions.keys())
       if (!frame.players.some((p) => p.id === id)) {
         this.positions.delete(id);
@@ -243,8 +300,10 @@ export class Scene {
       h = ch / scale;
     const dt = Math.min(80, now - this.last);
     this.last = now;
-    const me = frame.players.find((p) => p.id === field.self);
-    if (!me) return;
+    const view = this.view(now);
+    const mine = view?.players.find((v) => v.p.id === field.self);
+    if (!view || !mine) return;
+    const me = { ...mine.p, x: mine.x, y: mine.y };
     const s = art.scene(field.id);
     if (s && this.tune !== field.id) {
       this.tune = field.id;
@@ -266,8 +325,10 @@ export class Scene {
           ? (top + bottom) / 2
           : Math.min(bottom - h * (1 - anchor), Math.max(top + h * anchor, center.y));
     }
-    const ox = Math.round(w / 2 - center.x),
-      oy = Math.round(h * anchor - center.y);
+    // Offsets land on whole device pixels so the camera glides in 1-pixel steps.
+    const ox = Math.round((w / 2 - center.x) * scale) / scale,
+      oy = Math.round((h * anchor - center.y) * scale) / scale;
+    art.pixelGrid(scale);
     this.transform = { ox, oy, zoom: scale / dpr };
     c.setTransform(scale, 0, 0, scale, 0, 0);
     c.imageSmoothingEnabled = false;
@@ -329,7 +390,7 @@ export class Scene {
       const frames = anim?.stand ?? (anim && Object.values(anim)[0]);
       if (frames && art.animate(c, frames, t + n.id * 97, n.x, n.y, n.flip)) {
         tag(c, n.name, n.x, n.y + 4, '#ffdd76');
-        const top = Math.min(...frames.map((f) => f.y));
+        const top = art.top(frames);
         if (Math.hypot(me.x - n.x, me.y - n.y) < 480)
           label(c, 'E', n.x, n.y + top - 12 + Math.sin(now / 220) * 3, '#633719', '#ffe17b');
         continue;
@@ -357,32 +418,34 @@ export class Scene {
           1 - (now - d.start) / 1200,
         );
     }
-    for (const m of frame.mobs) {
-      if (m.x + ox < -70 || m.x + ox > w + 70 || m.y + oy < -40 || m.y + oy > h + 70) continue;
+    for (const { p: m, x: mx, y: my } of view.mobs) {
+      if (mx + ox < -70 || mx + ox > w + 70 || my + oy < -40 || my + oy > h + 70) continue;
       const state = this.mobs.get(m.id);
+      // Defeated monsters play their death where the server last saw them.
+      if (!state) continue;
       const anim = art.life('mob', m.template);
       let top = -48,
         drawn = false;
       if (anim && state) {
         const hurt = now - state.hit < 450 && anim.hit1;
         const frames = hurt || anim.move || anim.fly || anim.stand || Object.values(anim)[0]!;
-        drawn = art.animate(c, frames, hurt ? now - state.hit : t + m.id * 131, m.x, m.y, state.right);
-        if (drawn) top = Math.min(...frames.map((f) => f.y)) - 8;
+        drawn = art.animate(c, frames, hurt ? now - state.hit : t + m.id * 131, mx, my, state.right);
+        if (drawn) top = art.top(frames) - 8;
       }
       if (!drawn) {
-        shadow(c, m.x, m.y);
+        shadow(c, mx, my);
         c.save();
-        c.translate(m.x, m.y + 2 * Math.sin(now / 260 + m.id));
-        c.scale(me.x < m.x ? -2.6 : 2.6, 2.6);
+        c.translate(mx, my + 2 * Math.sin(now / 260 + m.id));
+        c.scale(me.x < mx ? -2.6 : 2.6, 2.6);
         monster(c, m.template);
         c.restore();
       }
-      if (m.hp < m.max || Math.hypot(me.x - m.x, me.y - m.y) < 130) {
-        label(c, m.name, m.x, m.y + top);
+      if (m.hp < m.max || Math.hypot(me.x - mx, me.y - my) < 130) {
+        label(c, m.name, mx, my + top);
         c.fillStyle = '#492535';
-        c.fillRect(m.x - 22, m.y + top + 6, 44, 5);
+        c.fillRect(mx - 22, my + top + 6, 44, 5);
         c.fillStyle = '#94dc50';
-        c.fillRect(m.x - 21, m.y + top + 7, (42 * m.hp) / m.max, 3);
+        c.fillRect(mx - 21, my + top + 7, (42 * m.hp) / m.max, 3);
       }
     }
     for (const d of frame.drops) {
@@ -403,16 +466,10 @@ export class Scene {
       const to = this.positions.get(d.by) ?? d;
       this.item(c, d, d.x + (to.x - d.x) * k * k, d.y + (to.y - 30 - d.y) * k * k, t, 0, 1 - k);
     }
-    for (const p of frame.players) {
-      const prev = this.positions.get(p.id) ?? { x: p.x, y: p.y };
-      const moving = Math.abs(p.x - prev.x) > 1;
-      const climbing = Math.abs(p.y - prev.y) > 1;
-      const a = 1 - Math.exp(-dt / 38);
-      prev.x += (p.x - prev.x) * a;
-      prev.y += (p.y - prev.y) * a;
-      this.positions.set(p.id, prev);
-      const x = Math.round(prev.x),
-        y = Math.round(prev.y);
+    for (const { p, x, y, vx, vy } of view.players) {
+      const moving = Math.abs(vx) > 0.5;
+      const climbing = Math.abs(vy) > 0.5;
+      this.positions.set(p.id, { x, y });
       const swing = (now - (this.swings.get(p.id) ?? -1000)) / 255;
       const attacking = swing >= 0 && swing < 1;
       const look = art.look(p.look);

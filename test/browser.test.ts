@@ -68,15 +68,37 @@ test(
         const next = await incoming.next();
         assert(!next.done);
         const msg = JSON.parse(String(next.value[0])) as Event;
-        if (msg.type === type) return msg as Extract<Event, { type: T }>;
+        if (msg.type === type) return msg as Extract<Event, { type: T }> & Event;
         if (msg.type === 'error') assert.fail(msg.text);
       }
     }
     assert.equal((await read('hello')).world, 'Tespia');
     send({ type: 'login', name: 'Online', password: 'testing', register: true });
     assert.equal((await read('roster')).characters.length, 0);
-    send({ type: 'create', name: 'WebHero', style: 1 });
-    const id = (await read('roster')).characters[0]!.id;
+    send({
+      type: 'create',
+      name: 'BadRoll',
+      style: 0,
+      choice: [0, 0, 0, 0, 0, 0, 0, 0],
+      stats: [13, 13, 4, 4],
+    });
+    assert.equal(
+      ((await read('error')) as { text: string }).text,
+      'That name is unavailable or the roster is full.',
+    );
+    send({ type: 'create', name: 'BadPick', style: 0, choice: [31, 0, 0, 0, 0, 0, 0, 0] });
+    assert.equal(((await read('error')) as { text: string }).text, 'That look is unavailable.');
+    send({
+      type: 'create',
+      name: 'WebHero',
+      style: 0,
+      choice: [1, 1, 0, 0, 1, 0, 0, 0],
+      stats: [4, 13, 4, 4],
+    });
+    const roster = await read('roster');
+    const id = roster.characters[0]!.id;
+    assert.deepEqual(roster.characters[0]!.stats, [4, 13, 4, 4]);
+    assert.equal(Object.keys(roster.options).length, 8);
     send({ type: 'enter', id: id + 1, channel: 0 });
     await read('error');
     send({ type: 'enter', id, channel: 0 });

@@ -73,22 +73,36 @@ export function frameAt<T extends { delay?: number }>(frames: T[], t: number, lo
   }
   return { frame: frames.at(-1)!, progress: 1 };
 }
+// Sprites land on whole device pixels: the renderer sets how many device
+// pixels one field unit covers, so motion moves in single-pixel steps.
+let grid = 1;
+export function pixelGrid(devicePixelsPerUnit: number) {
+  grid = devicePixelsPerUnit;
+}
+const snap = (v: number) => Math.round(v * grid) / grid;
 /** Draw a sprite with its origin at (x, y), mirrored when flip is set. A seam
  * overlap hides hairline gaps between tiles at fractional zoom levels. */
 export function draw(c: Pen, s: Sprite, x: number, y: number, flip = false, alpha = 1, seam = 0) {
   const img = image(s.src);
   if (!img) return false;
   if (alpha <= 0) return true;
-  c.globalAlpha = alpha;
+  if (alpha !== 1) c.globalAlpha = alpha;
   if (flip) {
     c.save();
-    c.translate(Math.round(x), Math.round(y));
+    c.translate(snap(x), snap(y));
     c.scale(-1, 1);
     c.drawImage(img, s.x, s.y, s.w + seam, s.h + seam);
     c.restore();
-  } else c.drawImage(img, Math.round(x + s.x), Math.round(y + s.y), s.w + seam, s.h + seam);
-  c.globalAlpha = 1;
+  } else c.drawImage(img, snap(x + s.x), snap(y + s.y), s.w + seam, s.h + seam);
+  if (alpha !== 1) c.globalAlpha = 1;
   return true;
+}
+const tops = new WeakMap<Sprite[], number>();
+/** The highest point of an animation above its origin. */
+export function top(frames: Sprite[]) {
+  let t = tops.get(frames);
+  if (t === undefined) tops.set(frames, (t = Math.min(...frames.map((f) => f.y))));
+  return t;
 }
 /** Draw a field's backgrounds. Parallax and tiling follow the original client:
  * rx and ry set how far a layer moves with the camera, types 4 to 7 drift on

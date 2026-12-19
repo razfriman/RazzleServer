@@ -8,9 +8,9 @@ import { music } from './sound.ts';
 export type Step = 'title' | 'world' | 'roster' | 'create';
 /** Camera centre of each stage in field coordinates, on the stage's signboards
  * so a wide window that crops the 600-unit stage height loses only scenery. */
-const stages: Record<Step, number> = { title: -50, world: -640, roster: -1176, create: -1790 };
+const stages: Record<Step, number> = { title: -85, world: -640, roster: -1176, create: -1790 };
 /** The field area every screen keeps in view, wide enough for the signboards. */
-const keep = { left: -240, right: 340 };
+const keep = { left: -305, right: 350 };
 /** The title backdrop is 800 units wide with a ragged left edge the client's frame hid. */
 const backdrop = { left: -385, right: 400 };
 
@@ -36,13 +36,14 @@ export class Lobby {
   private selectedName = '';
   private tuned = false;
   private zoom = 0;
+  private transform = '';
 
   private readonly canvas: HTMLCanvasElement;
   private readonly stage: HTMLElement;
   constructor(canvas: HTMLCanvasElement, stage: HTMLElement) {
     this.canvas = canvas;
     this.stage = stage;
-    this.ctx = canvas.getContext('2d')!;
+    this.ctx = canvas.getContext('2d', { alpha: false })!;
     this.logo.src = '/logo.png';
   }
   /** True once the login field has loaded from the client archive. */
@@ -85,10 +86,14 @@ export class Lobby {
     }
     // Fill the window, but always keep 560 field units of height and the
     // signboards' width in view.
-    const zoom = Math.min(
-      Math.max(innerWidth / (backdrop.right - backdrop.left - 15), innerHeight / 570),
-      innerHeight / 450,
-      innerWidth / (keep.right - keep.left),
+    // Never zoom out past the edges of the backdrop.
+    const zoom = Math.max(
+      innerWidth / (backdrop.right - backdrop.left - 15),
+      Math.min(
+        Math.max(innerWidth / (backdrop.right - backdrop.left - 15), innerHeight / 570),
+        innerHeight / 450,
+        innerWidth / (keep.right - keep.left),
+      ),
     );
     if (zoom !== this.zoom) {
       this.zoom = zoom;
@@ -106,8 +111,9 @@ export class Lobby {
     if (Math.abs(goal - cam.y) < 0.5) cam.y = goal;
     const middle = (keep.left + keep.right) / 2;
     cam.x = Math.min(backdrop.right - w / 2, Math.max(backdrop.left + w / 2, middle));
-    const ox = w / 2 - cam.x,
-      oy = h / 2 - cam.y;
+    const ox = Math.round((w / 2 - cam.x) * zoom * dpr) / (zoom * dpr),
+      oy = Math.round((h / 2 - cam.y) * zoom * dpr) / (zoom * dpr);
+    art.pixelGrid(zoom * dpr);
     const t = now - this.opened;
     c.setTransform(zoom * dpr, 0, 0, zoom * dpr, 0, 0);
     c.imageSmoothingEnabled = false;
@@ -118,17 +124,21 @@ export class Lobby {
     c.translate(ox, oy);
     for (const layer of s.layers)
       for (const p of layer) {
-        if (p.frames[0]?.src.includes('/Title/logo/')) {
+        const src = p.frames[0]?.src ?? '';
+        if (src.includes('/Title/logo/')) {
           this.drawLogo(c, p.x, p.y, t);
           continue;
         }
+        // The client's signboards carry low-resolution text; the HTML panels replace them.
+        if (src.includes('/signboard/')) continue;
         art.animate(c, p.frames, t, p.x, p.y, p.flip, 1, 0.6);
       }
     for (const st of this.standees) this.drawStandee(c, st, now);
     c.restore();
     art.backs(c, s, true, t, w, h, cam.x, cam.y, ox, oy);
     // The HTML layer follows the same camera in CSS pixels.
-    this.stage.style.transform = `translate(${ox * zoom}px, ${oy * zoom}px) scale(${zoom})`;
+    const transform = `translate(${ox * zoom}px, ${oy * zoom}px) scale(${zoom})`;
+    if (transform !== this.transform) this.stage.style.transform = this.transform = transform;
   };
 
   // The RazzleServer logo takes the place of the client's title logo, fading in as it did.
@@ -151,38 +161,71 @@ export class Lobby {
       this.selectedAt = now;
     }
     const t = now - this.selectedAt;
-    // The selection beam opens once, then sparkles rise through it.
-    if (st.selected) {
-      const beam = art.frames('UI/Login.img/CharSelect/effect/1'),
-        rise = art.frames('UI/Login.img/CharSelect/effect/0');
-      if (beam) art.animate(c, beam, Math.min(t, 449), st.x, st.y - 330, false, 0.8, 0);
-      if (rise) art.animate(c, rise, t, st.x, st.y);
-    }
+    if (st.selected) spotlight(c, st.x, st.y, t, now);
     const look = st.look ? art.look(st.look) : undefined;
     if (look) art.drawLook(c, look, st.selected ? look.walk : look.stand, now, st.x, st.y, true);
     if (st.name.trim()) nameTag(c, st.name, st.x, st.y + 4, !!st.selected);
   }
 }
 
-// The client's three-part name tag, from UI/Login.img/CharSelect/nameTag.
+// A rounded name tag under a character, gold when selected.
 function nameTag(c: CanvasRenderingContext2D, text: string, x: number, y: number, selected: boolean) {
-  const base = `UI/Login.img/CharSelect/nameTag/${selected ? 1 : 0}/`;
-  const [l, m, r] = [0, 1, 2].map((i) => art.image(base + i));
   c.save();
-  c.font = '700 11px Nunito, system-ui, sans-serif';
-  const tw = Math.ceil(c.measureText(text).width) + 6;
-  const left = Math.round(x - tw / 2);
-  if (l && m && r) {
-    c.drawImage(l, left - l.width, y);
-    c.drawImage(m, left, y, tw, m.height);
-    c.drawImage(r, left + tw, y);
-  } else {
-    c.fillStyle = '#000a';
-    c.fillRect(left - 4, y, tw + 8, 18);
+  c.font = '800 12px Nunito, system-ui, sans-serif';
+  const w = Math.ceil(c.measureText(text).width) + 14;
+  c.beginPath();
+  c.roundRect(x - w / 2, y + 2, w, 18, 5);
+  c.fillStyle = selected ? '#5a3214f0' : '#000000b0';
+  c.fill();
+  if (selected) {
+    c.strokeStyle = '#ffc76b';
+    c.lineWidth = 1.5;
+    c.stroke();
   }
   c.fillStyle = selected ? '#ffe9a6' : '#fff';
   c.textAlign = 'center';
   c.textBaseline = 'middle';
-  c.fillText(text, x, y + (selected ? 11 : 10));
+  c.fillText(text, x, y + 11.5);
+  c.restore();
+}
+
+// The selected character stands in a soft beam of light that opens once, with
+// a glow at their feet and sparkles drifting up through it.
+function spotlight(c: CanvasRenderingContext2D, x: number, y: number, t: number, now: number) {
+  const open = Math.min(1, t / 420),
+    ease = 1 - (1 - open) ** 3;
+  const pulse = 0.85 + 0.15 * Math.sin(now / 520);
+  const width = 34 + 10 * ease;
+  c.save();
+  c.globalCompositeOperation = 'lighter';
+  const beam = c.createLinearGradient(0, y - 260, 0, y);
+  beam.addColorStop(0, '#fff3c000');
+  beam.addColorStop(0.55, `rgba(255, 236, 170, ${0.22 * ease * pulse})`);
+  beam.addColorStop(1, `rgba(255, 246, 210, ${0.42 * ease * pulse})`);
+  c.fillStyle = beam;
+  c.beginPath();
+  c.moveTo(x - width * 0.55, y - 260);
+  c.lineTo(x + width * 0.55, y - 260);
+  c.lineTo(x + width, y);
+  c.lineTo(x - width, y);
+  c.closePath();
+  c.fill();
+  const glow = c.createRadialGradient(x, y, 0, x, y, 46);
+  glow.addColorStop(0, `rgba(255, 230, 150, ${0.55 * ease})`);
+  glow.addColorStop(1, 'rgba(255, 200, 90, 0)');
+  c.fillStyle = glow;
+  c.beginPath();
+  c.ellipse(x, y, 46, 11, 0, 0, Math.PI * 2);
+  c.fill();
+  for (let i = 0; i < 14; i++) {
+    const life = ((now / 1000) * (0.35 + (i % 5) * 0.06) + i * 0.137) % 1;
+    const px = x + Math.sin(i * 12.9 + now / 700) * (width * 0.7) * (1 - life * 0.4);
+    const py = y - 6 - life * 150;
+    const r = (1.2 + (i % 3) * 0.6) * (1 - life);
+    c.fillStyle = `rgba(255, 244, 200, ${ease * (1 - life) * 0.9})`;
+    c.beginPath();
+    c.arc(px, py, r, 0, Math.PI * 2);
+    c.fill();
+  }
   c.restore();
 }

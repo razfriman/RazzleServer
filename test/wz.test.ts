@@ -325,7 +325,20 @@ test('the browser host serves client art and refuses other paths', { skip }, asy
   assert.ok(map.ladders.length);
   assert.equal((await get('/wz/sound/Bgm00/RestNPeace.mp3')).headers.get('content-type'), 'audio/mpeg');
   assert.equal((await get('/wz/sound/Weapon/swordL/Attack.mp3')).status, 200);
+  // The login field stacks the title, world, roster and creation stages.
+  const login = (await (await get('/wz/login.json')).json()) as {
+    backs: unknown[];
+    layers: unknown[];
+    bounds: { top: number };
+  };
+  assert.ok(login.backs.length && login.layers.length && login.bounds.top < -1800);
+  const beam = (await (await get('/wz/frames/UI/Login.img/CharSelect/effect/1.json')).json()) as {
+    src: string;
+  }[];
+  assert.ok(beam.length > 1 && beam.every((f) => f.src.startsWith('UI/Login.img/')));
   for (const bad of [
+    '/wz/frames/UI/Login.img/Nothing.json',
+    '/wz/frames/..%2FData.wz.json',
     '/wz/png/Mob/0100100.img/info',
     '/wz/png/..%2FData.wz',
     '/wz/png/Mob/0100100.img/stand/0%00',

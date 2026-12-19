@@ -106,6 +106,8 @@ export interface MapView {
 }
 export interface Frame {
   type: 'frame';
+  /** Server time in milliseconds, for interpolating between snapshots. */
+  t: number;
   players: Actor[];
   mobs: (Point & { id: number; template: number; name: string; hp: number; max: number })[];
   /** A new drop carries the point it was released from, and mesos their amount. */
