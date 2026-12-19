@@ -15,6 +15,8 @@ import type { ClientAssets } from '../wz/assets.ts';
 import { Herd, gait } from './mobs.ts';
 import { AdminTools } from './admin.ts';
 import { damageMob } from '../game/combat.ts';
+import type { Field } from '../game/field.ts';
+import { REACH } from '../game/reactors.ts';
 import { moderate, online } from '../game/moderation.ts';
 import { cashView, shopCommand } from '../game/shop.ts';
 
@@ -530,11 +532,19 @@ export class Adventure {
       this.community();
     }
     const { field, data, body } = this.p;
+    // Reactors change rarely, so their whole list goes out only when one changes.
+    if (field !== this.reactorField || field.reactors.stamp !== this.reactorStamp) {
+      this.reactorField = field;
+      this.reactorStamp = field.reactors.stamp;
+      this.send({ type: 'reactors', list: field.reactors.view() });
+    }
     const encoded = this.viewer.frame(fieldFrame(field, data, stamp), body.position, Date.now());
     if (encoded) this.send({ type: 'frame' } as FrameWire, encoded);
   }
   /** Set after the player's own party, buddy or trade action, to show it at once. */
   private communityDirty = false;
+  private reactorField?: Field;
+  private reactorStamp = -1;
   // Only the field's controller drives its monsters, so each moves once a tick.
   private patrol() {
     const p = this.p;
@@ -667,6 +677,7 @@ export class Adventure {
     );
     if (mob && this.p.admin && this.tools.flags.oneHit && field.mobs.has(mob.oid))
       damageMob(this.p, mob, mob.hp);
+    field.reactors.strike(this.p, this.motion.left, magic || ranged ? REACH.ranged : REACH.melee);
     this.send({
       type: 'strike',
       id: c.id,

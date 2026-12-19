@@ -43,6 +43,7 @@ export class Runtime {
     } catch (e) {
       console.warn('Ignoring client archive', config.ClientArchive, (e as Error).message);
     }
+    for (const channel of this.channels) channel.reactors = (map) => this.client?.reactors(map) ?? [];
   }
   channel(world: number, index: number) {
     return this.channels.find((ch) => ch.world.Id === world && ch.index === index);

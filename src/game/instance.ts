@@ -77,7 +77,7 @@ export class Kerning implements Instance {
   private next() {
     const channel = this.leader.channel;
     const map = first + this.stage;
-    this.field = new Field(channel, channel.data.maps.get(map)!);
+    this.field = new Field(channel, channel.data.maps.get(map)!, map);
     if (this.stage > 0 && this.stage < 4) {
       const positions = puzzles[this.stage - 1]!.map((_, i) => i);
       while (positions.length > 3) positions.splice(Math.floor(channel.random() * positions.length), 1);
@@ -180,7 +180,7 @@ export class Trial implements Instance {
     this.home = p.c.map;
     const family = Math.floor(p.c.job / 100);
     const map = (third ? 108010001 : 108000000) + [0, 300, 200, 100, 400][family]!;
-    this.field = new Field(p.channel, p.data.maps.get(map)!);
+    this.field = new Field(p.channel, p.data.maps.get(map)!, map);
     this.deadline = p.channel.now() + 900000;
     this.target = third ? 1 : 30;
     this.key = third ? 'thirdTrial' : 'secondTrial';

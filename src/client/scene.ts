@@ -1,4 +1,4 @@
-import type { Actor, Frame, MapView, Point } from '../browser/messages.ts';
+import type { Actor, Frame, MapView, Point, ReactorView } from '../browser/messages.ts';
 import { hero, monster, treasure } from './sprites.ts';
 import * as art from './art.ts';
 import { music, sfx } from './sound.ts';
@@ -161,6 +161,8 @@ export class Scene {
   private swings = new Map<number, number>();
   private mobs = new Map<number, MobState>();
   private drops = new Map<number, { start: number; from?: Point }>();
+  /** Reactors by id, with the state a hit left and when, to play its hit animation. */
+  private reactors = new Map<number, ReactorView & { from: number; since: number }>();
   private taken: (Frame['drops'][number] & { by: number; start: number })[] = [];
   private dying: (MobState & { start: number })[] = [];
   private pops: { text: string; at: Point; start: number; color: string }[] = [];
@@ -233,6 +235,7 @@ export class Scene {
     this.swings.clear();
     this.mobs.clear();
     this.drops.clear();
+    this.reactors.clear();
     this.taken = [];
     this.dying = [];
     this.pops = [];
@@ -243,6 +246,21 @@ export class Scene {
       this.active = true;
       requestAnimationFrame(this.render);
     }
+  }
+  /** Replace the map's reactors; one whose hit count rose plays its old state's hit animation. */
+  setReactors(list: ReactorView[]) {
+    const now = performance.now();
+    const next = new Map<number, ReactorView & { from: number; since: number }>();
+    for (const r of list) {
+      const old = this.reactors.get(r.id);
+      const struck = !!old && r.hits > old.hits;
+      next.set(r.id, {
+        ...r,
+        from: struck ? old.state : (old?.from ?? -1),
+        since: struck ? now : (old?.since ?? 0),
+      });
+    }
+    this.reactors = next;
   }
   stop() {
     this.active = false;
@@ -468,6 +486,18 @@ export class Scene {
         label(c, '↑ ' + name, 0, -52);
         c.restore();
       }
+    for (const r of this.reactors.values()) {
+      if (r.x + ox < -260 || r.x + ox > w + 260 || r.y + oy < -260 || r.y + oy > h + 260) continue;
+      // A struck reactor plays the hit animation of the state it left, then rests in its new state.
+      const hit = r.from >= 0 ? art.frames(`${r.path}/${r.from}/hit`) : undefined;
+      const played = now - r.since;
+      if (hit?.length && played < hit.reduce((n, f) => n + Math.max(30, f.delay ?? 100), 0)) {
+        art.animate(c, hit, played, r.x, r.y, r.flip, 1);
+        continue;
+      }
+      const idle = art.frames(`${r.path}/${r.state}`);
+      if (idle?.length) art.animate(c, idle, now, r.x, r.y, r.flip);
+    }
     for (const n of field.npcs) {
       if (n.x + ox < -80 || n.x + ox > w + 80 || n.y + oy < -40 || n.y + oy > h + 130) continue;
       const anim = art.life('npc', n.template);

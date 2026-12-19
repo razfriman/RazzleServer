@@ -49,46 +49,9 @@ export class FieldEvent {
   private teams = new Map<number, number>();
   private hitPoints = new Map<number, number>();
   private scores = [0, 0];
-  private reactor = 0;
-  private resetAt = 0;
   private f: Field;
   constructor(f: Field) {
     this.f = f;
-  }
-  join(p: Player) {
-    if (p.c.map === 280030000 && !this.resetAt)
-      p.send(new Writer(Out.ReactorEnterField).i16(0).u8(this.reactor).i16(-300).i16(-221).i16(514));
-  }
-  activate(p: Player, index: number, stance: number) {
-    const f = this.f;
-    if (
-      p.c.map !== 280030000 ||
-      index !== 0 ||
-      p.c.level < 50 ||
-      this.resetAt ||
-      f.mobs.size ||
-      !near(p.body.position, { x: -300, y: -221 }, 350) ||
-      !p.ready('reactor', 500)
-    )
-      return false;
-    this.reactor++;
-    f.broadcast(
-      new Writer(Out.ReactorChangeState)
-        .i16(0)
-        .u8(this.reactor)
-        .i16(-300)
-        .i16(-221)
-        .i16(stance)
-        .u8(0)
-        .u8(4),
-    );
-    if (this.reactor === 3) {
-      this.resetAt = f.channel.now() + 1800000;
-      f.broadcast(new Writer(Out.ReactorLeaveField).i16(0));
-      for (let i = 0; i < 8; i++)
-        f.summon(8800003 + i, { x: i < 4 ? -95 : 95, y: -560 + (i % 4) * 90 }, 0);
-    }
-    return true;
   }
   start(p: Player) {
     if (!p.admin || this.end || ![109080000, 109080001, 109080002].includes(p.c.map)) return;
@@ -145,9 +108,5 @@ export class FieldEvent {
   }
   tick(now: number) {
     if (this.end && now >= this.end) this.stop(true);
-    if (this.resetAt && now >= this.resetAt && !this.f.mobs.size) {
-      this.resetAt = this.reactor = 0;
-      for (const p of this.f.players.values()) this.join(p);
-    }
   }
 }

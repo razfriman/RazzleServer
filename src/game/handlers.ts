@@ -149,11 +149,6 @@ export const handlers: Record<GameOpcode, Handler> = {
     if (p.admin) p.field.event.stop(false);
   },
   [In.CoconutEvent]: (p, r) => p.field.event.hit(p, r),
-  [In.ReactorHit]: (p, r) => {
-    const id = r.u8();
-    r.skip(4);
-    p.field.event.activate(p, id, r.i16());
-  },
   [In.MobDistanceFromPlayer]: (p, r) => {
     const mob = p.field.mobs.get(r.i32());
     r.i32();

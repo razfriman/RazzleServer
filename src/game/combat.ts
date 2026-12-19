@@ -1,7 +1,7 @@
 import { Reader, Writer } from '../protocol/packet.ts';
 import { In, Out } from '../protocol/opcodes.ts';
 import { gainExp } from './character.ts';
-import { near, type Mob } from './field.ts';
+import { near, type Field, type Mob } from './field.ts';
 import { find, remove, quantityChange } from './inventory.ts';
 import { attackLimit, inflict, summons } from './skills.ts';
 import { onKill } from './quests.ts';
@@ -188,8 +188,13 @@ export function attack(p: Player, r: Reader, op: number) {
     damageMob(p, mob, total);
   }
 }
+/** Zakum's body shrugs off damage while any of its arms lives. */
+export const shielded = (field: Field, mob: Mob) =>
+  mob.spawn.MapleId >= 8800000 &&
+  mob.spawn.MapleId <= 8800002 &&
+  [...field.mobs.values()].some((m) => m.spawn.MapleId >= 8800003 && m.spawn.MapleId <= 8800010);
 export function damageMob(p: Player, mob: Mob, total: number) {
-  if (total <= 0 || !p.field.mobs.has(mob.oid)) return;
+  if (total <= 0 || !p.field.mobs.has(mob.oid) || shielded(p.field, mob)) return;
   mob.damage.set(p.c.id, (mob.damage.get(p.c.id) ?? 0) + Math.min(mob.hp, total));
   mob.hp -= total;
   mob.hitAt = p.channel.now();

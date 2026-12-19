@@ -11,6 +11,7 @@ import type { Merchant } from './merchant.ts';
 import type { Player } from './player.ts';
 import type { World } from '../config.ts';
 import type { LootTable } from './loot.ts';
+import { Reactors, type ReactorSpawn } from './reactors.ts';
 
 export const near = (a: Point, b: Point, radius: number) => Math.hypot(a.x - b.x, a.y - b.y) <= radius;
 export interface Mob extends Body {
@@ -88,6 +89,8 @@ function dropPacket(d: Drop, existing = false) {
 export class Channel {
   /** Settings administrators can change while the server runs, when a runtime provides them. */
   settings?: LiveSettings;
+  /** The reactors a map places, from the client archive when one is installed. */
+  reactors?: (map: number) => ReactorSpawn[];
   readonly fields = new Map<number, Field>();
   readonly online = new Map<string, Player>();
   readonly world: World;
@@ -120,7 +123,7 @@ export class Channel {
     if (!f) {
       const info = this.data.maps.get(id);
       if (!info) return;
-      f = new Field(this, info);
+      f = new Field(this, info, id);
       this.fields.set(id, f);
     }
     return f;
@@ -144,6 +147,7 @@ export class Field {
   readonly mobs = new Map<number, Mob>();
   readonly npcs = new Map<number, Spawn>();
   readonly drops = new Map<number, Drop>();
+  readonly reactors: Reactors;
   /** Spawn points whose monster was killed, with the time it died. */
   readonly waiting = new Map<Spawn, number>();
   /** When a spawn point's monster comes back, at the world's spawn rate. */
@@ -158,12 +162,15 @@ export class Field {
   emptySince: number;
   controller?: Player;
   private next = 100000;
-  constructor(channel: Channel, info: MapInfo) {
+  readonly id: number;
+  constructor(channel: Channel, info: MapInfo, id = -1) {
     this.channel = channel;
     this.emptySince = channel.now();
     this.info = info;
+    this.id = id;
     for (const n of info.Npcs) this.npcs.set(this.next++, n);
     for (const s of info.SpawnPoints) this.spawn(s);
+    this.reactors = new Reactors(this, id >= 0 ? (channel.reactors?.(id) ?? []) : [], () => this.next++);
   }
   broadcast(w: Writer, except?: Player) {
     // Packets are read, never changed, so every player can share one.
@@ -177,7 +184,6 @@ export class Field {
     this.broadcast(remote(p.c, p.body));
     this.players.set(p.c.id, p);
     p.companions.show();
-    this.event.join(p);
     for (const door of this.doors.values()) p.send(door);
     for (const shop of this.stalls.values()) p.send(shop.announce());
     for (const m of this.mobs.values()) p.send(mobPacket(m));
@@ -224,12 +230,6 @@ export class Field {
   kill(m: Mob) {
     this.mobs.delete(m.oid);
     for (const id of m.info.DeathSummons ?? []) this.summon(id, m.position, m.foothold);
-    if (
-      m.spawn.MapleId >= 8800003 &&
-      m.spawn.MapleId <= 8800010 &&
-      ![...this.mobs.values()].some((x) => x.spawn.MapleId >= 8800003 && x.spawn.MapleId <= 8800010)
-    )
-      this.summon(8800000, m.position, m.foothold);
     this.broadcast(new Writer(Out.MobLeaveField).i32(m.oid).u8(1).zeros(16));
     if (this.info.SpawnPoints.includes(m.spawn)) this.waiting.set(m.spawn, this.channel.now());
   }
@@ -269,6 +269,10 @@ export class Field {
     };
     this.drops.set(d.oid, d);
     this.broadcast(dropPacket(d));
+    // An item a player drops onto an altar is taken by it.
+    const dropper = this.players.get(source);
+    if (dropper && item && this.reactors.dropped(dropper, item, amount, d.position))
+      this.removeDrop(d.oid);
     return true;
   }
   removeDrop(oid: number, picker = 0) {
@@ -282,6 +286,7 @@ export class Field {
   }
   tick(now: number) {
     this.event.tick(now);
+    this.reactors.tick(now);
     if (this.players.size)
       for (const m of this.mobs.values())
         if (m.poisonUntil || m.info.Skills?.length) tickMonster(this, m, now);

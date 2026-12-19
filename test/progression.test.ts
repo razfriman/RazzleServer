@@ -267,26 +267,6 @@ test('two parties cannot share private fields, and disconnect ends only its own 
   assert.equal(channel.instances.size, 0);
   assert([...channel.online.values()].every((p) => p.c.map === 103000890));
 });
-test('altar activates eight arms and boss deaths advance through three bodies', async (t) => {
-  let now = 100000;
-  const { add } = await world(t, ':memory:', () => now);
-  const p = await add('Champion');
-  p.c.level = 100;
-  p.warp(280030000);
-  for (let i = 0; i < 3; i++) {
-    talk(p, 2030010);
-    yes(p);
-    now += 1000;
-  }
-  assert.equal(p.field.mobs.size, 8);
-  for (const m of [...p.field.mobs.values()]) damageMob(p, m, m.hp);
-  for (const id of [8800000, 8800001, 8800002]) {
-    const mob = p.field.mobs.values().next().value!;
-    assert.equal(mob.spawn.MapleId, id);
-    damageMob(p, mob, mob.hp);
-  }
-  assert.equal(p.field.mobs.size, 0);
-});
 test('bad script reload retains the registry and an in-flight conversation', async (t) => {
   const { add } = await world(t);
   const p = await add('Reader');

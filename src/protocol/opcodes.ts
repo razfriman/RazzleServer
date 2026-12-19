@@ -66,7 +66,6 @@ export const In = {
   MobPickupDrop: 0x58,
   NpcMovement: 0x5b,
   DropPickup: 0x5f,
-  ReactorHit: 0x62,
   AdminEventStart: 0x65,
   CoconutEvent: 0x68,
   AdminEventReset: 0x6a,

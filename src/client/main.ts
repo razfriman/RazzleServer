@@ -1395,6 +1395,9 @@ function receive(msg: Message) {
     case 'sound':
       sfx(msg.name);
       break;
+    case 'reactors':
+      scene.setReactors(msg.list);
+      break;
     case 'strike':
       scene.strike(msg.id, msg.skill);
       if (msg.at) scene.pop(msg.damage ? String(msg.damage) : 'Miss', '#ffce49', msg.at);

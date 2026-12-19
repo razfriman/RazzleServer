@@ -13,6 +13,8 @@ import {
   type Value,
 } from './archive.ts';
 import { png } from './png.ts';
+import { readReactors } from './reactors.ts';
+import type { ReactorSpawn } from '../game/reactors.ts';
 
 export interface Sprite {
   src: string;
@@ -266,6 +268,14 @@ export class ClientAssets {
           });
         }
       return out;
+    });
+  }
+
+  /** The reactors a map places, with their behaviour from Reactor.img. */
+  reactors(id: number): ReactorSpawn[] {
+    return this.cached('reactors/' + id, () => {
+      const img = this.archive.image(mapPath(id));
+      return img ? readReactors(this.archive, img) : [];
     });
   }
 

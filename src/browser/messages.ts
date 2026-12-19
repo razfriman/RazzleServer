@@ -287,6 +287,16 @@ export interface Stats {
   /** Present for administrators: the behaviours switched on for this session. */
   admin?: AdminFlags;
 }
+/** A reactor as drawn: frames load from `path`/`state`, and `hits` rising replays the hit animation. */
+export interface ReactorView {
+  id: number;
+  path: string;
+  state: number;
+  hits: number;
+  x: number;
+  y: number;
+  flip?: boolean;
+}
 export type Event =
   | MapView
   | FrameWire
@@ -342,6 +352,8 @@ export type Event =
       items: { id: number; name: string; quantity: number }[];
     }
   | { type: 'strike'; id: number; at?: Point; damage?: number; skill?: number }
+  /** Every reactor on the map, sent when the map loads and whenever one changes. */
+  | { type: 'reactors'; list: ReactorView[] }
   /** A client sound effect such as "Game/Jump", from Sound/Game.img. */
   | { type: 'sound'; name: string }
   | { type: 'pickup'; id: number; by: number }

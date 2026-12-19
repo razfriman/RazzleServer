@@ -36,13 +36,27 @@ export function specialNpc(p: Player, key: string): Script | undefined {
   switch (key) {
     case 'Zakum06':
       return function* () {
-        if (p.c.level < 50) {
-          yield say('Reach level 50 before challenging Zakum.');
+        const awake = [...p.field.mobs.values()].some(
+          (m) => m.spawn.MapleId >= 8800000 && m.spawn.MapleId <= 8800010,
+        );
+        if (awake) {
+          if (
+            yield confirm(
+              'Zakum is awake. Strike its eight arms before its body can be hurt. Do you want to flee to the Door to Zakum?',
+            )
+          )
+            p.warp(211042300);
           return;
         }
-        if (yield confirm('Strike the altar? Three strikes awaken Zakum.')) {
-          if (!p.field.event.activate(p, 0, 0)) yield say('The altar is unavailable.');
-        }
+        const choice: number = yield choose(
+          'This is the altar of Zakum. Offer an #bEye of Fire#k by dropping it on the altar, and Zakum will rise. Only the brave should stay.',
+          ['How do I get an Eye of Fire?', 'Take me back to the Door to Zakum.'],
+        );
+        if (choice === 0)
+          yield say(
+            'Adobis at the Door to Zakum guards the way. Clear his three missions in the Dead Mine: recover the documents, survive the Breath of Lava and bring him #bFire Ore#k. He will forge the eye for you.',
+          );
+        else p.warp(211042300);
       };
     case 'party1_enter':
       return function* () {
