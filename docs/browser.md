@@ -46,6 +46,7 @@ Any key can hold an action, a window, a skill or a Use item such as a potion. Th
 
 - **Drag** a potion from the inventory, or a skill's icon from the skill window, onto a quick slot.
 - **Set key** next to a skill or a selected potion waits for the next key you press; **Esc** cancels.
+- **Item details**: hover over or tab to any item, in a window, shop or storage, to see what it is, the level and stats it needs (in red when you fall short), its stats including what this copy rolled or gained from scrolls, attack speed, upgrades left, the client's description and what a shop pays for it.
 - **Quests** (**L**) lists quests in progress with a bar for each goal, who to report to and where, and the reward. The Available tab lists quests you can start now, with their level and starting NPC. Over NPCs, a gold **!** offers a new quest, a grey **?** marks one in progress and a glowing gold **?** means it is ready to turn in.
 - **Key setting** (**B**) shows the whole keyboard over a palette of actions, windows, items and skills. Drag an entry onto a key, or click a key and then an entry. Drag a binding from one key to another to move it, which swaps with whatever the key held.
 - **Right-click** a key, or drag its binding off it, to clear it. **Defaults** restores the keys above.

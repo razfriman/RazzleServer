@@ -53,6 +53,13 @@ test(
     });
     assert.match(await (await fetch(origin)).text(), /RazzleServer/);
     assert.equal((await fetch(origin + '/Data/appsettings.json')).status, 404);
+    const potion = await (await fetch(origin + '/item/2000000.json')).json();
+    assert.equal(potion.name, 'Red Potion');
+    assert.deepEqual(potion.effects, ['Recovers 50 HP']);
+    const sword = await (await fetch(origin + '/item/1302000.json')).json();
+    assert.equal(sword.kind, 'One-handed sword');
+    assert.deepEqual(sword.stats, [['Weapon attack', 17]]);
+    assert.equal((await fetch(origin + '/item/999.json')).status, 404);
     const denied = new WebSocket(url, { origin: 'https://example.com' });
     await assert.rejects(once(denied, 'open'), /403/);
     const { ws: client, send, read } = connect(host.port, 9500);

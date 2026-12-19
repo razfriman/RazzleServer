@@ -1,4 +1,5 @@
 import type { journal } from '../game/quests.ts';
+import type { Bonus } from '../game/data.ts';
 import { z } from 'zod';
 import { settingKeys, type SettingsView } from '../server/settings.ts';
 
@@ -210,6 +211,10 @@ export interface Stats {
     usable: boolean;
     /** What a shop pays for one, when it buys them. */
     price?: number;
+    /** Equipment only: stats this copy has above the item's base, upgrades left and scrolls passed. */
+    bonus?: Partial<Record<Bonus, number>>;
+    slots?: number;
+    successes?: number;
   }[];
   /** Present for administrators: the behaviours switched on for this session. */
   admin?: AdminFlags;

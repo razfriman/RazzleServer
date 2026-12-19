@@ -3985,3 +3985,135 @@ body.binding .cap:not(.fixed) {
   background: #fff7dc;
   color: #7a5400;
 }
+
+/* Item tooltip: a dark card beside the slot, after the client's item
+   information box: name, kind, requirements, stats, effects and price. */
+#tip {
+  position: fixed;
+  z-index: 60;
+  left: 0;
+  top: 0;
+  width: 270px;
+  padding: 10px 12px 9px;
+  border: 1px solid #4b5f80;
+  border-radius: 10px;
+  background: linear-gradient(#1d2a40f2, #121b2cf5);
+  box-shadow:
+    inset 0 0 0 1px #ffffff14,
+    0 12px 28px #050a1599;
+  color: #dfe6f1;
+  font:
+    700 12px/1.35 Nunito,
+    system-ui,
+    sans-serif;
+  pointer-events: none;
+}
+#tip[hidden] {
+  display: none;
+}
+#tip header {
+  display: grid;
+  gap: 1px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #ffffff1c;
+  text-align: center;
+}
+#tip header b {
+  color: #fff;
+  font-size: 15px;
+  font-weight: 900;
+}
+#tip header b.upgraded {
+  color: #ffb547;
+}
+#tip header small {
+  color: #9fb0c8;
+  font-size: 11px;
+  letter-spacing: 0.03em;
+}
+#tip .body {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+}
+#tip .pic {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border: 1px solid #ffffff26;
+  border-radius: 10px;
+  background: radial-gradient(#ffffff2e, #ffffff08);
+}
+#tip .pic img {
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+  image-rendering: pixelated;
+}
+#tip .req {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px 10px;
+  margin: 0;
+  font-size: 11px;
+}
+#tip .req div {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+}
+#tip .req dt {
+  color: #9fb0c8;
+}
+#tip .req dd {
+  margin: 0;
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+}
+#tip .req .unmet dt,
+#tip .req .unmet dd {
+  color: #ff7a7a;
+}
+#tip .lines {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 7px 0 0;
+  border-top: 1px solid #ffffff1c;
+  list-style: none;
+}
+#tip .lines b {
+  color: #fff;
+}
+#tip .lines .up {
+  color: #7be08b;
+  font-style: normal;
+}
+#tip .lines .down {
+  color: #ff8d8d;
+  font-style: normal;
+}
+#tip .lines .muted {
+  color: #9fb0c8;
+}
+#tip .lines .effect {
+  color: #9be7ff;
+}
+#tip .desc {
+  margin: 7px 0 0;
+  padding-top: 7px;
+  border-top: 1px solid #ffffff1c;
+  color: #c9d4e4;
+  font-weight: 600;
+  white-space: pre-line;
+}
+#tip footer {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid #ffffff1c;
+  color: #ffd66b;
+  font-size: 11px;
+}

@@ -11,6 +11,7 @@ import { Player } from '../game/player.ts';
 import { Adventure, appearance, lookKey } from './adventure.ts';
 import { command, creationKeys, type Command, type Event } from './messages.ts';
 import type { ClientAssets } from '../wz/assets.ts';
+import { itemDetail } from './items.ts';
 
 class BrowserSession {
   private readonly runtime: Runtime;
@@ -294,7 +295,7 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
   add('/valley.png', 'web/valley.png', 'image/png');
   add('/logo.png', 'docs/brand/razzle-logo.png', 'image/png');
   add('/icon.png', 'docs/brand/razzle-icon.png', 'image/png');
-  for (const name of ['main', 'scene', 'sprites', 'sound', 'art', 'lobby', 'desk', 'keys'])
+  for (const name of ['main', 'scene', 'sprites', 'sound', 'art', 'lobby', 'desk', 'keys', 'tooltip'])
     add('/' + name + '.js', 'dist/client/' + name + '.js', 'text/javascript');
   const security = {
     'X-Content-Type-Options': 'nosniff',
@@ -319,6 +320,17 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
         ...security,
       });
       return res.end(found.body);
+    }
+    const item = req.method === 'GET' && /^\/item\/(\d{1,9})\.json$/.exec(url);
+    if (item) {
+      const detail = itemDetail(runtime.data, runtime.client, Number(item[1]));
+      if (!detail) return res.writeHead(404).end();
+      res.writeHead(200, {
+        'Content-Type': 'application/json',
+        'Cache-Control': 'no-cache',
+        ...security,
+      });
+      return res.end(JSON.stringify(detail));
     }
     const asset = assets.get(url);
     if (req.method !== 'GET' || !asset) return res.writeHead(404).end();

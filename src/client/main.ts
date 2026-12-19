@@ -5,6 +5,7 @@ import { sfx, soundOn, tone, toggle } from './sound.ts';
 import * as art from './art.ts';
 import { Lobby, type Step } from './lobby.ts';
 import { Desk, type Spec } from './desk.ts';
+import { attachTip } from './tooltip.ts';
 import * as keyset from './keys.ts';
 import type { Binding, WinKey } from './keys.ts';
 
@@ -825,8 +826,8 @@ function cell(item: Item | undefined, index: number, label = '') {
     b.tabIndex = -1;
     return b;
   }
-  b.title = item.name + (item.quantity > 1 ? ' × ' + item.quantity : '');
-  b.setAttribute('aria-label', b.title);
+  b.setAttribute('aria-label', item.name + (item.quantity > 1 ? ' × ' + item.quantity : ''));
+  attachTip(b, item, () => stats, iconOf);
   iconOf(item.id, b);
   if (item.quantity > 1) b.append(node('span', String(item.quantity), 'qty'));
   if (tabOf(item) === 2 && item.slot > 0) {
@@ -1751,6 +1752,8 @@ function tradeRow(id: number, name: string, note: HTMLElement | string, ...actio
   const r = node('div', '', 'trow');
   const pic = node('span', '', 'pic');
   iconOf(id, pic);
+  pic.tabIndex = 0;
+  attachTip(pic, { id, name }, () => stats, iconOf);
   const text = node('div', '', 'text');
   text.append(node('b', name), typeof note === 'string' ? node('small', note) : note);
   r.append(pic, text, ...actions);

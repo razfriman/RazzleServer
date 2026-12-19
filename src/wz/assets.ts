@@ -167,6 +167,25 @@ export class ClientAssets {
   close() {
     this.archive.close();
   }
+  private descs?: Map<number, string>;
+  /** An item's description from the client's String/Item.img, with \\n as line breaks. */
+  itemDesc(id: number) {
+    if (!this.descs) {
+      this.descs = new Map();
+      const walk = (p: Props | undefined) => {
+        if (!p) return;
+        for (const [k, v] of p) {
+          const child = props(v);
+          if (!child) continue;
+          const desc = str(child, 'desc');
+          if (desc && /^\d+$/.test(k)) this.descs!.set(Number(k), desc.replaceAll('\\n', '\n').trim());
+          else walk(child);
+        }
+      };
+      walk(this.archive.image('String/Item.img'));
+    }
+    return this.descs.get(id);
+  }
   private cached<T>(key: string, make: () => T): T {
     if (this.memo.has(key)) return this.memo.get(key) as T;
     const value = make();

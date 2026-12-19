@@ -351,10 +351,13 @@ export class Adventure {
       luk,
       next: experience[c.level] ?? 1,
       ...(this.p.admin && { admin: { ...this.tools.flags } }),
-      items: c.items.map(({ id, slot, quantity }) => ({
+      items: c.items.map(({ id, slot, quantity, bonus, slots, successes }) => ({
         id,
         slot,
         quantity,
+        ...(bonus && Object.values(bonus).some(Boolean) && { bonus }),
+        ...(slots !== undefined && { slots }),
+        ...(successes && { successes }),
         name: data.names.Items[id] ?? 'Item ' + id,
         usable: tab(id) <= 2,
         ...(slot > 0 && data.items.get(id)?.SalePrice ? { price: data.items.get(id)!.SalePrice } : {}),
