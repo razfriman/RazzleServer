@@ -74,7 +74,7 @@ Accounts with the admin flag (`pnpm account <name> male admin`, then sign in aga
 - **Behaviour** turns on auto-loot (drops within reach are picked up as they land), god mode and one-hit kills for your character.
 - **Players** lists everyone online in the world with their level, job, map and channel. Go to, Bring, Mute, Kick and Ban act on a player; mute and ban lengths and the ban reason are picked above the list, and a ban asks first. **By name** lifts bans and mutes, or bans, any character whether or not they are online. The announcement box sends a gold banner to everyone in the world.
 - **Log** lists open player reports to resolve, and every administrator action (spawns, items, warps, character changes, settings, moderation) with who did it and when.
-- **Server** changes the world's EXP, meso and drop rates (type a value or pick a preset, or set all three at once), sets or clears the scrolling ticker everyone in the world sees, and switches character creation, auto-registration, multi-levelling and job trials. Changes apply at once and are saved to the settings file; see [live settings](../README.md#live-settings).
+- **Server** changes the world's EXP, meso, drop and spawn rates (type a value or pick a preset, or set EXP, mesos and drops at once). The spawn rate speeds up or slows down how fast killed monsters come back, and 0 stops them. It also sets or clears the scrolling ticker everyone in the world sees, and switches character creation, auto-registration, multi-levelling and job trials. Changes apply at once and are saved to the settings file; see [live settings](../README.md#live-settings).
 
 Press **Enter** in a search box to act on the selected or top result.
 

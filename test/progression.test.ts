@@ -378,3 +378,34 @@ test('temporary party bonuses expire, clamp on recovery and clear before channel
   assert.equal(q.c.hp, 500);
   assert.equal(q.c.mp, 100);
 });
+test('the world spawn rate sets how fast killed monsters come back', async (t) => {
+  let now = 1000;
+  const { channel } = await world(t, ':memory:', () => now);
+  const field = channel.field(40000)!;
+  const count = field.mobs.size;
+  assert(count > 0);
+  const kill = () => {
+    const mob = [...field.mobs.values()][0]!;
+    field.kill(mob);
+    return mob.spawn.RespawnTime || 7;
+  };
+  // At 0× a killed monster stays gone.
+  channel.world.SpawnRate = 0;
+  kill();
+  now += 3600000;
+  channel.tick(now);
+  assert.equal(field.mobs.size, count - 1);
+  // Raising the rate brings back monsters that are already waiting.
+  channel.world.SpawnRate = 1;
+  channel.tick(now);
+  assert.equal(field.mobs.size, count);
+  // At 4× a monster returns after a quarter of its usual wait, not before.
+  channel.world.SpawnRate = 4;
+  const wait = kill() * 1000;
+  now += wait / 4 - 100;
+  channel.tick(now);
+  assert.equal(field.mobs.size, count - 1);
+  now += 100;
+  channel.tick(now);
+  assert.equal(field.mobs.size, count);
+});

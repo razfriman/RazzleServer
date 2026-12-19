@@ -58,6 +58,7 @@ Edit [Data/appsettings.json](Data/appsettings.json) or set `RAZZLE_CONFIG` to a 
 | PublicHosts | Host names a reverse proxy forwards to this server, such as `play.example.com`. Needed only when `Bind` is a loopback address. |
 | Worlds | Each world has a unique numeric ID and a number of channels. The browser plays the first world. |
 | ExperienceRate, MesoRate, DropRate | Per-world multipliers for experience, currency quantity and drop probability. |
+| SpawnRate | Per-world multiplier for how fast killed monsters come back: 2 halves each spawn point's wait (7 seconds unless the map sets one), 0 stops respawns. Defaults to 1. |
 | DefaultMapId | Starting field. The supplied guide is on map 180000000. |
 | EnableMultiLeveling | Allow a single award to cross more than one level. |
 | MaxConnections | Most players connected at once. |
@@ -70,12 +71,12 @@ Administrators can change these while the server runs. Changes apply at once and
 
 | Chat name | Setting | Applies to |
 | --- | --- | --- |
-| `exp`, `meso`, `drop` | ExperienceRate, MesoRate, DropRate (0–1000, decimals allowed) | The administrator's world. Everyone in the world is told. |
+| `exp`, `meso`, `drop`, `spawn` | ExperienceRate, MesoRate, DropRate, SpawnRate (0–1000, decimals allowed) | The administrator's world. Everyone in the world is told. |
 | `ticker` | TickerMessage, the scrolling message, up to 200 characters | The world. It updates for everyone at once. |
 | `creation` | EnableCharacterCreation | The world. |
 | `register`, `multilevel`, `trials` | EnableAutoRegister, EnableMultiLeveling, RequireJobTrials | The whole server. |
 
-In chat, `!settings` lists them and `!set <name> <value>` changes one, for example `!set exp 2`, `!set ticker Double EXP all weekend` or `!set trials off`. In the browser, **Admin → Server** has the same settings with rate presets. Any player can type `!rates` to see their world's rates. Ports, worlds, channels and paths still need a restart.
+In chat, `!settings` lists them and `!set <name> <value>` changes one, for example `!set exp 2`, `!set spawn 3`, `!set ticker Double EXP all weekend` or `!set trials off`. In the browser, **Admin → Server** has the same settings with rate presets. Any player can type `!rates` to see their world's rates. Ports, worlds, channels and paths still need a restart.
 
 The server simulates movement, attacks and monsters itself, so a browser only sends what the player pressed. Only pages served by the game itself may open a game connection. Serve it over HTTPS through a reverse proxy before opening it to the internet: passwords travel inside the WebSocket.
 

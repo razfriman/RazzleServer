@@ -318,7 +318,7 @@ export class Player {
       live = this.channel.settings;
     if (cmd === 'rates' || !live)
       return this.notice(
-        `${world.Name}: EXP ${world.ExperienceRate}×, mesos ${world.MesoRate}×, drops ${world.DropRate}×.`,
+        `${world.Name}: EXP ${world.ExperienceRate}×, mesos ${world.MesoRate}×, drops ${world.DropRate}×, spawns ${world.SpawnRate}×.`,
       );
     const view = live.view(world);
     if (cmd === 'settings') {

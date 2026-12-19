@@ -40,7 +40,7 @@ test(
     plain.send({ type: 'chat', text: '!set exp 50' });
     await sleep(300);
     plain.send({ type: 'chat', text: '!rates' });
-    await plain.read('notice', (n) => n.text === 'Tespia: EXP 1×, mesos 1×, drops 1×.');
+    await plain.read('notice', (n) => n.text === 'Tespia: EXP 1×, mesos 1×, drops 1×, spawns 1×.');
 
     // Administrators search, spawn, set jobs and behaviours, and warp.
     const first = await player(host.port, 'Keeper', true);
@@ -73,6 +73,10 @@ test(
     assert.equal((await plain.read('ticker')).text, 'Welcome!');
     send({ type: 'chat', text: '!set meso 2x' });
     await plain.read('notice', (n) => n.text === 'Meso rate is now 2× in Tespia.');
+    await sleep(300);
+    send({ type: 'chat', text: '!set spawn 3' });
+    await plain.read('notice', (n) => n.text === 'Spawn rate is now 3× in Tespia.');
+    assert.equal(runtime.config.Worlds[0]!.SpawnRate, 3);
     await sleep(300);
     send({ type: 'chat', text: '!set trials maybe' });
     await read('notice', (n) => n.text === 'Job trials must be on or off.');

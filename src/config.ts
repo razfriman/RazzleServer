@@ -33,6 +33,8 @@ export const settings = z
           ExperienceRate: rate,
           MesoRate: rate,
           DropRate: rate,
+          // How fast killed monsters come back: 2 halves the wait, 0 stops respawns.
+          SpawnRate: rate,
         }),
       )
       .min(1),

@@ -144,7 +144,13 @@ export class Field {
   readonly mobs = new Map<number, Mob>();
   readonly npcs = new Map<number, Spawn>();
   readonly drops = new Map<number, Drop>();
+  /** Spawn points whose monster was killed, with the time it died. */
   readonly waiting = new Map<Spawn, number>();
+  /** When a spawn point's monster comes back, at the world's spawn rate. */
+  private due(s: Spawn, died: number) {
+    const rate = this.channel.world.SpawnRate;
+    return rate > 0 ? died + ((s.RespawnTime || 7) * 1000) / rate : Infinity;
+  }
   readonly info: MapInfo;
   readonly channel: Channel;
   musicUntil = 0;
@@ -225,8 +231,7 @@ export class Field {
     )
       this.summon(8800000, m.position, m.foothold);
     this.broadcast(new Writer(Out.MobLeaveField).i32(m.oid).u8(1).zeros(16));
-    if (this.info.SpawnPoints.includes(m.spawn))
-      this.waiting.set(m.spawn, this.channel.now() + (m.spawn.RespawnTime || 7) * 1000);
+    if (this.info.SpawnPoints.includes(m.spawn)) this.waiting.set(m.spawn, this.channel.now());
   }
   // Like the client, rest a drop on the first foothold at or below 50 units
   // above the release point, keeping the point when none lies beneath it.
@@ -292,8 +297,8 @@ export class Field {
       p.tick(now);
       if (p.trade && p.trade.expires <= now) p.trade.close();
     }
-    for (const [s, time] of this.waiting)
-      if (now >= time) {
+    for (const [s, died] of this.waiting)
+      if (now >= this.due(s, died)) {
         this.waiting.delete(s);
         this.spawn(s);
       }

@@ -2927,6 +2927,7 @@ function serverTab(): HTMLElement[] {
     ['ExperienceRate', 'EXP'],
     ['MesoRate', 'Mesos'],
     ['DropRate', 'Drops'],
+    ['SpawnRate', 'Spawns'],
   ] as const) {
     const r = node('div', '', 'rate');
     const n = node('input');
@@ -2952,7 +2953,7 @@ function serverTab(): HTMLElement[] {
     rates.append(r);
   }
   const all = node('div', '', 'line');
-  all.append(node('span', 'All rates', 'hint'));
+  all.append(node('span', 'EXP, mesos and drops', 'hint'));
   for (const x of [1, 2, 5, 10])
     all.append(
       clientButton(
