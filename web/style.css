@@ -4908,3 +4908,54 @@ body.binding .cap:not(.fixed) {
   background: linear-gradient(#ffb357, #f0811c);
   color: #fff;
 }
+
+/* Dropping items and mesos: the amount prompt and the inventory's Drop button. */
+.w > footer .drop-meso {
+  min-width: 0;
+  height: 27px;
+  padding: 0 12px;
+  font-size: 12px;
+}
+.client dialog.win-amount #content > p {
+  margin-bottom: 2px;
+}
+.amount-row {
+  display: flex;
+  gap: 8px;
+}
+.amount-row input.amount {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid #c8d1de;
+  border-radius: 8px;
+  background: #fff;
+  color: #1d2433;
+  font:
+    800 18px/1 Nunito,
+    system-ui,
+    sans-serif;
+  text-align: right;
+}
+.amount-row input.amount:focus {
+  border-color: #ffb357;
+  outline: 3px solid #ffb3573d;
+}
+.amount-row .cb {
+  height: 40px;
+}
+#content > small.hint {
+  color: #7a879c;
+  font-weight: 700;
+  text-align: right;
+}
+.amount-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}
+body.carrying #world {
+  cursor: copy;
+}

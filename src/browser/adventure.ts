@@ -47,6 +47,8 @@ export class Adventure {
   private herd!: Herd;
   private readonly tools: AdminTools;
   private nextLoot = 0;
+  /** Drops this player just failed to take (a full bag), skipped until the time given. */
+  private readonly unreachable = new Map<number, number>();
   private readonly skillIds: number[] = [];
   private job = -1;
   private readonly p: Player;
@@ -610,16 +612,38 @@ export class Adventure {
   private autoLoot(now: number) {
     const p = this.p;
     if (!p.admin || !this.tools.flags.autoLoot || !p.c.hp || now < this.nextLoot) return;
-    this.nextLoot = now + 200;
-    const d = nearest(
-      [...p.field.drops.values()].filter(
-        (d) => !d.owner || d.owner === p.c.id || p.channel.now() - d.created >= 15000,
-      ),
-      p.body.position,
-      (x) => x.position,
-      240,
-    );
-    if (d) this.packet(In.DropPickup, new Writer().point(p.body.position).i32(d.oid));
+    this.nextLoot = now + 90;
+    this.pickUp(240, 240);
+  }
+  /**
+   * Pick up the nearest drop this player may take within reach: the client's
+   * pickup box around the character, wider than it is tall. Drops owned by
+   * someone else for their first 15 seconds, and ones that just failed because
+   * the bag is full, are passed over so a held key keeps sweeping the floor.
+   */
+  private pickUp(reachX = 60, reachY = 50) {
+    const p = this.p;
+    const now = p.channel.now();
+    const at = p.body.position;
+    for (const [oid, until] of this.unreachable)
+      if (until <= now || !p.field.drops.has(oid)) this.unreachable.delete(oid);
+    let best: { oid: number } | undefined;
+    let distance = Infinity;
+    for (const d of p.field.drops.values()) {
+      if (d.owner && d.owner !== p.c.id && now - d.created < 15000) continue;
+      if (this.unreachable.has(d.oid)) continue;
+      const dx = Math.abs(d.position.x - at.x),
+        dy = Math.abs(d.position.y - at.y);
+      if (dx > reachX || dy > reachY) continue;
+      const how = dx + dy * 2;
+      if (how < distance) {
+        best = d;
+        distance = how;
+      }
+    }
+    if (!best) return;
+    this.packet(In.DropPickup, new Writer().point(at).i32(best.oid));
+    if (p.field.drops.has(best.oid)) this.unreachable.set(best.oid, now + 3000);
   }
   private strike(id = 0) {
     const { field, body, c, data } = this.p;
@@ -752,6 +776,20 @@ export class Adventure {
         return this.packet(In.PlayerChat, new Writer().string(msg.text));
       case 'item':
         return this.use(msg.index);
+      case 'dropItem': {
+        const item = c.items[msg.index];
+        if (!item || item.slot <= 0 || !c.hp) return;
+        if (item.serial) return this.notice('Cash items cannot be dropped.');
+        const n = Math.min(msg.quantity, item.quantity);
+        return this.packet(
+          In.InventoryChangeSlot,
+          new Writer().u8(tab(item.id)).i16(item.slot).i16(0).i16(n),
+        );
+      }
+      case 'dropMeso':
+        if (!c.hp) return;
+        if (c.meso < msg.amount) return this.notice('You do not have that many mesos.');
+        return this.packet(In.MesoDrop, new Writer().i32(msg.amount));
       case 'use': {
         const i = c.items.findIndex((item) => item.id === msg.id && item.slot > 0);
         if (i < 0) return this.notice(`No ${p.data.names.Items[msg.id] ?? 'items'} left.`);
@@ -905,11 +943,9 @@ export class Adventure {
         else this.notice('HP is full.');
         break;
       }
-      case 'loot': {
-        const d = nearest(p.field.drops.values(), body.position, (x) => x.position, 60);
-        if (d) this.packet(In.DropPickup, new Writer().point(body.position).i32(d.oid));
+      case 'loot':
+        if (p.c.hp) this.pickUp();
         break;
-      }
     }
   }
 }

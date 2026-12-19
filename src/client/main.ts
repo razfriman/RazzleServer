@@ -833,11 +833,17 @@ function describe(item: Item | undefined, label = '') {
           ? 'Double-click to equip'
           : 'Double-click to use'
         : '';
+  const drop = item.slot > 0 && tabOf(item) !== 5 ? 'Drag out to drop' : '';
   const bound = boundKeys({ t: 'item', id: item.id });
   text.append(
     node(
       'small',
-      [item.quantity > 1 ? '× ' + item.quantity : '', how, bound.length ? 'Key ' + bound.join(', ') : '']
+      [
+        item.quantity > 1 ? '× ' + item.quantity : '',
+        how,
+        drop,
+        bound.length ? 'Key ' + bound.join(', ') : '',
+      ]
         .filter(Boolean)
         .join(' · '),
     ),
@@ -879,8 +885,104 @@ function cell(item: Item | undefined, index: number, label = '') {
   b.ondblclick = use;
   b.onkeydown = (e) => {
     if (e.key === 'Enter') use();
+    else if ((e.key === 'Delete' || e.key === 'Backspace') && item.slot > 0) {
+      e.preventDefault();
+      dropItem(index);
+    }
   };
+  // Anything in the bag can be dragged out of the window onto the field to drop it.
+  if (item.slot > 0) {
+    b.draggable = true;
+    const bindingStart = b.ondragstart;
+    b.ondragstart = (e) => {
+      bindingStart?.call(b, e);
+      e.dataTransfer!.setData(itemDrag, String(index));
+      e.dataTransfer!.effectAllowed = 'all';
+      document.body.classList.add('carrying');
+    };
+    const bindingEnd = b.ondragend;
+    b.ondragend = (e) => {
+      document.body.classList.remove('carrying');
+      if (bindingEnd) bindingEnd.call(b, e);
+    };
+  }
   return b;
+}
+const itemDrag = 'application/x-razzle-item';
+/** Drop an item from the bag, asking how many when it is a stack. */
+function dropItem(index: number) {
+  const item = stats?.items[index];
+  if (!item || item.slot <= 0) return;
+  if (item.quantity <= 1) return send({ type: 'dropItem', index, quantity: 1 });
+  askAmount('Drop ' + item.name, 'How many do you want to drop?', 1, item.quantity, item.quantity, (n) =>
+    send({ type: 'dropItem', index, quantity: n }),
+  );
+}
+function dropMesos() {
+  const have = stats?.meso ?? 0;
+  if (have < 10) return say('You need at least 10 mesos to drop them.');
+  askAmount(
+    'Drop mesos',
+    'How many mesos do you want to drop?',
+    10,
+    Math.min(50000, have),
+    Math.min(have, 1000),
+    (n) => send({ type: 'dropMeso', amount: n }),
+  );
+}
+/** A small panel asking for an amount between min and max. */
+function askAmount(
+  title: string,
+  question: string,
+  min: number,
+  max: number,
+  start: number,
+  ok: (n: number) => void,
+) {
+  panel(title, 'amount');
+  const n = node('input', '', 'amount');
+  n.type = 'number';
+  n.min = String(min);
+  n.max = String(max);
+  n.step = '1';
+  n.value = String(start);
+  n.inputMode = 'numeric';
+  n.setAttribute('aria-label', question);
+  const submit = () => {
+    const v = Math.floor(Number(n.value));
+    if (!(v >= min && v <= max))
+      return say(`Enter a number from ${min.toLocaleString()} to ${max.toLocaleString()}.`);
+    close();
+    ok(v);
+  };
+  n.onkeydown = (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      submit();
+    }
+  };
+  const all = button(
+    'Max',
+    () => {
+      n.value = String(max);
+      n.focus();
+    },
+    'cb blue small',
+  );
+  const row = node('div', '', 'amount-row');
+  row.append(n, all);
+  const actions = node('div', '', 'amount-actions');
+  actions.append(clientButton('Drop', submit), clientButton('Cancel', close, 'blue'));
+  content.append(
+    node('p', question),
+    row,
+    node('small', `${min.toLocaleString()}–${max.toLocaleString()}`, 'hint'),
+    actions,
+  );
+  queueMicrotask(() => {
+    n.focus();
+    n.select();
+  });
 }
 // Equipment around the character: a column each side, weapon, rings and pet
 // accessory along the bottom. [slot, column, row, label]
@@ -951,10 +1053,13 @@ function inventoryWindow(s: Stats) {
   info = node('div', '', 'info');
   describe(undefined);
   const foot = node('footer');
+  const drop = button('Drop', dropMesos, 'cb blue small drop-meso');
+  drop.title = 'Drop mesos on the ground';
   foot.append(
     node('i', '', 'coin'),
     node('output', s.meso.toLocaleString(), 'box wide'),
     node('b', 'Mesos'),
+    drop,
   );
   inv.append(tabs, slots, info, foot);
   return inv;
@@ -3126,17 +3231,19 @@ window.addEventListener('keyup', (e) => {
   movement();
 });
 window.addEventListener('blur', reset);
-// Held attack, pick-up and skill keys repeat, as in the client.
+// Held attack, pick-up and skill keys repeat, as in the client. Pick-up
+// repeats fastest, so walking over a floor of loot with it held takes it all.
 let repeatTick = 0;
 setInterval(() => {
   repeatTick++;
   for (const code of keys) {
     const b = keymap.get(code);
     if (!b) continue;
-    if (b.t === 'act' && (b.k === 'attack' || b.k === 'loot')) action(b.k);
-    else if (b.t === 'skill' && repeatTick % 2 === 0) run(b);
+    if (b.t === 'act' && b.k === 'loot') action('loot');
+    else if (b.t === 'act' && b.k === 'attack' && repeatTick % 2 === 0) action('attack');
+    else if (b.t === 'skill' && repeatTick % 4 === 0) run(b);
   }
-}, 190);
+}, 95);
 el('chat').onsubmit = (e) => {
   e.preventDefault();
   if (message.value.trim()) send({ type: 'chat', text: message.value.trim() });
@@ -3144,6 +3251,18 @@ el('chat').onsubmit = (e) => {
   message.blur();
 };
 message.onfocus = reset;
+// An item dragged out of the bag and let go over the field is dropped there.
+el('world').addEventListener('dragover', (e) => {
+  if (!e.dataTransfer?.types.includes(itemDrag)) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'move';
+});
+el('world').addEventListener('drop', (e) => {
+  const index = e.dataTransfer?.getData(itemDrag);
+  if (!index) return;
+  e.preventDefault();
+  dropItem(Number(index));
+});
 el('world').addEventListener('pointerup', (e) => {
   const npc = scene.npcAt(e.clientX, e.clientY);
   if (npc) return send({ type: 'npc', id: npc });

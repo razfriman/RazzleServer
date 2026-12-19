@@ -42,7 +42,7 @@ export function inventory(p: Player, op: number, r: Reader) {
     }
     case In.MesoDrop: {
       const n = r.i32();
-      if (n <= 0 || n > 50000 || c.meso < n || !field.drop(0, c.id, p.body.position, 0, n))
+      if (n < 10 || n > 50000 || c.meso < n || !field.drop(0, c.id, p.body.position, 0, n))
         return p.stats();
       p.money(-n);
       break;

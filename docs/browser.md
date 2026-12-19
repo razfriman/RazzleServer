@@ -15,7 +15,7 @@ With the archive the login screens use the client's login field as scenery, with
 1. Choose **Play now** (**Play as guest** on the client-style title screen) to start as a guest or **Create account** to use a name and password. Guests use a random login saved in local storage on this browser and origin. Clearing site data loses access. Use a named account to play across browsers. The server's auto-registration setting applies to both.
 2. Pick a look and a name with 4–12 letters or numbers. On a returning visit, choose a channel and a saved character. With the client archive, choose a channel on the world scroll, then **New** on the roster to open the creation stage, roll the dice for your ability points and confirm with **OK**.
 3. Press **E** to talk to KIN, or click on the guide. Accept the Red Potions, then choose **Travel → Training grounds**.
-4. Move right and hold **X** to attack snails. Hold **Z** near drops. Open **Stats** after leveling up to allocate ability points. Continue east to the blue portal and press **↑**.
+4. Move right and hold **X** to attack snails. Hold **Z** and walk over drops to sweep them all up. Open **Stats** after leveling up to allocate ability points. Continue east to the blue portal and press **↑**.
 5. To play together, use two different accounts on the same channel and map. Choose **Menu → Switch character** to change channels. Opening another tab in the same browser profile shares the guest account.
 
 ## Controls
@@ -40,7 +40,7 @@ These are the default keys. Every key except movement, Enter, Esc and Tab can be
 
 ### Windows
 
-The inventory, equipment, stats, skills, key setting, shop, storage and admin windows float over the field, and any number can be open at once. You keep moving and fighting while they are open. Drag a window by its title to move it, and click a window to bring it to the front. Each window reopens where you left it; one you have not moved opens in the clearest free space. Press a window's key again to close it, or **Esc** to close the window in front. **Shortcut** on the status bar lists every window with its key and can close them all. In the inventory, double-click an item to use or equip it. The orange arrows spend ability and skill points. NPC chat and the menu pause the game: use the arrow keys to move between buttons, **Enter** to choose, and **1**–**9** to pick an NPC's numbered options.
+The inventory, equipment, stats, skills, key setting, shop, storage and admin windows float over the field, and any number can be open at once. You keep moving and fighting while they are open. Drag a window by its title to move it, and click a window to bring it to the front. Each window reopens where you left it; one you have not moved opens in the clearest free space. Press a window's key again to close it, or **Esc** to close the window in front. **Shortcut** on the status bar lists every window with its key and can close them all. In the inventory, double-click an item to use or equip it. Drag an item out of the window onto the field, or select it and press **Delete**, to drop it; for a stack you choose how many. **Drop** beside your mesos drops 10 to 50,000 mesos. The orange arrows spend ability and skill points. NPC chat and the menu pause the game: use the arrow keys to move between buttons, **Enter** to choose, and **1**–**9** to pick an NPC's numbered options.
 
 ### Hotkeys and quick slots
 

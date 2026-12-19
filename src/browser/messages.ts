@@ -97,6 +97,10 @@ export const command = z.discriminatedUnion('type', [
   z.object({ type: z.literal('cast'), id }),
   z.object({ type: z.literal('npc'), id }),
   z.object({ type: z.literal('item'), index: id }),
+  /** Drop some of a stack in the bag onto the field, as dragging it out of the window does. */
+  z.object({ type: z.literal('dropItem'), index: id, quantity: z.int().min(1).max(32767) }),
+  /** Drop mesos onto the field: 10 to 50,000 at a time, as in the client. */
+  z.object({ type: z.literal('dropMeso'), amount: z.int().min(10).max(50000) }),
   /** Use the first stack of an item from a hotkey, by item id. */
   z.object({ type: z.literal('use'), id }),
   z.object({
