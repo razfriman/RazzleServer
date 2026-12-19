@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
+import type { Wallet } from '../game/shop.ts';
 import type { Character, Storage } from '../game/character.ts';
 
 export interface Account {
@@ -23,10 +24,16 @@ export class Store {
   constructor(path: string) {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
     this.db = new DatabaseSync(path);
+    const version = Number(this.db.prepare('PRAGMA user_version').get()?.user_version);
+    if (version > 2) {
+      this.db.close();
+      throw Error('Database schema is newer than this server');
+    }
     this.db.exec(`
     PRAGMA journal_mode=WAL;
     PRAGMA foreign_keys=ON;
     PRAGMA busy_timeout=2000;
+    BEGIN IMMEDIATE;
     CREATE TABLE IF NOT EXISTS accounts(
      id INTEGER PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE,
      salt BLOB NOT NULL, digest BLOB NOT NULL,
@@ -47,7 +54,99 @@ export class Store {
      account INTEGER NOT NULL REFERENCES accounts(id), world INTEGER NOT NULL, state TEXT NOT NULL,
      PRIMARY KEY(account,world)
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS buddies(
+      sender INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+      recipient INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+      accepted INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(sender,recipient), CHECK(sender<>recipient)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS fame(
+      giver INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+      recipient INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+      at INTEGER NOT NULL, PRIMARY KEY(giver,recipient)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS wallets(
+     account INTEGER NOT NULL REFERENCES accounts(id), world INTEGER NOT NULL,state TEXT NOT NULL,PRIMARY KEY(account,world)
+    ) STRICT;
+    PRAGMA user_version=2;
+    COMMIT;
     `);
+  }
+  wallet(world: number, account: number): Wallet {
+    const row = this.db
+      .prepare('SELECT state FROM wallets WHERE account=? AND world=?')
+      .get(account, world);
+    return row ? JSON.parse(String(row.state)) : { points: 0, items: [], wishlist: [] };
+  }
+  saveWallet(c: Character, wallet: Wallet, gift?: { account: number; wallet: Wallet }) {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.save(c);
+      const put = this.db.prepare(
+        'INSERT INTO wallets VALUES(?,?,?) ON CONFLICT(account,world) DO UPDATE SET state=excluded.state',
+      );
+      put.run(c.account, c.world, JSON.stringify(wallet));
+      if (gift) put.run(gift.account, c.world, JSON.stringify(gift.wallet));
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+  identity(world: number, name: string) {
+    return this.db
+      .prepare('SELECT id,name,account FROM characters WHERE world=? AND name=?')
+      .get(world, name) as { id: number; name: string; account: number } | undefined;
+  }
+  contacts(id: number) {
+    return this.db
+      .prepare(
+        `SELECT c.name,c.id,b.accepted,b.sender FROM buddies b JOIN characters c
+      ON c.id=CASE WHEN b.sender=? THEN b.recipient ELSE b.sender END
+      WHERE b.sender=? OR b.recipient=?`,
+      )
+      .all(id, id, id) as { name: string; id: number; accepted: number; sender: number }[];
+  }
+  buddy(id: number, other: number, action: number) {
+    if (id === other) return false;
+    if (action === 3)
+      return !!this.db
+        .prepare('DELETE FROM buddies WHERE (sender=? AND recipient=?) OR (sender=? AND recipient=?)')
+        .run(id, other, other, id).changes;
+    if (action === 2)
+      return !!this.db
+        .prepare('UPDATE buddies SET accepted=1 WHERE sender=? AND recipient=? AND accepted=0')
+        .run(other, id).changes;
+    if (
+      action !== 1 ||
+      this.contacts(id).length >= 20 ||
+      this.contacts(other).length >= 20 ||
+      this.contacts(id).some((x) => x.id === other)
+    )
+      return false;
+    return !!this.db.prepare('INSERT INTO buddies(sender,recipient) VALUES (?,?)').run(id, other)
+      .changes;
+  }
+  fame(giver: number, c: Character, delta: number, now: number) {
+    const day = 86400000;
+    if (this.db.prepare('SELECT 1 FROM fame WHERE giver=? AND at>?').get(giver, now - day)) return 3;
+    if (
+      this.db
+        .prepare('SELECT 1 FROM fame WHERE giver=? AND recipient=? AND at>?')
+        .get(giver, c.id, now - 30 * day)
+    )
+      return 4;
+    const next = Math.min(30000, Math.max(-30000, c.fame + delta));
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db.prepare('INSERT OR REPLACE INTO fame VALUES (?,?,?)').run(giver, c.id, now);
+      this.save({ ...c, fame: next });
+      this.db.exec('COMMIT');
+      c.fame = next;
+      return 0;
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
   }
   async login(name: string, password: string, register: boolean): Promise<Account | 4 | 5 | 7> {
     if (!/^[a-z0-9_]{3,16}$/i.test(name) || !password) return 5;
@@ -80,7 +179,19 @@ export class Store {
     return this.db
       .prepare('SELECT id,state FROM characters WHERE account=? AND world=? ORDER BY id')
       .all(account, world)
-      .map((row) => ({ rocks: [], ...JSON.parse(String(row.state)), id: Number(row.id) }));
+      .map((row) => {
+        const c: Character = {
+          quests: {},
+          completed: {},
+          rocks: [],
+          ...JSON.parse(String(row.state)),
+          id: Number(row.id),
+        };
+        // A snapshot may have been taken while a temporary maximum was in effect.
+        c.hp = Math.min(c.hp, c.maxHp);
+        c.mp = Math.min(c.mp, c.maxMp);
+        return c;
+      });
   }
   create(c: Character) {
     const result = this.db

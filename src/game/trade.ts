@@ -40,7 +40,7 @@ function plan(from: Offer, to: Offer) {
     packets.push(remove(c, item, i.quantity));
   }
   for (const i of to.items.values()) {
-    const added = grant(c, from.player.data, i.id, i.quantity);
+    const added = grant(c, from.player.data, i.id, i.quantity, i);
     if (!added) return;
     packets.push(...added);
   }
@@ -51,8 +51,9 @@ export class Trade {
   private owner: Offer;
   private visitor?: Offer;
   private active = false;
-  readonly expires = Date.now() + 120000;
+  readonly expires: number;
   constructor(owner: Player) {
+    this.expires = owner.channel.now() + 120000;
     this.owner = offer(owner);
     owner.trade = this;
     const w = packet(action.room).u8(3).u8(2).u8(0).u8(0);

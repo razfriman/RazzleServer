@@ -119,7 +119,7 @@ export class Merchant {
       seller.meso + cost > maxMeso
     )
       return;
-    const changes = grant(buyer, p.data, item.id, quantity);
+    const changes = grant(buyer, p.data, item.id, quantity, item);
     if (!changes) return p.notice('Please make room in your inventory.');
     const sold = remove(seller, source, quantity);
     seller.meso += cost;

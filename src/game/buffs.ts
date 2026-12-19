@@ -9,6 +9,24 @@ interface Effect {
   value: number;
 }
 type Bonuses = Record<number, number | undefined>;
+// Weapon categories accepted by each v40 job's booster.
+const boosters = new Map<number, number[]>([
+  [1101004, [130, 140]],
+  [1201004, [130, 140]],
+  [1101005, [131, 141]],
+  [1201005, [132, 142]],
+  [1301004, [143]],
+  [1301005, [144]],
+  [2111005, [137, 138]],
+  [2211005, [137, 138]],
+  [3101002, [145]],
+  [3201002, [146]],
+  [4101003, [147]],
+  [4201002, [133]],
+]);
+const statSkills = new Set([
+  2001002, 2001003, 4001003, 2301004, 4101004, 4201003, 1101006, 1301006, 1001003,
+]);
 export class Buffs {
   private effects = new Map<number, Effect>();
   private player: Player;
@@ -18,12 +36,28 @@ export class Buffs {
   value(bit: number) {
     return this.effects.get(bit)?.value ?? 0;
   }
+  get maxHp() {
+    return Math.min(30000, Math.floor((this.player.c.maxHp * (100 + this.value(0x2000))) / 100));
+  }
+  get maxMp() {
+    return Math.min(30000, Math.floor((this.player.c.maxMp * (100 + this.value(0x4000))) / 100));
+  }
+  private clamp() {
+    const { c } = this.player;
+    c.hp = Math.min(c.hp, this.maxHp);
+    c.mp = Math.min(c.mp, this.maxMp);
+    this.player.stats('hp', 'mp');
+  }
+  speedBonus(kind: number) {
+    const booster = this.effects.get(0x800);
+    return booster && boosters.get(booster.source)?.includes(kind) ? booster.value : 0;
+  }
   private apply(source: number, duration: number, values: Bonuses) {
     const list = Object.entries(values).filter(([, value]) => value);
     if (!list.length) return false;
     const bits = list.reduce((mask, [key]) => mask | Number(key), 0);
     const w = new Writer(Out.SkillsGiveBuff).u32(bits);
-    const expires = Date.now() + duration;
+    const expires = this.player.channel.now() + duration;
     for (const [key, value] of list) {
       this.effects.set(Number(key), { source, value: value!, expires });
       w.i16(value!)
@@ -31,6 +65,7 @@ export class Buffs {
         .i16(Math.floor(duration / 100));
     }
     this.player.send(w.i16(0).zeros(8));
+    if (bits & 0x6000) this.clamp();
     const visible = bits & 0x480;
     if (visible) {
       const remote = new Writer(Out.RemotePlayerSkillBuff).i32(this.player.c.id).u32(visible);
@@ -52,35 +87,50 @@ export class Buffs {
       })
     );
   }
+  active(source: number) {
+    for (const effect of this.effects.values()) if (effect.source === source) return effect.value;
+    return 0;
+  }
   cast(id: number, level: number) {
     const p = this.player,
-      c = p.c,
       s = p.data.skills.get(id)?.[level];
-    if (
-      !s?.BuffTime ||
-      !level ||
-      c.skills[id] !== level ||
-      c.mp < (s.CostMp ?? 0) ||
-      !p.ready('buff', 300)
-    )
-      return p.stats();
-    if (
-      !this.apply(id, s.BuffTime * 1000, {
-        1: s.WeaponAttack,
-        2: s.WeaponDefense,
-        4: s.MagicAttack,
-        8: s.MagicDefense,
-        256: s.Jump,
-        16: s.Accuracy,
-        32: s.Avoidability,
-        128: s.Speed,
-        512: id === 2001002 ? s.ParameterA : 0,
-        1024: id === 4001003 ? level : 0,
-      })
-    )
-      return p.stats();
-    c.mp -= s.CostMp ?? 0;
-    p.stats('mp');
+    if (!s?.BuffTime) return false;
+    const duration = s.BuffTime * 1000;
+    const kinds = boosters.get(id);
+    if (kinds) {
+      const weapon = p.c.items.find((i) => i.slot === -11);
+      return (
+        !!weapon &&
+        kinds.includes(Math.trunc(weapon.id / 10000)) &&
+        this.apply(id, duration, { 0x800: s.ParameterA })
+      );
+    }
+    switch (id) {
+      case 1301007:
+        return this.apply(id, duration, { 0x2000: s.ParameterA, 0x4000: s.ParameterB });
+      case 2301003:
+        return this.apply(id, duration, { 0x8000: s.ParameterA });
+      case 3101004:
+      case 3201004:
+        return this.apply(id, duration, { 0x10000: s.ParameterA });
+      case 2311003:
+        return this.apply(id, duration, { 0x1000000: s.ParameterA });
+      case 4111002:
+        return this.apply(id, duration, { 0x4000000: ((s.ParameterA ?? 0) << 8) | (s.ParameterB ?? 0) });
+    }
+    if (!statSkills.has(id)) return false;
+    return this.apply(id, duration, {
+      1: s.WeaponAttack,
+      2: s.WeaponDefense,
+      4: s.MagicAttack,
+      8: s.MagicDefense,
+      256: s.Jump,
+      16: s.Accuracy,
+      32: s.Avoidability,
+      128: s.Speed,
+      512: id === 2001002 ? s.ParameterA : 0,
+      1024: id === 4001003 ? level : 0,
+    });
   }
   private remove(predicate: (effect: Effect) => boolean) {
     let mask = 0;
@@ -92,6 +142,7 @@ export class Buffs {
     }
     if (!mask) return;
     this.player.send(new Writer(Out.SkillsGiveDebuff).u32(mask));
+    if (mask & 0x6000) this.clamp();
     if (mask & 0x480)
       this.player.field.broadcast(
         new Writer(Out.RemotePlayerSkillDebuff).i32(this.player.c.id).u32(mask & 0x480),

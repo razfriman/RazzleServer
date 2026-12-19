@@ -20,7 +20,10 @@
     "check": "pnpm typecheck && pnpm format:check && pnpm test",
     "test": "node --test test/*.test.ts",
     "smoke": "node test/smoke.ts",
-    "bench": "node test/bench.ts"
+    "bench": "node test/bench.ts",
+    "audit:game": "node test/audit.ts",
+    "backup": "node src/backup.ts",
+    "soak": "node test/soak.ts"
   },
   "dependencies": {
     "@fontsource-variable/nunito": "5.3.1",

@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { bagSize, tab, type Character, type Item } from './character.ts';
 import { specials, type Data, type ItemInfo } from './data.ts';
 import { Writer } from '../protocol/packet.ts';
@@ -20,15 +20,27 @@ export function canTrade(info: ItemInfo | undefined): info is ItemInfo {
 }
 
 // Plan every stack before modifying the inventory. Full bags have no partial effects.
-export function grant(c: Character, data: Data, id: number, quantity: number): Writer[] | undefined {
+export function grant(
+  c: Character,
+  data: Data,
+  id: number,
+  quantity: number,
+  source?: Item,
+): Writer[] | undefined {
   const ref = data.items.get(id);
-  if (!ref || (!canTrade(ref) && !specials.has(id)) || !Number.isInteger(quantity) || quantity <= 0)
+  if (
+    !ref ||
+    (!canTrade(ref) && !specials.has(id) && !source?.serial && !(id >= 5000000 && id <= 5000002)) ||
+    !Number.isInteger(quantity) ||
+    quantity <= 0
+  )
     return;
-  const limit = tab(id) === 1 ? 1 : (ref.MaxPerStack ?? 1);
+  const limit = tab(id) === 1 || ref.IsCash ? 1 : (ref.MaxPerStack ?? 1);
   if (limit < 1 || limit > 32767) return;
   const changes: { item: Item; amount: number }[] = [];
   for (const item of c.items) {
-    if (item.id !== id || item.slot <= 0 || item.quantity >= limit || ref.IsRechargeable) continue;
+    if (item.id !== id || item.slot <= 0 || item.quantity >= limit || ref.IsRechargeable || ref.IsCash)
+      continue;
     const amount = Math.min(limit - item.quantity, quantity);
     changes.push({ item, amount });
     quantity -= amount;
@@ -37,7 +49,9 @@ export function grant(c: Character, data: Data, id: number, quantity: number): W
   for (let slot = 1; quantity && slot <= bagSize; slot++) {
     if (find(c, tab(id), slot)) continue;
     const amount = Math.min(limit, quantity);
-    changes.push({ item: { id, slot, quantity: 0 }, amount });
+    const equipment =
+      source ?? (tab(id) === 1 ? { uid: randomUUID(), slots: ref.UpgradesAvailable ?? 0 } : undefined);
+    changes.push({ item: { ...equipment, id, slot, quantity: 0 }, amount });
     quantity -= amount;
   }
   if (quantity) return;
@@ -45,7 +59,14 @@ export function grant(c: Character, data: Data, id: number, quantity: number): W
     const existing = c.items.includes(item);
     item.quantity += amount;
     if (existing) return quantityChange(item);
-    if (ref.IsCash) item.serial = (randomBytes(8).readBigUInt64LE() >> 1n).toString();
+    if (tab(id) === 5)
+      item.pet ??= {
+        level: 1,
+        name: (data.names.Items[id] ?? 'Pet').slice(0, 13),
+        closeness: 0,
+        fullness: 100,
+      };
+    if (ref.IsCash && !item.serial) item.serial = (randomBytes(8).readBigUInt64LE() >> 1n).toString();
     c.items.push(item);
     return itemData(operation(0, item), item, data);
   });
@@ -61,6 +82,17 @@ export function remove(c: Character, item: Item, quantity: number) {
 function wearable(c: Character, ref: ItemInfo, slot: number) {
   const kind = Math.floor(ref.MapleId / 10000);
   const expected = ref.IsWeapon ? 11 : [1, 2, 3, 4, 5, 5, 6, 7, 8, 10, 9][kind - 100];
+  const family = Math.trunc(c.job / 100);
+  if (kind === 105 && find(c, 1, -6)) return false;
+  if (kind === 106 && Math.trunc((find(c, 1, -5)?.id ?? 0) / 10000) === 105) return false;
+  if (ref.IsTwoHanded && find(c, 1, -10)) return false;
+  if (ref.IsShield && Math.trunc((find(c, 1, -11)?.id ?? 0) / 10000) >= 140) return false;
+  if (
+    ([145, 146].includes(kind) && family !== 3) ||
+    (kind === 147 && family !== 4) ||
+    ([137, 138].includes(kind) && family !== 2)
+  )
+    return false;
   return (
     expected === -slot &&
     c.level >= (ref.RequiredLevel ?? 0) &&
@@ -77,7 +109,15 @@ export function move(c: Character, data: Data, item: Item, to: number) {
   const other = find(c, tab(item.id), to);
   if (to < 0 && !wearable(c, ref, to)) return;
   if (from < 0 && other && !wearable(c, data.items.get(other.id)!, from)) return;
-  if (other && item.id === other.id && from > 0 && to > 0 && !ref.IsRechargeable && tab(item.id) !== 1) {
+  if (
+    other &&
+    item.id === other.id &&
+    from > 0 &&
+    to > 0 &&
+    !ref.IsRechargeable &&
+    !ref.IsCash &&
+    tab(item.id) !== 1
+  ) {
     const n = Math.min(item.quantity, (ref.MaxPerStack ?? 1) - other.quantity);
     if (n <= 0) return;
     other.quantity += n;

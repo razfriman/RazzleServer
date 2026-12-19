@@ -3,10 +3,13 @@ import { In, Out } from '../protocol/opcodes.ts';
 import { gainExp } from './character.ts';
 import { near, type Mob } from './field.ts';
 import { find, remove, quantityChange } from './inventory.ts';
+import { attackLimit, inflict, summons } from './skills.ts';
+import { onKill } from './quests.ts';
+import { rollEquipment } from './equipment.ts';
 import { rollLoot } from './loot.ts';
 import type { Player } from './player.ts';
 
-function award(p: Player, amount: number) {
+export function award(p: Player, amount: number) {
   const { c, field } = p;
   const level = c.level;
   gainExp(c, amount, p.config.EnableMultiLeveling);
@@ -20,6 +23,8 @@ function award(p: Player, amount: number) {
 function defeat(finalHit: Player, m: Mob) {
   const { field, channel } = finalHit;
   field.kill(m);
+  finalHit.instance?.kill(finalHit, m.spawn.MapleId);
+  const shares = new Map<Player, number>();
   let owner = finalHit,
     best = 0;
   for (const [id, dealt] of m.damage) {
@@ -29,20 +34,38 @@ function defeat(finalHit: Player, m: Mob) {
       owner = p;
       best = dealt;
     }
-    const amount = Math.floor(
-      (dealt / m.info.MaxHealth) * (m.info.Experience ?? 0) * channel.world.ExperienceRate,
-    );
+    const amount = (dealt / m.info.MaxHealth) * (m.info.Experience ?? 0) * channel.world.ExperienceRate;
+    const group = p.social
+      .nearby(p)
+      .filter((q) => q === p || q.c.level >= Math.min(p.c.level, m.info.Level) - 5);
+    if (group.length < 2) {
+      shares.set(p, (shares.get(p) ?? 0) + amount);
+    } else {
+      const total = group.reduce((n, q) => n + q.c.level, 0);
+      for (const q of group)
+        shares.set(q, (shares.get(q) ?? 0) + amount * ((q === p ? 0.2 : 0) + (0.8 * q.c.level) / total));
+    }
+  }
+  for (const [p, share] of shares) {
+    const amount = Math.floor(share * (1 + p.buffs.active(2311003) / 100));
     if (amount > 0) award(p, Math.min(2147483647, amount));
     if (p !== finalHit) p.flush();
   }
   owner.c.kills++;
+  onKill(owner, m.spawn.MapleId);
   owner.dirty = true;
   if (owner !== finalHit) owner.flush();
-  const drops = rollLoot(channel.loot, m.spawn.MapleId, channel.world.DropRate, channel.world.MesoRate);
+  const drops = rollLoot(
+    channel.loot,
+    m.spawn.MapleId,
+    channel.world.DropRate,
+    channel.world.MesoRate,
+    channel.random,
+  );
   for (const [index, d] of drops.entries()) {
     const offset = (index % 2 === 0 ? 1 : -1) * Math.ceil(index / 2) * 20;
     const position = { x: Math.max(-32768, Math.min(32767, m.position.x + offset)), y: m.position.y };
-    field.drop(owner.c.id, m.oid, position, d.item, d.quantity);
+    field.drop(owner.c.id, m.oid, position, d.item, d.quantity, rollEquipment(owner, d.item));
   }
 }
 
@@ -57,25 +80,43 @@ export function attack(p: Player, r: Reader, op: number) {
     animation = r.u8();
   const ranged = op === In.AttackRanged,
     magic = op === In.AttackMagic;
-  const ammo = ranged ? find(c, 2, r.i16()) : undefined;
+  const slot = ranged ? r.i16() : 0;
+  const weapon = find(c, 1, -11);
+  if (!weapon) return p.stats();
+  const kind = Math.trunc(weapon.id / 10000);
+  const soul = (kind === 145 && p.buffs.active(3101004)) || (kind === 146 && p.buffs.active(3201004));
+  const ammo = ranged && !soul ? find(c, 2, slot) : undefined;
   if (ranged) r.u8();
   const level = c.skills[id] ?? 0,
     skill = data.skills.get(id)?.[level];
-  if (id && (!level || !skill || (!skill.Damage && !skill.MagicAttack))) return p.stats();
+  if (
+    id &&
+    (Math.trunc(id / 1000) % 10 === 0 ||
+      p.silencedUntil > p.channel.now() ||
+      summons.has(id) ||
+      !level ||
+      !skill ||
+      (!skill.Damage && !skill.MagicAttack && id !== 3101005))
+  )
+    return p.stats();
   if (
     magic !== !!skill?.MagicAttack ||
     targets > (skill?.MobCount ?? 1) ||
-    hits > (skill?.HitCount ?? skill?.CostBullet ?? 1) ||
+    hits > (skill?.HitCount ?? skill?.CostBullet ?? 1) * (p.buffs.active(4111002) ? 2 : 1) ||
     (!hits && targets)
   )
     return p.stats();
-  const weapon = find(c, 1, -11);
-  if (!weapon || !p.ready('attack', 240)) return;
-  if (ranged) {
+  const speed = (data.items.get(weapon.id)?.AttackSpeed ?? 5) + p.buffs.speedBonus(kind);
+  if (!p.ready('attack', Math.max(210, 120 + speed * 30))) return;
+  if (ranged && !soul) {
     const projectile = ammo && data.items.get(ammo.id);
     if (
       !ammo ||
-      (!projectile?.IsArrow && !projectile?.IsThrowingStar) ||
+      !(kind === 145
+        ? projectile?.IsArrowForBow
+        : kind === 146
+          ? projectile?.IsArrowForCrossbow
+          : kind === 147 && projectile?.IsThrowingStar) ||
       ammo.quantity < (skill?.CostBullet ?? 1)
     )
       return p.stats();
@@ -94,26 +135,25 @@ export function attack(p: Player, r: Reader, op: number) {
     .u8(animation)
     .u8(0)
     .i32(ammo?.id ?? 0);
+  const shadow = p.buffs.value(0x4000000);
+  const shadowPercent = id ? shadow & 255 : shadow >> 8;
   const damage = new Map<Mob, number>();
-  // Client damage rolls are advisory. Bound each by the equipped weapon, stats and learned skill.
-  const power = (data.items.get(weapon.id)?.WeaponAttack ?? 1) + p.buffs.value(1);
-  const cap = Math.ceil(
-    ((c.str + c.dex + c.luk + c.int) *
-      Math.max(power, skill?.MagicAttack ?? 0) *
-      0.09 *
-      (skill?.Damage ?? 100)) /
-      100,
-  );
   for (let i = 0; i < targets; i++) {
     const oid = r.i32(),
       m = field.mobs.get(oid);
     if (!m || damage.has(m) || !near(p.body.position, m.position, magic || ranged ? 900 : 450)) return;
     r.skip(14);
     w.i32(oid).u8(6);
+    const cap = attackLimit(p, weapon, id, skill, m, false);
     let total = 0;
     for (let j = 0; j < hits; j++) {
-      const hit = Math.min(cap, r.u32() & 0x7fffffff);
-      w.i32(hit);
+      const raw = r.u32(),
+        critical = raw > 0x7fffffff;
+      const bound = critical && cap ? attackLimit(p, weapon, id, skill, m, true) : cap;
+      const limit =
+        j >= Math.ceil(hits / 2) && shadowPercent ? Math.ceil((bound * shadowPercent) / 100) : bound;
+      const hit = Math.min(limit, raw & 0x7fffffff);
+      w.i32(critical && bound > cap ? hit | 0x80000000 : hit);
       total += hit;
     }
     damage.set(m, total);
@@ -135,11 +175,15 @@ export function attack(p: Player, r: Reader, op: number) {
   }
   field.broadcast(w.zeros(24), p);
   for (const [mob, total] of damage) {
-    if (!total) continue;
-    mob.damage.set(c.id, (mob.damage.get(c.id) ?? 0) + Math.min(mob.hp, total));
-    mob.hp -= total;
-    if (mob.hp <= 0) defeat(p, mob);
+    if (total) inflict(p, mob, id, skill);
+    damageMob(p, mob, total);
   }
+}
+export function damageMob(p: Player, mob: Mob, total: number) {
+  if (total <= 0 || !p.field.mobs.has(mob.oid)) return;
+  mob.damage.set(p.c.id, (mob.damage.get(p.c.id) ?? 0) + Math.min(mob.hp, total));
+  mob.hp -= total;
+  if (mob.hp <= 0) defeat(p, mob);
 }
 export function takeDamage(p: Player, r: Reader) {
   const type = r.u8(),
@@ -160,7 +204,7 @@ export function takeDamage(p: Player, r: Reader) {
     p.c.mp -= absorbed;
     p.stats('mp');
   }
-  const damage = incoming - absorbed;
+  const damage = Math.floor((incoming - absorbed) * (1 - p.buffs.active(2301003) / 100));
   p.c.hp = Math.max(0, p.c.hp - damage);
   p.stats('hp');
   p.field.broadcast(
@@ -178,5 +222,6 @@ export function takeDamage(p: Player, r: Reader) {
   if (!p.c.hp) {
     p.closeInteraction();
     p.buffs.clear();
+    p.companions.close();
   }
 }

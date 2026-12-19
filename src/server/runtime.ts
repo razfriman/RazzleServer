@@ -1,7 +1,9 @@
+import { Metrics } from './metrics.ts';
 import { createServer, type Server, type Socket, type AddressInfo } from 'node:net';
 import { once } from 'node:events';
 import type { Config } from '../config.ts';
 import { loadData, type Data } from '../game/data.ts';
+import { Social } from '../game/social.ts';
 import { Channel } from '../game/field.ts';
 import type { Character } from '../game/character.ts';
 import { loadLoot } from '../game/loot.ts';
@@ -20,6 +22,7 @@ interface Ticket {
 }
 
 export class Runtime {
+  readonly metrics = new Metrics();
   readonly config: Config;
   readonly data: Data;
   readonly store: Store;
@@ -40,8 +43,9 @@ export class Runtime {
     this.shop = { role: 'shop', port: config.ShopPort };
     this.endpoints = [{ role: 'login', port: config.LoginPort }, this.shop];
     for (const world of config.Worlds) {
+      const social = new Social();
       for (let i = 0; i < world.Channels; i++) {
-        const channel = new Channel(world, i, data, loot);
+        const channel = new Channel(world, i, data, loot, social);
         this.endpoints.push({
           role: 'channel',
           port: config.ChannelPort + this.channels.length,
@@ -86,29 +90,54 @@ export class Runtime {
     const now = Date.now();
     for (const [id, t] of this.tickets)
       if (t.expires <= now) {
+        t.channel.social.expire(id);
         this.tickets.delete(id);
         this.owners.delete(t.account.id);
       }
     for (const channel of this.channels) channel.tick(now);
     for (const session of this.sessions) session.tick(now);
   }
+  snapshot() {
+    const mem = process.memoryUsage();
+    return {
+      ...this.metrics.snapshot(),
+      connections: this.sessions.size,
+      pendingTransfers: this.tickets.size,
+      rssBytes: mem.rss,
+      heapBytes: mem.heapUsed,
+      bufferBytes: mem.arrayBuffers,
+      channels: this.channels.map((ch) => ({
+        world: ch.world.Id,
+        index: ch.index,
+        players: ch.online.size,
+        fields: ch.fields.size,
+        instances: ch.instances.size,
+        monsters: [...ch.fields.values()].reduce((n, f) => n + f.mobs.size, 0),
+      })),
+    };
+  }
   private accept(socket: Socket, endpoint: Endpoint) {
     if (this.sessions.size >= this.config.MaxConnections) {
+      this.metrics.rejected++;
       socket.destroy();
       return;
     }
+    this.metrics.accepted++;
     const session = new Session(this, socket, endpoint);
     this.sessions.add(session);
     const task = session
       .run()
       .catch((e: unknown) => {
+        if (e instanceof ProtocolError) this.metrics.protocolErrors++;
         if (
           !(e instanceof ProtocolError) &&
           !['ECONNRESET', 'EPIPE', 'ERR_STREAM_PREMATURE_CLOSE'].includes(
             (e as NodeJS.ErrnoException).code ?? '',
           )
-        )
+        ) {
+          this.metrics.failures++;
           console.error('Session failed', e);
+        }
       })
       .finally(() => {
         this.sessions.delete(session);
@@ -125,6 +154,7 @@ export class Runtime {
         this.servers.push(listener);
         endpoint.port = (listener.address() as AddressInfo).port;
       }
+      this.metrics.start(this, this.config.MetricsIntervalSeconds);
       this.timer = setInterval(() => this.tick(), 1000);
       return this;
     } catch (e) {
@@ -134,6 +164,7 @@ export class Runtime {
   }
   async close() {
     clearInterval(this.timer);
+    this.metrics.stop();
     const closing = this.servers.map((s) => new Promise<void>((resolve) => s.close(() => resolve())));
     for (const s of this.sessions) s.stop();
     await Promise.all([...closing, ...this.tasks]);

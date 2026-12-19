@@ -56,6 +56,14 @@ export function advance(p: Player, id: number) {
   const job = jobs.get(id),
     { c } = p;
   if (!job || job.parent !== c.job || c.level < job.level) return false;
+  if (
+    p.config.RequireJobTrials &&
+    job.level >= 30 &&
+    !c.flags[job.level === 30 ? 'secondTrial' : 'thirdTrial']
+  ) {
+    p.notice('Pass the advancement trial with the specialist instructor first.');
+    return false;
+  }
   const copy = structuredClone(c);
   const packets: Writer[] = [];
   for (const [item, amount] of job.kit) {

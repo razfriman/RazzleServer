@@ -23,7 +23,7 @@ export function inventory(p: Player, op: number, r: Reader) {
           from < 0 ||
           amount <= 0 ||
           amount > item.quantity ||
-          !field.drop(0, c.id, p.body.position, item.id, amount)
+          !field.drop(0, c.id, p.body.position, item.id, amount, item)
         )
           return p.stats();
         p.send(remove(c, item, amount));
@@ -53,12 +53,12 @@ export function inventory(p: Player, op: number, r: Reader) {
       if (
         !d ||
         !near(d.position, p.body.position, 250) ||
-        (d.owner && d.owner !== c.id && Date.now() - d.created < 15000)
+        (d.owner && d.owner !== c.id && p.channel.now() - d.created < 15000)
       )
         return p.stats();
       const w = new Writer(Out.Message).u8(0).bool(!d.item);
       if (d.item) {
-        if (!p.give(d.item, d.amount)) return p.stats();
+        if (!p.give(d.item, d.amount, d.instance)) return p.stats();
         w.i32(d.item).i32(d.amount).zeros(8);
       } else {
         if (!p.money(d.amount)) return p.stats();
@@ -76,18 +76,19 @@ export function inventory(p: Player, op: number, r: Reader) {
         ref = data.items.get(id);
       if (!item || item.id !== id || !ref) return p.stats();
       if (op === In.UseReturnScroll) {
-        if (ref.CMoveTo === undefined) return p.stats();
+        if (field.info.IsScrollDisable || p.instance || p.inTransit || ref.CMoveTo === undefined)
+          return p.stats();
         const map = ref.CMoveTo === 999999999 ? (field.info.ReturnMapId ?? 0) : ref.CMoveTo;
         if (!data.maps.has(map)) return p.stats();
         p.send(remove(c, item, 1));
         p.warp(map);
       } else {
-        const hp = (ref.CHealth ?? 0) + Math.floor((c.maxHp * (ref.CHealthPercentage ?? 0)) / 100);
-        const mp = (ref.CMana ?? 0) + Math.floor((c.maxMp * (ref.CManaPercentage ?? 0)) / 100);
+        const hp = (ref.CHealth ?? 0) + Math.floor((p.buffs.maxHp * (ref.CHealthPercentage ?? 0)) / 100);
+        const mp = (ref.CMana ?? 0) + Math.floor((p.buffs.maxMp * (ref.CManaPercentage ?? 0)) / 100);
         const buff = p.buffs.consume(ref);
         if (hp <= 0 && mp <= 0 && !buff) return p.stats();
-        c.hp = Math.min(c.maxHp, c.hp + hp);
-        c.mp = Math.min(c.maxMp, c.mp + mp);
+        c.hp = Math.min(p.buffs.maxHp, c.hp + hp);
+        c.mp = Math.min(p.buffs.maxMp, c.mp + mp);
         p.send(remove(c, item, 1));
         p.stats('hp', 'mp');
       }
@@ -191,7 +192,7 @@ export function storage(p: Player, r: Reader, fee: number) {
       return p.send(reply(8));
     if (vault.items.length >= vaultSlots) return p.send(reply(12));
     if (!p.money(-fee)) return p.send(reply(11));
-    vault.items.push({ id, quantity, slot: 0 });
+    vault.items.push({ ...item, id, quantity, slot: 0 });
     p.send(remove(c, item, quantity));
     storagePacket(p, reply(9), flag(tab(id)));
   } else if (action === 3) {
@@ -199,7 +200,7 @@ export function storage(p: Player, r: Reader, fee: number) {
       index = r.u8();
     const item = vault.items.filter((i) => tab(i.id) === type)[index];
     if (!item) return p.send(reply(8));
-    const changes = grant(c, p.data, item.id, item.quantity);
+    const changes = grant(c, p.data, item.id, item.quantity, item);
     if (!changes) return p.send(reply(8));
     for (const change of changes) p.send(change);
     vault.items.splice(vault.items.indexOf(item), 1);

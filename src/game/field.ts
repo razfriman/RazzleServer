@@ -1,3 +1,7 @@
+import { FieldEvent, tickMonster } from './events.ts';
+import { Social } from './social.ts';
+import type { Instance } from './instance.ts';
+import type { Item } from './character.ts';
 import { Writer, type Point } from '../protocol/packet.ts';
 import { Broadcast } from '../protocol/transport.ts';
 import { Out } from '../protocol/opcodes.ts';
@@ -15,6 +19,13 @@ export interface Mob extends Body {
   info: MobInfo;
   hp: number;
   damage: Map<number, number>;
+  frozenUntil?: number;
+  poisonUntil?: number;
+  poisonDamage?: number;
+  lastTick?: number;
+  nextSkill?: number;
+  guardUntil?: number;
+  guard?: number;
 }
 interface Drop {
   oid: number;
@@ -24,6 +35,7 @@ interface Drop {
   item: number;
   amount: number;
   created: number;
+  instance?: Item;
 }
 
 function mobPacket(m: Mob, control = false, fresh = false) {
@@ -34,8 +46,8 @@ function mobPacket(m: Mob, control = false, fresh = false) {
     .i32(m.spawn.MapleId)
     .point(m.position)
     .u8(m.stance)
-    .i16(0)
     .i16(m.foothold)
+    .i16(m.spawn.Foothold ?? m.foothold)
     .u8(fresh ? 254 : 255)
     .zeros(17);
 }
@@ -73,8 +85,21 @@ export class Channel {
   readonly index: number;
   readonly data: Data;
   readonly loot: LootTable;
+  readonly instances = new Set<Instance>();
+  readonly social: Social;
+  readonly now: () => number;
   readonly random: () => number;
-  constructor(world: World, index: number, data: Data, loot: LootTable, random = Math.random) {
+  constructor(
+    world: World,
+    index: number,
+    data: Data,
+    loot: LootTable,
+    social = new Social(),
+    now = Date.now,
+    random = Math.random,
+  ) {
+    this.social = social;
+    this.now = now;
     this.random = random;
     this.world = world;
     this.index = index;
@@ -92,8 +117,10 @@ export class Channel {
     return f;
   }
   tick(now: number) {
+    for (const instance of this.instances) instance.tick(now);
     for (const [id, f] of this.fields) {
-      if (!f.players.size && now - f.emptySince > 120000 && !f.waiting.size) this.fields.delete(id);
+      if (!f.players.size && now - f.emptySince > 120000 && !f.waiting.size && !f.doors.size)
+        this.fields.delete(id);
       else f.tick(now);
     }
   }
@@ -102,6 +129,8 @@ export class Channel {
 // All mutations of a live field run synchronously on its owning channel.
 export class Field {
   readonly players = new Map<number, Player>();
+  readonly event = new FieldEvent(this);
+  readonly doors = new Map<number, Writer>();
   readonly stalls = new Map<number, Merchant>();
   readonly mobs = new Map<number, Mob>();
   readonly npcs = new Map<number, Spawn>();
@@ -111,11 +140,12 @@ export class Field {
   readonly channel: Channel;
   musicUntil = 0;
   weatherUntil = 0;
-  emptySince = Date.now();
+  emptySince: number;
   controller?: Player;
   private next = 100000;
   constructor(channel: Channel, info: MapInfo) {
     this.channel = channel;
+    this.emptySince = channel.now();
     this.info = info;
     for (const n of info.Npcs) this.npcs.set(this.next++, n);
     for (const s of info.SpawnPoints) this.spawn(s);
@@ -125,9 +155,15 @@ export class Field {
     for (const player of this.players.values()) if (player !== except) player.send(shared);
   }
   join(p: Player) {
-    for (const other of this.players.values()) p.send(remote(other.c, other.body));
+    for (const other of this.players.values()) {
+      p.send(remote(other.c, other.body));
+      other.companions.show(p);
+    }
     this.broadcast(remote(p.c, p.body));
     this.players.set(p.c.id, p);
+    p.companions.show();
+    this.event.join(p);
+    for (const door of this.doors.values()) p.send(door);
     for (const shop of this.stalls.values()) p.send(shop.announce());
     for (const m of this.mobs.values()) p.send(mobPacket(m));
     for (const [oid, n] of this.npcs) p.send(npcPacket(oid, n));
@@ -145,9 +181,15 @@ export class Field {
     for (const mob of this.mobs.values()) mob.damage.delete(p.c.id);
     this.broadcast(new Writer(Out.RemotePlayerLeaveField).i32(p.c.id));
     if (this.controller === p) this.assign(this.players.values().next().value);
-    if (!this.players.size) this.emptySince = Date.now();
+    if (!this.players.size) this.emptySince = this.channel.now();
   }
-  private spawn(spawn: Spawn) {
+  summon(id: number, position: Point, foothold: number) {
+    if (this.mobs.size >= this.info.SpawnPoints.length + 60 || !this.channel.data.mobs.has(id))
+      return false;
+    this.spawn({ MapleId: id, Position: { X: position.x, Y: position.y }, Foothold: foothold });
+    return true;
+  }
+  spawn(spawn: Spawn) {
     const info = this.channel.data.mobs.get(spawn.MapleId);
     if (!info?.MaxHealth) return;
     const mob: Mob = {
@@ -166,12 +208,29 @@ export class Field {
   }
   kill(m: Mob) {
     this.mobs.delete(m.oid);
+    for (const id of m.info.DeathSummons ?? []) this.summon(id, m.position, m.foothold);
+    if (
+      m.spawn.MapleId >= 8800003 &&
+      m.spawn.MapleId <= 8800010 &&
+      ![...this.mobs.values()].some((x) => x.spawn.MapleId >= 8800003 && x.spawn.MapleId <= 8800010)
+    )
+      this.summon(8800000, m.position, m.foothold);
     this.broadcast(new Writer(Out.MobLeaveField).i32(m.oid).u8(1).zeros(16));
-    this.waiting.set(m.spawn, Date.now() + (m.spawn.RespawnTime || 7) * 1000);
+    if (this.info.SpawnPoints.includes(m.spawn))
+      this.waiting.set(m.spawn, this.channel.now() + (m.spawn.RespawnTime || 7) * 1000);
   }
-  drop(owner: number, source: number, position: Point, item: number, amount: number) {
+  drop(owner: number, source: number, position: Point, item: number, amount: number, instance?: Item) {
     if (this.drops.size >= 200 || amount <= 0) return false;
-    const d = { oid: this.next++, owner, source, position, item, amount, created: Date.now() };
+    const d = {
+      oid: this.next++,
+      owner,
+      source,
+      position,
+      item,
+      amount,
+      instance,
+      created: this.channel.now(),
+    };
     this.drops.set(d.oid, d);
     this.broadcast(dropPacket(d));
     return true;
@@ -186,6 +245,10 @@ export class Field {
     );
   }
   tick(now: number) {
+    this.event.tick(now);
+    if (this.players.size)
+      for (const m of this.mobs.values())
+        if (m.poisonUntil || m.info.Skills?.length) tickMonster(this, m, now);
     if (this.musicUntil && this.musicUntil <= now) {
       this.musicUntil = 0;
       this.broadcast(new Writer(Out.JukeboxEffect).i32(0));
@@ -195,7 +258,7 @@ export class Field {
       this.broadcast(new Writer(Out.WeatherEffect).bool(false).i32(0));
     }
     for (const p of this.players.values()) {
-      p.buffs.tick(now);
+      p.tick(now);
       if (p.trade && p.trade.expires <= now) p.trade.close();
     }
     for (const [s, time] of this.waiting)

@@ -36,6 +36,14 @@ export interface Portal {
 }
 export interface MapInfo {
   FieldLimit?: number;
+  IsUnableToChangeChannel?: boolean;
+  IsScrollDisable?: boolean;
+  IsUnableToShop?: boolean;
+  HasShip?: boolean;
+  TimeLimit?: number;
+  ForcedReturnMapId?: number;
+  DecreaseHp?: number;
+  IsTown?: boolean;
   ReturnMapId?: number;
   Portals: Portal[];
   Npcs: Spawn[];
@@ -55,12 +63,28 @@ export interface NpcInfo {
   StorageCost?: number;
   ShopItems: Offer[];
 }
+interface MobSkill {
+  PercentageLimitHp?: number;
+  Duration?: number;
+  Cooldown?: number;
+  ParameterA?: number;
+  Summons: number[];
+}
 export interface MobInfo {
   Level: number;
   MaxHealth: number;
   Mana?: number;
   Experience?: number;
   WeaponAttack?: number;
+  DeathSummons?: number[];
+  ElementAttribute?: string;
+  Skills?: { MapleId: number; Level: number }[];
+  HealthRecovery?: number;
+  IsBoss?: boolean;
+  WeaponDefense?: number;
+  MagicDefense?: number;
+  Avoidability?: number;
+  Accuracy?: number;
 }
 export const bonuses = [
   'Strength',
@@ -79,14 +103,20 @@ export const bonuses = [
   'Speed',
   'Jump',
 ] as const;
+export type Bonus = (typeof bonuses)[number];
 export type ItemInfo = Partial<Record<(typeof bonuses)[number], number>> & {
   MapleId: number;
   Meso?: number;
   SalePrice?: number;
   MaxPerStack?: number;
   UpgradesAvailable?: number;
+  RequiredFame?: number;
+  IsOverall?: boolean;
+  IsShield?: boolean;
+  IsTwoHanded?: boolean;
   IsArrowForBow?: boolean;
   IsArrowForCrossbow?: boolean;
+  AttackSpeed?: number;
   IsWeapon?: boolean;
   IsCash?: boolean;
   IsRechargeable?: boolean;
@@ -120,6 +150,12 @@ export interface Skill {
   Avoidability?: number;
   WeaponDefense?: number;
   Speed?: number;
+  Hp?: number;
+  Mastery?: number;
+  CostItem?: number;
+  ItemCount?: number;
+  ParameterB?: number;
+  Probability?: number;
   CostMp?: number;
   CostHp?: number;
   Damage?: number;
@@ -142,21 +178,30 @@ export function loadData(folder: string) {
     return new Map(Object.entries(entries).map(([key, val]) => [Number(key), val]));
   }
   const creation = read<Creation>('CreationData');
+  const items = table<ItemInfo>('Items');
+  const names = read<{
+    Items: Record<number, string>;
+    Npcs: Record<number, string>;
+    Mobs: Record<number, string>;
+    Maps: Record<number, string>;
+    Skills: Record<number, string>;
+  }>('Strings');
+  for (const id of [5000000, 5000001, 5000002])
+    if (names.Items[id] && !items.has(id)) items.set(id, { MapleId: id, IsCash: true, MaxPerStack: 1 });
   return {
+    styles:
+      read<Record<'Skins' | 'MaleHairs' | 'FemaleHairs' | 'MaleFaces' | 'FemaleFaces', number[]>>(
+        'AvailableStyles',
+      ),
     maps: table<MapInfo>('Maps'),
     npcs: table<NpcInfo>('Npcs'),
-    items: table<ItemInfo>('Items'),
+    items,
     mobs: table<MobInfo>('Mobs'),
+    mobSkills: table<Record<number, MobSkill>>('MobSkills'),
     skills: table<Record<number, Skill>>('Skills'),
     creation,
     forbidden: new Set(creation.ForbiddenNames.map((x) => x.toLowerCase())),
-    names: read<{
-      Items: Record<number, string>;
-      Npcs: Record<number, string>;
-      Maps: Record<number, string>;
-      Mobs: Record<number, string>;
-      Skills: Record<number, string>;
-    }>('Strings'),
+    names,
   };
 }
 export type Data = ReturnType<typeof loadData>;

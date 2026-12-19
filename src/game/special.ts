@@ -40,7 +40,8 @@ export function special(p: Player, r: Reader) {
       if (!c.rocks.includes(map)) return rock(p, 8);
     } else if (mode === 1) map = p.channel.online.get(r.string(12).toLowerCase())?.c.map;
     if (map === undefined) return rock(p, 6);
-    if (c.map === map) return rock(p, 9);
+    if (p.inTransit || p.instance || (map >= 103000800 && map <= 103000805) || c.map === map)
+      return rock(p, 9);
     if (restricted(p, c.map) || restricted(p, map) || !p.warp(map)) return rock(p, 8);
   } else if (id === 2180000) {
     const keys = ['str', 'dex', 'int', 'luk'] as const;
@@ -54,14 +55,14 @@ export function special(p: Player, r: Reader) {
     p.stats(a, b);
   } else if (id === 2150000) {
     field.broadcast(new Writer(Out.JukeboxEffect).i32(id).string(c.name));
-    field.musicUntil = Date.now() + 30000;
+    field.musicUntil = p.channel.now() + 30000;
   } else if (id >= 2140000 && id <= 2140002) {
     const amount = p.data.items.get(id)?.Meso;
     if (!amount || !p.money(amount)) return p.stats();
     p.send(new Writer(Out.Message).u8(5).i32(amount).i16(0));
   } else if (id >= 2090000 && id <= 2090008) {
     field.broadcast(new Writer(Out.WeatherEffect).bool(false).i32(id).string(r.string(150)));
-    field.weatherUntil = Date.now() + 30000;
+    field.weatherUntil = p.channel.now() + 30000;
   } else {
     const world = id === 2082000;
     const w = new Writer(Out.Notice).u8(world ? 3 : 2).string(c.name + ' : ' + r.string(150));

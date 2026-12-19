@@ -8,8 +8,10 @@ import { Player } from '../game/player.ts';
 import { Reader, Writer, ProtocolError } from '../protocol/packet.ts';
 import { In, Out } from '../protocol/opcodes.ts';
 import { Broadcast, handshake, type Outgoing } from '../protocol/transport.ts';
+import { shopInfo, shopAction } from '../game/shop.ts';
 import { summary, shopPackets } from '../protocol/character.ts';
 
+const known = new Set<number>(Object.values(In));
 export class Session {
   readonly endpoint: Endpoint;
   readonly host: string;
@@ -39,6 +41,7 @@ export class Session {
   }
   private uncork = () => this.socket.uncork();
   private waitForDrain() {
+    this.server.metrics.deferredReads++;
     const { socket } = this;
     return new Promise<void>((resolve) => {
       const done = () => {
@@ -52,12 +55,17 @@ export class Session {
   }
   private send = (packet: Outgoing) => {
     if (this.socket.destroyed || this.socket.writableEnded) return;
-    if (this.socket.writableLength + packet.length + 4 > 1024 * 1024) return this.stop();
+    if (this.socket.writableLength + packet.length + 4 > 1024 * 1024) {
+      this.server.metrics.slowReaders++;
+      return this.stop();
+    }
     // Coalesce writes from one synchronous burst via writev with no batching timer.
     if (!this.socket.writableCorked) {
       this.socket.cork();
       queueMicrotask(this.uncork);
     }
+    this.server.metrics.outbound++;
+    this.server.metrics.outboundBytes += packet.length + 4;
     this.socket.write(this.io.outgoing.encode(packet instanceof Broadcast ? packet : packet.build()));
   };
   tick(now: number) {
@@ -84,6 +92,8 @@ export class Session {
           if (this.migrating) break;
           if (this.socket.writableNeedDrain) await this.waitForDrain();
           if (this.socket.destroyed) return;
+          this.server.metrics.inbound++;
+          this.server.metrics.inboundBytes += payload.length + 4;
           if (--this.budget < 0) throw new ProtocolError('Packet rate exceeded');
           const r = new Reader(payload),
             op = r.u8();
@@ -103,13 +113,17 @@ export class Session {
           ) {
             const target = this.server.destination(this.selected!.world.Id, this.selected!.index)!;
             this.redirect(this.shopper, target);
-          } else if (!this.shopper) throw new ProtocolError('Expected character load');
+          } else if (this.shopper) {
+            for (const w of shopAction(this.server.store, this.server.data, this.shopper, op, r))
+              this.send(w);
+          } else throw new ProtocolError('Expected character load');
         }
       }
     } finally {
       this.stop();
       if (this.account) this.server.release(this.account, this);
       this.player?.leave();
+      if (this.shopper && !this.migrating) this.selected?.social.expire(this.shopper.id);
     }
   }
   private async authenticate(r: Reader) {
@@ -225,7 +239,7 @@ export class Session {
       : new Writer(Out.ClientConnectToServer).bool(true);
     w.bytes(ip).u16(target.port);
     if (login) w.i32(c.id).u8(0);
-    this.player?.leave();
+    this.player?.leave(true);
     this.player = undefined;
     this.server.transfer(this, this.account!, c, target, target.channel ?? this.selected!);
     this.migrating = true;
@@ -240,6 +254,7 @@ export class Session {
     if (this.endpoint.role === 'shop') {
       this.shopper = character;
       for (const w of shopPackets(character, this.server.data)) this.send(w);
+      for (const w of shopInfo(this.server.store, character)) this.send(w);
       return;
     }
     const { store, config, channels } = this.server;
@@ -267,6 +282,13 @@ export class Session {
   }
   private play(op: number, r: Reader) {
     const p = this.player!;
+    if (
+      (op === In.ChangeChannel || op === In.FieldConnectCashShop) &&
+      (p.instance ||
+        p.inTransit ||
+        (op === In.ChangeChannel ? p.field.info.IsUnableToChangeChannel : p.field.info.IsUnableToShop))
+    )
+      return this.send(new Writer(Out.IncorrectChannelNumber).u8(1));
     if (op === In.FieldConnectCashShop) return this.redirect(p.c, this.server.shop);
     if (op === In.ChangeChannel) {
       const target = this.server.destination(p.c.world, r.u8());
@@ -274,6 +296,7 @@ export class Session {
         return this.send(new Writer(Out.IncorrectChannelNumber).u8(1));
       return this.redirect(p.c, target);
     }
+    if (!known.has(op)) this.server.metrics.unknown++;
     p.handle(op, r);
     p.flush();
   }

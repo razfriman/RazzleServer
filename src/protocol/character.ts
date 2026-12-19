@@ -73,10 +73,17 @@ export function itemData(w: Writer, i: Item, data: Data) {
   const ref = data.items.get(i.id)!;
   w.i32(i.id).bool(!!i.serial);
   if (i.serial) w.i64(BigInt(i.serial));
-  w.i64(permanent);
+  w.i64(i.expires ? BigInt(i.expires) : permanent);
+  if (i.pet)
+    return w
+      .string(i.pet.name, 13)
+      .u8(i.pet.level)
+      .i16(i.pet.closeness)
+      .u8(i.pet.fullness)
+      .i64(i.expires ? BigInt(i.expires) : permanent);
   if (tab(i.id) === 1) {
-    w.u8(ref.UpgradesAvailable ?? 0).u8(0);
-    for (const key of bonuses) w.i16(ref[key] ?? 0);
+    w.u8(i.slots ?? ref.UpgradesAvailable ?? 0).u8(i.successes ?? 0);
+    for (const key of bonuses) w.i16((ref[key] ?? 0) + (i.bonus?.[key] ?? 0));
   } else {
     w.i16(i.quantity);
     if (ref.IsRechargeable) w.zeros(8);
@@ -95,7 +102,11 @@ function characterData(w: Writer, c: Character, data: Data, shop = false) {
   const skills = Object.entries(c.skills);
   w.i16(skills.length);
   for (const [id, level] of skills) w.i32(Number(id)).i32(level);
-  if (!shop) w.i16(0); // Running quests
+  if (!shop) {
+    const active = Object.entries(c.quests);
+    w.i16(active.length);
+    for (const [id, n] of active) w.i32(Number(id)).string(String(n).padStart(3, '0'));
+  }
   w.i16(0).i16(0); // Minigames and rings
   for (let i = 0; i < 5; i++) w.i32(c.rocks[i] ?? 999999999);
   return w;
@@ -117,12 +128,7 @@ export function shopPackets(c: Character, data: Data) {
         .i32(i < 5 ? 0 : 1)
         .i32(0);
   }
-  return [
-    w.i16(0).zeros(72),
-    new Writer(Out.CashShopAmounts).zeros(8),
-    new Writer(Out.CashShopOperation).u8(30).zeros(40),
-    new Writer(Out.CashShopOperation).u8(28).u8(0).i16(3),
-  ];
+  return [w.i16(0).zeros(72)];
 }
 
 export interface Body {

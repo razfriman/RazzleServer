@@ -221,3 +221,33 @@ test('a burst over the write limit disconnects only the backed-up recipient', as
   other.client.send(new Writer(In.PlayerInformation).i32(other.id));
   assert.equal((await other.client.read(Out.PlayerInformation, true)).i32(), other.id);
 });
+
+test('party invitation, join and channel migration over independent TCP connections', async (t) => {
+  const { play, open, server } = await setup(t);
+  const a = await play('Captain'),
+    b = await play('Partner');
+  a.client.send(new Writer(In.PartyCreate).u8(1), new Writer(In.PartyCreate).u8(4).i32(b.id));
+  const created = await a.client.read(Out.PartyOperation, true);
+  assert.equal(created.u8(), 7);
+  const party = created.i32();
+  const invite = await b.client.read(Out.PartyOperation, true);
+  assert.equal(invite.u8(), 4);
+  assert.equal(invite.i32(), party);
+  assert.equal(invite.string(), 'Captain');
+  b.client.send(new Writer(In.PartyCreate).u8(3).i32(party));
+  assert.equal((await b.client.read(Out.PartyOperation, true)).u8(), 14);
+  b.client.send(new Writer(In.ChangeChannel).u8(1));
+  const address = await b.client.read(Out.ClientConnectToServer, true);
+  address.skip(5);
+  const moved = await open(address.u16());
+  await moved.load(b.id);
+  await moved.read(Out.PartyOperation, true);
+  const social = server.channels[0]!.social;
+  assert.equal(social.party(social.online.get(b.id)!)!.id, party);
+  a.client.send(new Writer(In.MultiChat).u8(1).u8(0).string('ready'));
+  const chat = await moved.read(Out.GroupMessage, true);
+  assert.equal(chat.u8(), 1);
+  assert.equal(chat.string(), 'Captain');
+  assert.equal(chat.string(), 'ready');
+  assert.equal(server.snapshot().failures, 0);
+});

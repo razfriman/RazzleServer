@@ -47,3 +47,15 @@ RAZZLE_DROP_SQL="REFERENCE/OdinMS v55/odinms.sql" pnpm start
 ```
 
 The importer reads text, filters unknown monsters and unsupported items, and preserves the v40 rule when both sources specify the same item. Supplemental chance values are interpreted as denominators. The file remains external and no SQL from it executes. Check the source license before distributing imported data.
+
+## Game routing and instance isolation
+
+[Session](../src/server/session.ts) owns authentication, transfer and shop requests. The [game handler table](../src/game/handlers.ts) must cover the rest of the declared incoming opcodes. Validate state, permissions, field membership, range and quantities before mutating live state. Each handler receives a packet-scoped reader and the authenticated player.
+
+Channels within a world share a [social directory](../src/game/social.ts). Parties use character IDs and resolve online players on demand. A transfer retains the party slot until the destination redeems the ticket or the ticket expires. Leaving permanently removes a member. If the leader leaves, the party disbands.
+
+A channel owns public fields by map ID and a separate set of [private instances](../src/game/instance.ts). Two parties entering the same map template get different monsters, drops, timers and participants. A party quest ends for the group on cancellation, disconnect or timeout. The channel clock and random source can be replaced in tests.
+
+The store upgrades previous TypeScript databases to schema version 2 and rejects newer versions. Buddy requests, reputation limits and account wallets have dedicated tables. Quests and equipment upgrades live in character snapshots. A locker transfer commits inventory and wallet together. A gift commits both wallets together. Parties, invitations, messenger rooms and private fields are transient. Reconnecting from a saved private field sends the character to a public map.
+
+See [operations](operations.md) for backup, recovery and load tests.

@@ -3,64 +3,22 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
-import { loadConfig, settings } from '../src/config.ts';
+import { settings } from '../src/config.ts';
 import { Store } from '../src/server/store.ts';
-import { loadData, point } from '../src/game/data.ts';
-import { createCharacter, gainExp, type Character } from '../src/game/character.ts';
+import { point } from '../src/game/data.ts';
+import { gainExp, type Character } from '../src/game/character.ts';
 import { grant, find, move } from '../src/game/inventory.ts';
 import { loadLoot, rollLoot } from '../src/game/loot.ts';
-import { Channel } from '../src/game/field.ts';
-import { Player } from '../src/game/player.ts';
-import { In, Out } from '../src/protocol/opcodes.ts';
-import { Reader, Writer } from '../src/protocol/packet.ts';
-import { creation } from './client.ts';
 
-const config = loadConfig();
-const data = loadData(config.CacheFolder);
-const loot = loadLoot(config.CacheFolder, data);
-function character(name: string, account = 1) {
-  return createCharacter(
-    new Reader(creation(name).build().subarray(1)),
-    data,
-    account,
-    0,
-    0,
-    config.DefaultMapId,
-  )!;
-}
+import { In, Out } from '../src/protocol/opcodes.ts';
+import type { Player } from '../src/game/player.ts';
+import { Writer } from '../src/protocol/packet.ts';
+
+import { config, data, character, world, handle, loot } from './world.ts';
 function temp(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'razzle-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
-}
-async function world(t: TestContext, db = ':memory:') {
-  const store = new Store(db);
-  t.after(() => store.close());
-  const channel = new Channel(config.Worlds[0]!, 0, data, loot);
-  const packets: Buffer[] = [];
-  async function add(name: string) {
-    const account = await store.login(name, 'test', true);
-    assert(typeof account !== 'number');
-    const c = character(name, account.id);
-    assert(store.create(c));
-    const p = new Player({
-      character: c,
-      store,
-      channel,
-      config,
-      admin: false,
-      send: (w) => packets.push(w.build()),
-      lookup: (n) => channel.online.get(n.toLowerCase()),
-    });
-    p.join();
-    return p;
-  }
-  return { add, store, channel, packets };
-}
-function handle(p: Player, w: Writer) {
-  const r = new Reader(w.build());
-  p.handle(r.u8(), r);
-  p.flush();
 }
 test('all cached fields load and serialize with their NPCs, monsters and controllers', async (t) => {
   const { add, channel, packets } = await world(t);

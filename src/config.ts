@@ -15,6 +15,8 @@ export const settings = z
     DefaultMapId: z.int().nonnegative().default(180000000),
     PingTimeout: z.int().min(10).max(600).default(30),
     EnableAutoRegister: z.boolean().default(true),
+    MetricsIntervalSeconds: z.int().min(0).max(3600).default(0),
+    RequireJobTrials: z.boolean().default(false),
     EnableMultiLeveling: z.boolean().default(true),
     CommandIndicator: z.string().length(1).default('!'),
     MaxConnections: z.int().positive().default(1000),

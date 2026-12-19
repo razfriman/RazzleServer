@@ -4,6 +4,13 @@ import { experience } from './experience.ts';
 
 export interface Item {
   serial?: string;
+  uid?: string;
+  slots?: number;
+  successes?: number;
+  bonus?: Partial<Record<import('./data.ts').Bonus, number>>;
+  expires?: number;
+  pet?: { name: string; level: number; fullness: number; closeness: number };
+  product?: number;
   id: number;
   slot: number;
   quantity: number;
@@ -42,6 +49,8 @@ export interface Character {
   items: Item[];
   skills: Record<number, number>;
   flags: Record<string, number>;
+  quests: Record<number, number>;
+  completed: Record<number, number>;
   kills: number;
 }
 export const bagSize = 24;
@@ -125,6 +134,8 @@ export function createCharacter(
     items,
     skills: {},
     flags: {},
+    quests: {},
+    completed: {},
     kills: 0,
   };
 }
