@@ -1,0 +1,91 @@
+import { randomBytes } from 'node:crypto';
+import { bagSize, tab, type Character, type Item } from './character.ts';
+import { specials, type Data, type ItemInfo } from './data.ts';
+import { Writer } from '../protocol/packet.ts';
+import { Out } from '../protocol/opcodes.ts';
+import { itemData } from '../protocol/character.ts';
+
+function operation(mode: number, item: Item) {
+  return new Writer(Out.InventoryOperation).bool(true).u8(1).u8(mode).u8(tab(item.id)).i16(item.slot);
+}
+export function quantityChange(item: Item) {
+  return operation(1, item).i16(item.quantity);
+}
+export function find(c: Character, type: number, slot: number) {
+  return c.items.find((i) => tab(i.id) === type && i.slot === slot);
+}
+
+export function canTrade(info: ItemInfo | undefined): info is ItemInfo {
+  return !!info && !info.IsCash && tab(info.MapleId) >= 1 && tab(info.MapleId) <= 4;
+}
+
+// Plan every stack before modifying the inventory. Full bags have no partial effects.
+export function grant(c: Character, data: Data, id: number, quantity: number): Writer[] | undefined {
+  const ref = data.items.get(id);
+  if (!ref || (!canTrade(ref) && !specials.has(id)) || !Number.isInteger(quantity) || quantity <= 0)
+    return;
+  const limit = tab(id) === 1 ? 1 : (ref.MaxPerStack ?? 1);
+  if (limit < 1 || limit > 32767) return;
+  const changes: { item: Item; amount: number }[] = [];
+  for (const item of c.items) {
+    if (item.id !== id || item.slot <= 0 || item.quantity >= limit || ref.IsRechargeable) continue;
+    const amount = Math.min(limit - item.quantity, quantity);
+    changes.push({ item, amount });
+    quantity -= amount;
+    if (!quantity) break;
+  }
+  for (let slot = 1; quantity && slot <= bagSize; slot++) {
+    if (find(c, tab(id), slot)) continue;
+    const amount = Math.min(limit, quantity);
+    changes.push({ item: { id, slot, quantity: 0 }, amount });
+    quantity -= amount;
+  }
+  if (quantity) return;
+  return changes.map(({ item, amount }) => {
+    const existing = c.items.includes(item);
+    item.quantity += amount;
+    if (existing) return quantityChange(item);
+    if (ref.IsCash) item.serial = (randomBytes(8).readBigUInt64LE() >> 1n).toString();
+    c.items.push(item);
+    return itemData(operation(0, item), item, data);
+  });
+}
+export function remove(c: Character, item: Item, quantity: number) {
+  if (quantity <= 0 || quantity > item.quantity || !c.items.includes(item))
+    throw Error('Invalid inventory removal');
+  item.quantity -= quantity;
+  if (item.quantity) return quantityChange(item);
+  c.items.splice(c.items.indexOf(item), 1);
+  return operation(3, item);
+}
+function wearable(c: Character, ref: ItemInfo, slot: number) {
+  const kind = Math.floor(ref.MapleId / 10000);
+  const expected = ref.IsWeapon ? 11 : [1, 2, 3, 4, 5, 5, 6, 7, 8, 10, 9][kind - 100];
+  return (
+    expected === -slot &&
+    c.level >= (ref.RequiredLevel ?? 0) &&
+    c.str >= (ref.RequiredStrength ?? 0) &&
+    c.dex >= (ref.RequiredDexterity ?? 0) &&
+    c.int >= (ref.RequiredIntelligence ?? 0) &&
+    c.luk >= (ref.RequiredLuck ?? 0)
+  );
+}
+export function move(c: Character, data: Data, item: Item, to: number) {
+  const from = item.slot;
+  if (to === 0 || to === from || to > bagSize || !from || (from < 0 && to < 0)) return;
+  const ref = data.items.get(item.id)!;
+  const other = find(c, tab(item.id), to);
+  if (to < 0 && !wearable(c, ref, to)) return;
+  if (from < 0 && other && !wearable(c, data.items.get(other.id)!, from)) return;
+  if (other && item.id === other.id && from > 0 && to > 0 && !ref.IsRechargeable && tab(item.id) !== 1) {
+    const n = Math.min(item.quantity, (ref.MaxPerStack ?? 1) - other.quantity);
+    if (n <= 0) return;
+    other.quantity += n;
+    return [remove(c, item, n), quantityChange(other)];
+  }
+  const w = operation(2, item).i16(to);
+  if (from < 0 || to < 0) w.u8(1);
+  item.slot = to;
+  if (other) other.slot = from;
+  return [w];
+}

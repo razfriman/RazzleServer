@@ -1,0 +1,36 @@
+{
+  "name": "razzle-server",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "pnpm@11.9.0",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "dev": "node --watch src/main.ts",
+    "start": "node src/main.ts",
+    "account": "node src/account.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "format": "prettier --write src test package.json \"tsconfig*.json\" .github/workflows docker-compose.yml",
+    "format:check": "prettier --check src test package.json \"tsconfig*.json\" .github/workflows docker-compose.yml",
+    "check": "pnpm typecheck && pnpm format:check && pnpm test",
+    "test": "node --test test/*.test.ts",
+    "smoke": "node test/smoke.ts",
+    "bench": "node test/bench.ts"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "prettier": "3.10.3",
+    "typescript": "5.9.3"
+  },
+  "prettier": {
+    "printWidth": 105,
+    "singleQuote": true
+  }
+}

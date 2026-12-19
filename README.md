@@ -1,111 +1,85 @@
 # RazzleServer
 
-[![Build Status](https://img.shields.io/endpoint.svg?url=https%3A%2F%2Factions-badge.atrox.dev%2Frazfriman%2Frazzleserver%2Fbadge&style=flat-square)](https://actions-badge.atrox.dev/razfriman/razzleserver/goto)
-[![Docker Pulls](https://img.shields.io/docker/pulls/razfriman/razzleserver.svg)](https://hub.docker.com/r/razfriman/razzleserver)
+A TypeScript server targeting MapleStory v40b. Node.js 24 runs the source directly. Login, channels, the shop listener, NPC scripts and SQLite storage run in one process.
 
-RazzleServer is a C# server emulator for MapleStory v40b.
+**Compatibility status** — The automated suite connects over TCP and exercises a starter playthrough. A graphical v40b client has yet to be tested. See [feature coverage and the client test checklist](docs/features.md) before hosting a playtest.
 
-## Requirements
+## Start locally
 
-- MapleStory v40b
-- [.NET 6.0](https://dotnet.microsoft.com/en-us/download)
+Use Node.js 24 and pnpm 11.9.0. The repository pins pnpm in `package.json`. If pnpm is missing, run `corepack enable pnpm` first. From the repository root, run the following commands.
 
-## Run
-
-### Via [Docker](https://www.docker.com/)
-
-```
-docker run razfriman/razzleserver
+```sh
+pnpm install --frozen-lockfile
+pnpm start
 ```
 
-### Via [Docker Compose](https://docs.docker.com/compose/) (Using the included `docker-compose.yml` file)
+The default configuration listens on loopback. Login uses TCP 8484, Tespia channels use 7575–7577, and the shop uses 8787. Supply your own compatible v40b client. The server uses the checked-in data cache and needs no WZ files, reference projects or external database.
 
+1. Connect to `127.0.0.1:8484`. For a new account, submit the same username and password twice on the same connection. The first attempt returns the unknown-account response. Use a unique test password.
+2. Choose Tespia, select a channel and create a character. Account names accept 3–16 letters, digits or underscores. Character names accept 4–12 letters or digits.
+3. Talk to the guide in the starting room. Accept the potions and choose **Travel → Training grounds**. Hunt snails, pick up drops and speak to a guide again after five kills.
+4. Use the guide or a town taxi to reach **Job instructors**. The first advancement opens at level 8 for magicians and 10 for other classes. The next choices open at levels 30 and 70.
+
+Use `!where` to see the map, channel and kill count, `!town` to use the map's return destination and `!help` for commands. Press Ctrl+C to shut down.
+
+### Run without a client
+
+```sh
+pnpm check
+pnpm smoke 32
+pnpm bench
+pnpm build
 ```
-docker-compose up
+
+The checks run strict TypeScript, formatting and tests. The smoke test starts an isolated loopback server with an in-memory database and ephemeral ports. It registers the requested number of simulated players, enters one field and verifies every player receives every chat message. It accepts 2–100 players. The compiled entry point is `node dist/main.js`.
+
+Run `pnpm bench` to compare [packet processing, buffer use and TCP latency](docs/architecture.md#packet-processing-and-benchmarks) across changes. It prints JSON and uses an isolated in-memory database.
+
+### Accounts and saves
+
+The server creates `Data/DB/razzle.sqlite` on first boot. It stores salted scrypt password digests, characters, shared vaults and player reports. Use a new database for this version. The previous EF Core database has a different schema and is left untouched. Stop the server before copying a database backup.
+
+New accounts default to male characters and ordinary player access. Set both fields explicitly for an existing account with the local CLI. Changes take effect on the next login and leave existing characters unchanged.
+
+```sh
+pnpm account myaccount female player
+pnpm account myaccount male admin
 ```
 
-### Build and Run via [.NET CLI](https://docs.microsoft.com/en-us/dotnet/core/tools/)
+Administrators can use `!map 40000` and `!item 2000000 5`. Disable `EnableAutoRegister` after provisioning accounts for a closed playtest.
 
+### Configuration
+
+Edit [Data/appsettings.json](Data/appsettings.json) or set `RAZZLE_CONFIG` to a different JSON file with the same structure. Paths are relative to the working directory. Startup validates the settings in [src/config.ts](src/config.ts).
+
+| Setting | Meaning |
+| --- | --- |
+| Bind | IPv4 address for every listener. Overridden by `RAZZLE_BIND`. |
+| Advertise | Optional IPv4 address returned during transfers. Defaults to the accepted socket's local address. Overridden by `RAZZLE_ADVERTISE`. |
+| LoginPort, ChannelPort, ShopPort | Dedicated login and shop ports plus the first of a contiguous range of channel ports. |
+| Worlds | Each world has a unique numeric ID. Channels use zero-based indices within each world. Ports advance across worlds in configuration order. |
+| ExperienceRate, MesoRate, DropRate | Per-world multipliers for experience, currency quantity and drop probability. |
+| DefaultMapId | Starting field. The supplied guide is on map 180000000. |
+| EnableMultiLeveling | Allow a single award to cross more than one level. |
+| PingTimeout, MaxConnections | Pong deadline in seconds and total socket limit, including pending transfers. |
+| CacheFolder, Database | Paths to the cache directory and SQLite file. Use `:memory:` for disposable saves. |
+
+Use a trusted network for playtesting. The legacy protocol relies on client movement and damage reports. The transfer request carries a character ID and is matched to a short-lived server record, source address and destination listener. Clients sharing an address cannot be distinguished by address alone.
+
+### Docker
+
+```sh
+docker compose up --build
 ```
-cd RazzleServer
-dotnet run
-```
 
-## Configuration
+Compose publishes loopback ports and persists saves in the `saves` volume. When changing ports or channel count, also adjust the published ports. The configuration file is mounted read-only. The image runs as the Node user.
 
-There is a default configuration provided via `appsettings.json`.
-This contains both the server configuration and the logging configuration.
+### Extending the server
 
-### Server
+- [NPC scripting guide](docs/scripting.md) covers prompts, rewards and adding scripts.
+- [Architecture](docs/architecture.md) explains session ownership, field lifetimes, persistence and data imports.
+- [Feature coverage](docs/features.md) lists implemented systems, limitations and client acceptance checks.
 
-| Option                 | Description                                                                                            | Default Value  |
-| ---------------------- | ------------------------------------------------------------------------------------------------------ | -------------- |
-| LoginPort              | The port for the login server                                                                          | 8484           |
-| ChannelPort            | The starting port for the channel server. Each channel will increment this as the channels are created | 7575           |
-| ShopPort               | The port for the shop server                                                                           | 8787           |
-| DefaultMapId           | The map that new characters will start on once they are created                                        | 180000000      |
-| DatabaseConnection     | Database connection string, this will change based on the database connection type                     | MapleServer.db |
-| DatabaseConnectionType | Which database provider to use. Current supported values or `InMemory` and `Sqlite`                    | `Sqlite`       |
-| WzFilePath | Path to a directory containing MapleStory .wz files. Only required if no data cache is supplied |  |
-| CacheFolder | Path to the RazzleServer data cache files. These are included by default. | DataCache |
-| PrettifyCache | Output the cache files in an indented/readable format (uses more space) | false |
-| Version | MapleStory version | 40 |
-| SubVersion | MapleStory subversion | 1 |
-| ServerType | MapleStory Server Type | 5 |
-| PingTimeout | Timeout to disconnect stale client | 30 |
-| PrintPackets | Print sent/received packets to the console | true |
-| AesKey | Key to use for AES Encryption, null to skip AES encryption | null |
-| EnableAutoRegister | Allow account creation by logging in with an unregistered account | true |
-| EnableMultiLeveling | Allow gaining multiple levels at once | true |
-| CommandIndicator | Prefix character for server commands performed in game chat | '!' |
-| Worlds | World configuration | `{` | 
-| | | `"Id": 0,`|
-| | | `"Name": "Tespia",`|
-| | | `"Channels": 3,`|
-| | | `"Flag": "None",`|
-| | | `"EventMessage": "",`|
-| | | `"TickerMessage": "",`|
-| | | `"EnableCharacterCreation": true,`|
-| | | `"ExperienceRate": 10,`|
-| | | `"QuestExperienceRate": 10,`|
-| | | `"PartyQuestExperienceRate": 10,`|
-| | | `"MesoRate": 10,`|
-| | | `"DropRate": 10`|
-| | | `}`|
+Use `pnpm dev` for restart-on-change development and `pnpm format` before submitting changes. Restarting disconnects players.
 
-### Logging
-
-Logging is currently configured via [Serilog](https://serilog.net/) with a default configuration already setup in `appsettings.json`.
-However, these are highly customizable using the vast features that Serilog provides
-
-By default, Logs are created in the `Logs` folder
-
-### Database
-
-RazzleServer is currently configured to use SQLite via [EF Core (Entity Framework Core)](https://docs.microsoft.com/en-us/ef/core/).
-The database will automatically be created at run-time. There is no setup required.
-
-Further, RazzleServer is designed such that it can be extended to support any other [providers supported by EF Core](https://docs.microsoft.com/en-us/ef/core/providers/)
-
-### Docker Configuration
-
-Use `docker-compose` to easily define volumes where you can configure server settings. This lets you view/change the `appsettings.json` file as well as view the logs. This is also possible via the `Docker CLI` in a more verbose way.
-
-#### Docker Compose Sample:
-
-```yaml
-version: "3.7"
-
-services:
-  razzleserver:
-    image: razfriman/razzleserver:latest
-    ports:
-      - "8484:8484"
-      - "7575-7577:7575-7577"
-      - "8787:8787"
-    volumes:
-      - ./Data/appsettings.json:/app/appsettings.json
-      - ./Data/DataCache:/app/Data/DataCache
-      - ./Data/WZ:/app/Data/WZ:ro
-      - ./Logs:/app/Logs
-```
+The C# implementation is preserved at Git revision `46bf198`. The local `REFERENCE/` directory is ignored by Git and excluded from the Docker build. The server code is distributed under the [MIT license](LICENSE).

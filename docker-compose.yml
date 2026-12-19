@@ -1,18 +1,16 @@
-version: "3.7"
-
 services:
-  razzleserver:
-    image: razfriman/razzleserver:latest
+  razzle:
+    build: .
+    init: true
+    restart: unless-stopped
+    environment:
+      RAZZLE_ADVERTISE: '127.0.0.1'
     ports:
-      - "8484:8484"
-      - "7575-7577:7575-7577"
-      - "8787:8787"
+      - '127.0.0.1:8484:8484'
+      - '127.0.0.1:7575-7577:7575-7577'
+      - '127.0.0.1:8787:8787'
     volumes:
-      - ./Data/appsettings.json:/app/appsettings.json
-      - ./Data/DataCache:/app/Data/DataCache
-      - ./Data/DB:/app/Data/DB
-      - ./Data/WZ:/app/Data/WZ:ro
-      - ./Logs:/app/Logs
-    build:
-      context: .
-      dockerfile: RazzleServer/Dockerfile
+      - saves:/srv/razzle/Data/DB
+      - ./Data/appsettings.json:/srv/razzle/Data/appsettings.json:ro
+volumes:
+  saves:

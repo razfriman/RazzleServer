@@ -1,58 +1,22 @@
-.DS_Store
-bin
-obj
-.vs
-Logs
-project.lock.json
-*.userprefs
-.vscode/
-.vs/
-.idea/
-RazzleServer.Benchmarks/BenchmarkDotNet.Artifacts/
-RazzleServer/*.db
-RazzleServer/*.db-journal
-Data/WZ
-
-# Autosave files
-*~
-
-# build
-[Oo]bj/
-[Bb]in/
-packages/
-TestResults/
+# Dependencies and generated output
 node_modules/
-bower_components/
-.sass-cache/
-# globs
-Makefile.in
-*.DS_Store
-*.sln.cache
-*.suo
-*.pidb
-*.userprefs
-*.usertasks
-config.log
-config.make
-config.status
-aclocal.m4
-install-sh
-autom4te.cache/
-*.user
-*.tar.gz
-tarballs/
-test-results/
-Thumbs.db
+.pnpm-store/
+dist/
+coverage/
+*.tsbuildinfo
+*.cpuprofile
+*.heapsnapshot
+*.log
 
-# Mac bundle stuff
-*.dmg
-*.app
+# Local configuration and tools
+.env
+.env.*
+.DS_Store
+.idea/
+.vscode/
 
-# resharper
-*_Resharper.*
-*.Resharper
-
-# dotCover
-*.dotCover
-.idea
-.vs
+# Local game resources and saves
+/REFERENCE/
+/Data/WZ/
+*.sqlite
+*.sqlite-*
