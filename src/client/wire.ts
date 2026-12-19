@@ -36,6 +36,7 @@ export class Expander {
         name: info[0],
         style: info[1],
         look: info[2],
+        ...(info[3] && { guild: info[3] }),
         act: playerActs[act] ?? 'stand',
         left: left === 1,
       });

@@ -3,6 +3,7 @@ import { hero, monster, treasure } from './sprites.ts';
 import * as art from './art.ts';
 import { music, sfx } from './sound.ts';
 import type { Minimap } from './minimap.ts';
+import { drawEmblem } from './emblem.ts';
 const mobSound = (template: number, kind: 'Damage' | 'Die') =>
   `Mob/${String(template).padStart(7, '0')}/${kind}`;
 type Pen = CanvasRenderingContext2D;
@@ -26,6 +27,21 @@ function tag(c: Pen, text: string, x: number, y: number, fg = '#fff') {
   c.fillRect(Math.round(x - width / 2), y, width, 16);
   c.fillStyle = fg;
   c.fillText(text, x, y + 12);
+}
+/** A guild's name under a member's, with its emblem to the left as the client shows it. */
+function guildTag(c: Pen, g: NonNullable<Actor['guild']>, x: number, y: number) {
+  const [name, shape, back, mark, colour] = g;
+  c.font = '700 12px Nunito, sans-serif';
+  c.textAlign = 'center';
+  const emblem = shape !== undefined && back && mark !== undefined && colour;
+  const text = Math.ceil(c.measureText(name).width) + 8;
+  const width = text + (emblem ? 20 : 0);
+  const left = Math.round(x - width / 2);
+  c.fillStyle = '#000000a8';
+  c.fillRect(left, y, width, 16);
+  if (emblem) drawEmblem(c, { shape, back, mark, color: colour }, left + 2, y + 1, 14);
+  c.fillStyle = '#ffe9a8';
+  c.fillText(name, left + (emblem ? 20 : 0) + text / 2, y + 12);
 }
 /** A quest badge over an NPC: gold ! for a new quest, grey ? in progress, glowing gold ? to turn in. */
 function questMark(c: Pen, mark: 'new' | 'busy' | 'ready', x: number, y: number, now: number) {
@@ -627,6 +643,7 @@ export class Scene {
             : now + p.id * 53;
         if (art.drawLook(c, look, action, time, x, y, !p.left, !attacking)) {
           tag(c, p.name, x, y + 4, p.id === me.id ? '#fff' : '#94f3ff');
+          if (p.guild) guildTag(c, p.guild, x, y + 22);
           continue;
         }
       }
@@ -650,6 +667,7 @@ export class Scene {
       hero(c, p.style, p.left, moving ? Math.round(Math.sin(now / 68) * 2) : 0, attacking ? swing : 0);
       c.restore();
       label(c, p.name, x, y + 18, p.id === me.id ? '#fff' : '#94f3ff');
+      if (p.guild) guildTag(c, p.guild, x, y + 26);
     }
     if (s) {
       c.translate(-ox, -oy);

@@ -13,7 +13,7 @@ The automated suite exercises the game through direct fixtures and real browser 
 | Reactors | Boxes, stones and altars placed in the client's maps, read from `Reactor.img`: they break after their hits, drop items or mesos, summon monsters or warp, and reset after a minute at the world's spawn rate. Zakum's altar takes an Eye of Fire. Needs the client archive | Reactors in maps without client data do not appear. Gate reactors are drawn but stay closed |
 | Economy | Equipment requirements, upgrade rolls, item instances, potions, drops, trades, player shops and shared storage | 204 scroll rules. Some equipment, pet gear and stock rules are unsupported |
 | Shop | Account points, local products, wishlist, locker deposit and withdrawal, gifts via command, expiring pets | Seven local products use server IDs. No original commodity catalog, real payments or coupon redemption |
-| Social | Chat, whispers, reports, buddy requests and presence, fame limits, parties across channels, messenger rooms | Parties and rooms last for the session. No guild system or complete minigame collection |
+| Social | Chat to the map, party, guild and buddies, whispers, reports, buddy requests and presence, fame limits, parties across channels, messenger rooms, guilds with ranks, notice, emblems, capacity, a board and a ranking | Parties and rooms last for the session; guilds are saved. No guild alliances, guild quests or complete minigame collection |
 | Operations | Validated settings, local CLI, SQLite WAL and verified backups, counters, Docker Compose, CI, benchmarks and WebSocket load tests | Single process. No distributed world coordination or production capacity guarantee |
 
 ## Playtest routes

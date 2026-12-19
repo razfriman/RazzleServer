@@ -32,10 +32,10 @@ These are the default keys. Every key except movement, Enter, Esc and Tab can be
 | Red Potion / Blue Potion | H / J |
 | Inventory / equipment | I / Q |
 | Stats / skills / key setting | C / K / B |
-| Quests / friends / minimap | L / P / M |
+| Quests / friends / guild / minimap | L / P / G / M |
 | Settings | O |
 | Admin tools (administrators only) | ` |
-| Chat | Enter |
+| Chat | Enter (see below for party, guild and whispers) |
 | Close the front window, or open the menu | Esc |
 
 ### Windows
@@ -49,7 +49,10 @@ Any key can hold an action, a window, a skill or a Use item such as a potion. Th
 - **Drag** a potion from the inventory, or a skill's icon from the skill window, onto a quick slot.
 - **Set key** next to a skill or a selected potion waits for the next key you press; **Esc** cancels.
 - **Friends** (**P**): the Party tab lists members with their level, job and where they are (HP bars for those on your map), and invites by name; inviting without a party starts one, and the leader can kick. The Buddies tab adds friends by name, shows who is online and on which channel, and holds requests to accept or decline. The Nearby tab lists players on the map with Party, Buddy and Trade buttons; clicking a player in the world shows the same card.
-- **Invitations** for a party or a trade appear as cards over the field with Join or Trade and No thanks.
+- **Guild** (**G**): without a guild it shows what founding costs (1,500,000 mesos at level 10 or above) and a name box. In a guild it shows the emblem, rank, member count and guild points, the notice, and every member with their rank, level, job and where they are. The master and junior masters edit the notice, invite by name and expel lower ranks; the master also sets ranks from a list. **Manage** (master only) renames the five ranks, adds five places at a time (up to 100), hands the guild to another member, disbands it, and designs the emblem from six shapes, sixteen marks and twelve colours, with a live preview, before paying for it. **Ranking** lists guilds by points; each member who clears the Kerning party quest earns their guild 10. Guild names and emblems show under each member's name in the field.
+- **Guild board**: threads with an icon, author, date and reply count, ten to a page, with the notice pinned first. Anyone in the guild posts, reads and replies; authors edit their own posts, and the master and junior masters can pin a notice and delete any post or reply.
+- **Chat targets**: the button at the left of the chat line switches between All (the map), Party, Guild and Buddy. For one line, start it with `/p`, `/g`, `/b` or `/a`; `/w name message` whispers and `/r message` answers the last whisper. Each channel has its own colour in the chat log.
+- **Invitations** for a party, a guild or a trade appear as cards over the field and above any window, with Join or Trade and No thanks.
 - **Trading**: each side puts up to nine items and some mesos on the table, then both press Ready. Offers lock once either side is ready, and the swap happens only when both are; closing the window cancels it.
 - **Minimap**: under the map name, the field's platforms, ladders and portals with NPCs (green), other players (red) and you (gold). Press **M** or click the map name to fold it away; the browser remembers. Monsters show their name and HP bar near you and for a few seconds after a hit, and a boss's HP runs across the top of the screen.
 - **Item details**: hover over or tab to any item, in a window, shop or storage, to see what it is, the level and stats it needs (in red when you fall short), its stats including what this copy rolled or gained from scrolls, attack speed, upgrades left, the client's description and what a shop pays for it.

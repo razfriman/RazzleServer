@@ -1,6 +1,7 @@
 import { Writer, type Reader } from '../protocol/packet.ts';
 import { Out } from '../protocol/opcodes.ts';
 import type { Player } from './player.ts';
+import { Guilds } from './guilds.ts';
 
 export interface Party {
   id: number;
@@ -20,6 +21,7 @@ const hp = (p: Player) => new Writer(Out.PartyHp).i32(p.c.id).i32(p.c.hp).i32(p.
 // retains the previous socket or sends updates through a stale Player.
 export class Social {
   readonly online = new Map<number, Player>();
+  readonly guilds = new Guilds(this.online);
   private groups = new Map<number, Party>();
   private invitations = new Map<number, Invitation>();
   private rooms = new Map<number, Map<number, number>>();
@@ -48,6 +50,12 @@ export class Social {
   }
   join(p: Player) {
     this.online.set(p.c.id, p);
+    const guild = this.guilds.of(p);
+    if (guild) {
+      this.guilds.refresh(p);
+      for (const q of this.guilds.present(guild))
+        if (q !== p) q.notice(`Guild member ${p.c.name} is online.`);
+    }
     this.refresh(p);
     this.contacts(p, true);
     this.presence(p);

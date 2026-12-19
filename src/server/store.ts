@@ -25,6 +25,43 @@ export interface AuditEntry {
   action: string;
   detail: string;
 }
+export interface GuildMemberRow {
+  id: number;
+  name: string;
+  rank: number;
+  joined: number;
+  level: number;
+  job: number;
+}
+export interface GuildRow {
+  id: number;
+  name: string;
+  leader: number;
+  notice: string;
+  capacity: number;
+  points: number;
+  /** The emblem as JSON, or empty for none. */
+  emblem: string;
+  /** The five rank titles as JSON. */
+  titles: string;
+  created: number;
+  members: GuildMemberRow[];
+}
+export interface GuildThreadRow {
+  id: number;
+  author: number;
+  authorName: string;
+  title: string;
+  notice: number;
+  icon: number;
+  created: number;
+  edited: number;
+  replies: number;
+}
+export interface GuildPostRow extends Omit<GuildThreadRow, 'replies'> {
+  parent: number | null;
+  body: string;
+}
 /** An account as the admin portal lists it. */
 export interface AccountRow {
   id: number;
@@ -80,7 +117,7 @@ export class Store {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
     this.db = new DatabaseSync(path);
     const version = Number(this.db.prepare('PRAGMA user_version').get()?.user_version);
-    if (version > 4) {
+    if (version > 5) {
       this.db.close();
       throw Error('Database schema is newer than this server');
     }
@@ -129,6 +166,26 @@ export class Store {
      id INTEGER PRIMARY KEY, at INTEGER NOT NULL, actor TEXT NOT NULL,
      action TEXT NOT NULL, detail TEXT NOT NULL
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS guilds(
+     id INTEGER PRIMARY KEY, world INTEGER NOT NULL, name TEXT NOT NULL COLLATE NOCASE,
+     leader INTEGER NOT NULL, notice TEXT NOT NULL DEFAULT '', capacity INTEGER NOT NULL DEFAULT 10,
+     points INTEGER NOT NULL DEFAULT 0, emblem TEXT NOT NULL DEFAULT '', titles TEXT NOT NULL,
+     created INTEGER NOT NULL, UNIQUE(world,name)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS guild_members(
+     character INTEGER PRIMARY KEY REFERENCES characters(id) ON DELETE CASCADE,
+     guild INTEGER NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+     rank INTEGER NOT NULL, joined INTEGER NOT NULL
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS guild_roster ON guild_members(guild);
+    CREATE TABLE IF NOT EXISTS guild_posts(
+     id INTEGER PRIMARY KEY, guild INTEGER NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+     parent INTEGER REFERENCES guild_posts(id) ON DELETE CASCADE,
+     author INTEGER NOT NULL, author_name TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL,
+     notice INTEGER NOT NULL DEFAULT 0, icon INTEGER NOT NULL DEFAULT 0,
+     created INTEGER NOT NULL, edited INTEGER NOT NULL DEFAULT 0
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS guild_board ON guild_posts(guild,parent,id);
     COMMIT;
     `);
     // Version 3 adds bans, mutes and resolved reports to older databases.
@@ -146,7 +203,7 @@ export class Store {
       ['accounts', 'seen', 'INTEGER NOT NULL DEFAULT 0'],
     ] as const)
       if (!has(table, column)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
-    this.db.exec('PRAGMA user_version=4');
+    this.db.exec('PRAGMA user_version=5');
   }
   /** Record an administrator's action. */
   audit(actor: string, action: string, detail: string) {
@@ -470,6 +527,154 @@ export class Store {
     return !!this.db
       .prepare('DELETE FROM characters WHERE account=? AND world=? AND id=?')
       .run(account, world, id).changes;
+  }
+  // ---- Guilds ----
+  /** Every guild of a world with its members' names, levels and jobs. */
+  guilds(world: number): GuildRow[] {
+    const guilds = this.db
+      .prepare(
+        'SELECT id,name,leader,notice,capacity,points,emblem,titles,created FROM guilds WHERE world=?',
+      )
+      .all(world) as unknown as Omit<GuildRow, 'members'>[];
+    const members = this.db
+      .prepare(
+        `SELECT m.guild,m.character AS id,m.rank,m.joined,c.name,
+          json_extract(c.state,'$.level') AS level,json_extract(c.state,'$.job') AS job
+         FROM guild_members m JOIN characters c ON c.id=m.character JOIN guilds g ON g.id=m.guild
+         WHERE g.world=? ORDER BY m.rank,m.joined`,
+      )
+      .all(world) as unknown as (GuildMemberRow & { guild: number })[];
+    return guilds.map((g) => ({
+      ...g,
+      members: members.filter((m) => m.guild === g.id).map(({ guild: _, ...m }) => m),
+    }));
+  }
+  /** Found a guild with its master; 0 when the name is taken or the master is in one. */
+  createGuild(world: number, name: string, leader: number, titles: string[]) {
+    const now = Date.now();
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      if (this.db.prepare('SELECT 1 FROM guild_members WHERE character=?').get(leader)) {
+        this.db.exec('ROLLBACK');
+        return 0;
+      }
+      const made = this.db
+        .prepare(
+          'INSERT INTO guilds(world,name,leader,titles,created) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING',
+        )
+        .run(world, name, leader, JSON.stringify(titles), now);
+      if (!made.changes) {
+        this.db.exec('ROLLBACK');
+        return 0;
+      }
+      const id = Number(made.lastInsertRowid);
+      this.db
+        .prepare('INSERT INTO guild_members(character,guild,rank,joined) VALUES(?,?,1,?)')
+        .run(leader, id, now);
+      this.db.exec('COMMIT');
+      return id;
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+  saveGuild(
+    g: Pick<GuildRow, 'id' | 'leader' | 'notice' | 'capacity' | 'points' | 'emblem' | 'titles'>,
+  ) {
+    this.db
+      .prepare('UPDATE guilds SET leader=?,notice=?,capacity=?,points=?,emblem=?,titles=? WHERE id=?')
+      .run(g.leader, g.notice, g.capacity, g.points, g.emblem, g.titles, g.id);
+  }
+  deleteGuild(id: number) {
+    this.db.prepare('DELETE FROM guilds WHERE id=?').run(id);
+  }
+  /** Add a member, or change one's rank. */
+  guildMember(guild: number, character: number, rank: number) {
+    return !!this.db
+      .prepare(
+        `INSERT INTO guild_members(character,guild,rank,joined) VALUES(?,?,?,?)
+         ON CONFLICT(character) DO UPDATE SET rank=excluded.rank WHERE guild=excluded.guild`,
+      )
+      .run(character, guild, rank, Date.now()).changes;
+  }
+  leaveGuild(character: number) {
+    this.db.prepare('DELETE FROM guild_members WHERE character=?').run(character);
+  }
+  /** Board threads, notice first then newest, with their reply counts. */
+  guildThreads(guild: number, offset: number, limit: number) {
+    return this.db
+      .prepare(
+        `SELECT p.id,p.author,p.author_name AS authorName,p.title,p.notice,p.icon,p.created,p.edited,
+          (SELECT count(*) FROM guild_posts r WHERE r.parent=p.id) AS replies
+         FROM guild_posts p WHERE p.guild=? AND p.parent IS NULL
+         ORDER BY p.notice DESC, p.id DESC LIMIT ? OFFSET ?`,
+      )
+      .all(guild, limit, offset) as unknown as GuildThreadRow[];
+  }
+  guildThreadCount(guild: number) {
+    return Number(
+      this.db
+        .prepare('SELECT count(*) AS n FROM guild_posts WHERE guild=? AND parent IS NULL')
+        .get(guild)?.n,
+    );
+  }
+  /** A post with its replies, oldest reply first. */
+  guildPost(guild: number, id: number) {
+    const rows = this.db
+      .prepare(
+        `SELECT id,parent,author,author_name AS authorName,title,body,notice,icon,created,edited
+         FROM guild_posts WHERE guild=? AND (id=? OR parent=?) ORDER BY id`,
+      )
+      .all(guild, id, id) as unknown as GuildPostRow[];
+    const head = rows.find((r) => r.id === id && r.parent === null);
+    return head && { ...head, replies: rows.filter((r) => r.parent === id) };
+  }
+  addGuildPost(
+    guild: number,
+    post: {
+      parent?: number;
+      author: number;
+      authorName: string;
+      title: string;
+      body: string;
+      notice?: boolean;
+      icon?: number;
+    },
+  ) {
+    return Number(
+      this.db
+        .prepare(
+          `INSERT INTO guild_posts(guild,parent,author,author_name,title,body,notice,icon,created)
+           VALUES(?,?,?,?,?,?,?,?,?)`,
+        )
+        .run(
+          guild,
+          post.parent ?? null,
+          post.author,
+          post.authorName,
+          post.title,
+          post.body,
+          post.notice ? 1 : 0,
+          post.icon ?? 0,
+          Date.now(),
+        ).lastInsertRowid,
+    );
+  }
+  editGuildPost(guild: number, id: number, title: string, body: string, icon: number) {
+    return !!this.db
+      .prepare(
+        'UPDATE guild_posts SET title=?,body=?,icon=?,edited=? WHERE guild=? AND id=? AND parent IS NULL',
+      )
+      .run(title, body, icon, Date.now(), guild, id).changes;
+  }
+  deleteGuildPost(guild: number, id: number) {
+    return !!this.db.prepare('DELETE FROM guild_posts WHERE guild=? AND id=?').run(guild, id).changes;
+  }
+  /** Clear the notice flag from every other thread, so a guild has one notice. */
+  guildNotice(guild: number, id: number) {
+    this.db
+      .prepare('UPDATE guild_posts SET notice=(id=?) WHERE guild=? AND parent IS NULL')
+      .run(id, guild);
   }
   vault(c: Character): Storage {
     const row = this.db

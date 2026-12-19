@@ -10,6 +10,7 @@ export type WinKey =
   | 'skills'
   | 'quests'
   | 'friends'
+  | 'guild'
   | 'cash'
   | 'settings'
   | 'keys'
@@ -36,6 +37,7 @@ export const winNames: Record<WinKey, string> = {
   skills: 'Skills',
   quests: 'Quests',
   friends: 'Friends',
+  guild: 'Guild',
   cash: 'Cash Shop',
   settings: 'Settings',
   keys: 'Key setting',
@@ -75,6 +77,7 @@ export const defaults: Record<string, Binding> = {
   KeyK: { t: 'win', k: 'skills' },
   KeyL: { t: 'win', k: 'quests' },
   KeyP: { t: 'win', k: 'friends' },
+  KeyG: { t: 'win', k: 'guild' },
   KeyO: { t: 'win', k: 'settings' },
   KeyB: { t: 'win', k: 'keys' },
   Backquote: { t: 'win', k: 'admin' },

@@ -59,14 +59,21 @@ export function fieldFrame(field: Field, data: Data, stamp: number): FieldFrame 
   if (hit && stamp >= 0 && hit.stamp === stamp) return hit;
   const now = field.channel.now();
   const players: Entry[] = [];
-  for (const { body: b, c } of field.players.values()) {
+  for (const q of field.players.values()) {
+    const { body: b, c } = q;
     const { x, y } = b.position;
+    // A guild member wears the guild's name, and its emblem when it has one.
+    const g = q.social.guilds.byCharacter(c.id);
+    const e = g?.emblem;
+    const guild = g && (e ? [g.name, e.shape, e.back, e.mark, e.color] : [g.name]);
     players.push({
       id: c.id,
       x,
       y,
       row: `[${c.id},${x},${y},${playerAct(b.stance, c.hp > 0)},${b.stance & 1}]`,
-      info: JSON.stringify([c.name, appearance(c), lookKey(c)]),
+      info: JSON.stringify(
+        guild ? [c.name, appearance(c), lookKey(c), guild] : [c.name, appearance(c), lookKey(c)],
+      ),
     });
   }
   const mobs: Entry[] = [];

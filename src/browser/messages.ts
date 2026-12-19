@@ -17,6 +17,35 @@ export const creationKeys = [
   'Weapons',
 ] as const;
 const id = z.int().nonnegative().max(2147483647);
+export const chatTargets = ['all', 'party', 'guild', 'buddy', 'whisper'] as const;
+export type ChatTarget = (typeof chatTargets)[number];
+const line = (max: number) =>
+  z
+    .string()
+    .max(max)
+    .regex(/^[^\x00-\x09\x0b-\x1f\x7f]*$/);
+export const guildOps = [
+  'create',
+  'invite',
+  'accept',
+  'decline',
+  'leave',
+  'expel',
+  'rank',
+  'transfer',
+  'titles',
+  'notice',
+  'expand',
+  'emblem',
+  'disband',
+  'board',
+  'read',
+  'post',
+  'reply',
+  'edit',
+  'remove',
+  'ranking',
+] as const;
 export const adminOps = [
   'search',
   'spawn',
@@ -91,6 +120,9 @@ export const command = z.discriminatedUnion('type', [
       .min(1)
       .max(180)
       .regex(/^[\x20-\x7e\xa0-\xff]+$/),
+    /** Who hears it: the map (the default), the party, the guild, buddies, or one player. */
+    to: z.enum(chatTargets).optional(),
+    name: z.string().trim().min(1).max(12).optional(),
   }),
   z.object({ type: z.literal('stat'), key: z.enum(['str', 'dex', 'int', 'luk', 'maxHp', 'maxMp']) }),
   z.object({ type: z.literal('learn'), id }),
@@ -163,6 +195,30 @@ export const command = z.discriminatedUnion('type', [
     quantity: z.int().min(1).max(32767).optional(),
     amount: z.int().min(1).max(2147483647).optional(),
   }),
+  // Guilds and their bulletin board.
+  z.object({
+    type: z.literal('guild'),
+    op: z.enum(guildOps),
+    id: id.optional(),
+    name: z.string().trim().min(1).max(12).optional(),
+    rank: z.int().min(2).max(5).optional(),
+    titles: z.array(line(12)).length(5).optional(),
+    text: line(1000).optional(),
+    title: line(40).optional(),
+    icon: z.int().min(0).max(7).optional(),
+    notice: z.boolean().optional(),
+    page: z.int().min(0).max(1000).optional(),
+    thread: id.optional(),
+    emblem: z
+      .object({
+        shape: z.int().min(0).max(5),
+        back: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+        mark: z.int().min(0).max(15),
+        color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+      })
+      .nullable()
+      .optional(),
+  }),
   // Administrators read the live settings, or change one.
   z.object({
     type: z.literal('server'),
@@ -191,9 +247,11 @@ export interface Ladder {
   rope: boolean;
 }
 export type Act = 'stand' | 'jump' | 'ladder' | 'rope' | 'prone' | 'dead';
+export type GuildTag = [string, number?, string?, number?, string?];
 export interface Actor extends Point {
   id: number;
   name: string;
+  guild?: GuildTag;
   style: number;
   /** Look key for the client art: skin.face.hair.equips. */
   look: string;
@@ -245,7 +303,8 @@ export interface FrameWire {
   /** Drops by id. */
   d: number[];
   /** New or changed players: name, style, look. */
-  pi?: Record<number, [string, number, string]>;
+  /** Name, hair style, look key and, for a guild member, [guild name, emblem shape, back, mark, colour]. */
+  pi?: Record<number, [string, number, string, GuildTag?]>;
   /** New monsters: template, name, max HP, boss (1) or not (0). */
   mi?: Record<number, [number, string, number, 0 | 1]>;
   /** New drops: x, y, item, mesos (0 for an item), and the release point while it flies. */
@@ -361,7 +420,13 @@ export type Event =
   /** A client sound effect such as "Game/Jump", from Sound/Game.img. */
   | { type: 'sound'; name: string }
   | { type: 'pickup'; id: number; by: number }
-  | { type: 'chat'; name: string; text: string }
+  | { type: 'chat'; name: string; text: string; channel?: Exclude<ChatTarget, 'all'> | 'whispered' }
+  /** A page of the guild board, or one post with its replies. */
+  | ({ type: 'board' } & BoardView)
+  | {
+      type: 'guildRanking';
+      guilds: { name: string; points: number; members: number; emblem?: EmblemView }[];
+    }
   | { type: 'error' | 'notice'; text: string }
   | ({ type: 'settings' } & SettingsView)
   /** The world's scrolling ticker; empty clears it. */
@@ -398,6 +463,10 @@ export interface Community {
     })[];
   };
   invite?: { from: string };
+  guild?: GuildView;
+  guildInvite?: { guild: string; from: string };
+  /** What founding a guild takes, for someone not in one. */
+  founding?: { cost: number; minLevel: number };
   buddies: { id: number; name: string; online: boolean; channel: number; pending?: 'in' | 'out' }[];
   nearby: Member[];
   trade?: {
@@ -406,6 +475,54 @@ export interface Community {
     theirs?: Offer;
   };
 }
+export interface EmblemView {
+  shape: number;
+  back: string;
+  mark: number;
+  color: string;
+}
+export interface GuildView {
+  id: number;
+  name: string;
+  leader: number;
+  notice: string;
+  capacity: number;
+  points: number;
+  emblem?: EmblemView;
+  titles: string[];
+  /** Your own rank, 1 (master) to 5. */
+  rank: number;
+  members: (Member & { rank: number; online: boolean; map: string; channel: number })[];
+  costs: { create: number; expand: number; emblem: number };
+}
+export type BoardView =
+  | {
+      page: number;
+      pages: number;
+      threads: {
+        id: number;
+        author: string;
+        title: string;
+        notice: boolean;
+        icon: number;
+        created: number;
+        replies: number;
+      }[];
+    }
+  | {
+      post: {
+        id: number;
+        author: string;
+        authorId: number;
+        title: string;
+        body: string;
+        notice: boolean;
+        icon: number;
+        created: number;
+        edited: number;
+        replies: { id: number; author: string; authorId: number; body: string; created: number }[];
+      };
+    };
 export interface Offer {
   name: string;
   meso: number;

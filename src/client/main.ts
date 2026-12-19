@@ -1,7 +1,9 @@
 import type {
   Action,
+  ChatTarget,
   Command,
   Community,
+  EmblemView,
   Event as Message,
   Stats,
   MapView,
@@ -14,6 +16,7 @@ import { Lobby, type Step } from './lobby.ts';
 import { Desk, type Spec } from './desk.ts';
 import { attachTip } from './tooltip.ts';
 import { Minimap } from './minimap.ts';
+import { emblemSvg, marks, palette, shapes } from './emblem.ts';
 import { Expander } from './wire.ts';
 import * as keyset from './keys.ts';
 import type { Binding, WinKey } from './keys.ts';
@@ -71,10 +74,10 @@ function say(text: string) {
   clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => (el('toast').textContent = ''), 3300);
 }
-function log(text: string) {
+function log(text: string, cls = '') {
   const box = el('log');
-  box.append(node('div', text));
-  while (box.childElementCount > 5) box.firstChild?.remove();
+  box.append(node('div', text, cls));
+  while (box.childElementCount > 7) box.firstChild?.remove();
 }
 function send(msg: Command) {
   if (socket.readyState !== WebSocket.OPEN) return say('Disconnected. Reload to connect.');
@@ -283,6 +286,8 @@ function spec(kind: WinKey): Spec | undefined {
       return { build: () => questWindow(), at: [0.75, 0.18] };
     case 'friends':
       return { build: () => friendsWindow(), at: [0.22, 0.22] };
+    case 'guild':
+      return { build: () => guildWindow(), at: [0.3, 0.18] };
     case 'cash':
       return { build: () => cashWindow(stats!), at: [0.5, 0.3] };
     case 'settings':
@@ -332,6 +337,10 @@ function signature(kind: string) {
     }
     case 'trade':
       return JSON.stringify([crowd?.trade, s.items.filter((i) => i.slot > 0), s.meso, tradeTab]);
+    case 'guild':
+      return JSON.stringify([crowd?.guild, crowd?.founding, guildTab, noticeEditing, draft, ranking]);
+    case 'board':
+      return JSON.stringify([boardData, boardCompose, crowd?.guild?.rank]);
     case 'cash':
       return JSON.stringify([cashData, s.meso]);
     case 'settings':
@@ -1513,7 +1522,19 @@ function receive(msg: Message) {
       if (dialog.open) say(msg.text);
       break;
     case 'chat':
-      log(msg.name + '  ›  ' + msg.text);
+      if (msg.channel === 'whispered') lastWhisper = msg.name;
+      log(
+        (msg.channel === 'whisper'
+          ? 'To ' + msg.name
+          : msg.channel === 'whispered'
+            ? msg.name + ' whispers'
+            : msg.channel
+              ? chatNames[msg.channel] + ' · ' + msg.name
+              : msg.name) +
+          '  ›  ' +
+          msg.text,
+        msg.channel ? 'c-' + (msg.channel === 'whispered' ? 'whisper' : msg.channel) : '',
+      );
       break;
     case 'dialogue':
       closeTrade();
@@ -1552,6 +1573,13 @@ function receive(msg: Message) {
       break;
     case 'community':
       community(msg);
+      break;
+    case 'board':
+      board(msg);
+      break;
+    case 'guildRanking':
+      ranking = msg.guilds;
+      refreshWindows('guild');
       break;
     case 'shop':
       shopData = msg;
@@ -2119,6 +2147,14 @@ function community(msg: Community) {
   }
   if (before?.party && !msg.party) log('You left the party.');
   if (!before?.party && msg.party && msg.party.members.length > 1) log('You joined a party.');
+  // Leaving or losing the guild closes its board and forgets the emblem draft.
+  if (before?.guild && !msg.guild) {
+    draft = undefined;
+    boardData = undefined;
+    if (desk.has('board')) desk.close('board');
+  }
+  if (msg.guild?.emblem && JSON.stringify(msg.guild.emblem) !== JSON.stringify(before?.guild?.emblem))
+    draft = undefined;
   refreshWindows();
 }
 const jobName = (job: number) => jobs[job] ?? 'Adventurer';
@@ -2129,6 +2165,7 @@ function invites() {
   // Rebuilt only when they change, so a click in progress is not lost.
   const key = JSON.stringify([
     crowd?.invite,
+    crowd?.guildInvite,
     crowd?.trade?.state === 'invited' && crowd.trade.theirs?.name,
   ]);
   if (key === inviteKey) return;
@@ -2147,6 +2184,13 @@ function invites() {
       'Join',
       () => send({ type: 'party', op: 'accept' }),
       () => send({ type: 'party', op: 'decline' }),
+    );
+  if (crowd?.guildInvite)
+    card(
+      `${crowd.guildInvite.from} invited you to the guild ${crowd.guildInvite.guild}.`,
+      'Join',
+      () => send({ type: 'guild', op: 'accept' }),
+      () => send({ type: 'guild', op: 'decline' }),
     );
   if (crowd?.trade?.state === 'invited')
     card(
@@ -2310,6 +2354,596 @@ function playerMenu(id: number, x: number, y: number) {
       { once: true },
     ),
   );
+}
+// ---- Guild: the roster, the master's tools, the emblem designer and the board ----
+type GuildInfo = NonNullable<Community['guild']>;
+type Board = Extract<Message, { type: 'board' }>;
+type Ranking = Extract<Message, { type: 'guildRanking' }>['guilds'];
+let guildTab: 'members' | 'manage' | 'ranking' = 'members';
+let boardData: Board | undefined;
+let boardCompose:
+  { id?: number; title: string; text: string; icon: number; notice: boolean } | undefined;
+let ranking: Ranking | undefined;
+let noticeEditing = false;
+/** The emblem being designed, before the master pays for it. */
+let draft: EmblemView | undefined;
+const mesoText = (n: number) => n.toLocaleString('en') + ' mesos';
+/** Short costs for buttons: 500K, 1.5M. */
+const shortMesos = (n: number) =>
+  (n >= 1e6 ? +(n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? +(n / 1e3).toFixed(1) + 'K' : String(n)) +
+  ' mesos';
+/** A small icon beside a board thread's title, drawn from the emblem marks. */
+const boardIcons = [0, 1, 2, 3, 4, 7, 8, 15];
+function iconSvg(icon: number, colour = '#f08a24') {
+  return emblemSvg(
+    { shape: 1, back: '#fff4e0', mark: boardIcons[icon] ?? 0, color: colour },
+    18,
+    'Icon',
+  );
+}
+function guildBadge(g: Pick<GuildInfo, 'name' | 'emblem'>, size = 46) {
+  const box = node('span', '', 'gbadge');
+  if (g.emblem) box.append(emblemSvg(g.emblem, size, g.name + ' emblem'));
+  else box.append(node('b', g.name.slice(0, 1).toUpperCase()));
+  box.style.setProperty('--size', size + 'px');
+  return box;
+}
+function guildWindow() {
+  const w = frame('w-guild', 'Guild');
+  const g = crowd?.guild;
+  if (!g) {
+    // Founding: what it costs and a name box.
+    const card = node('div', '', 'found');
+    const f = crowd?.founding;
+    card.append(
+      node('b', 'You are not in a guild'),
+      node(
+        'p',
+        f
+          ? `Found one for ${mesoText(f.cost)} at level ${f.minLevel} or above, or join one when a master invites you.`
+          : 'Join one when a master invites you.',
+      ),
+    );
+    const form = node('form', '', 'byname');
+    const input = node('input');
+    input.maxLength = 12;
+    input.placeholder = 'Guild name, 4 to 12 letters or digits';
+    input.setAttribute('aria-label', 'Guild name');
+    input.pattern = '[A-Za-z0-9]{4,12}';
+    form.append(
+      input,
+      clientButton('Found', () => form.requestSubmit(), 'orange'),
+    );
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      if (input.value.trim()) send({ type: 'guild', op: 'create', name: input.value.trim() });
+    };
+    card.append(form);
+    w.append(card);
+    return w;
+  }
+  const me = g.rank;
+  const master = me === 1,
+    staff = me <= 2;
+  const head = node('div', '', 'ghead');
+  const text = node('div', '', 'text');
+  text.append(
+    node('b', g.name),
+    node(
+      'small',
+      `${g.titles[me - 1]} · ${g.members.length}/${g.capacity} members · ${g.points.toLocaleString('en')} GP`,
+    ),
+  );
+  head.append(guildBadge(g), text);
+  const tabs = node('div', '', 'tabs');
+  tabs.setAttribute('role', 'tablist');
+  const online = g.members.filter((m) => m.online).length;
+  for (const [key, name, n] of [
+    ['members', 'Members', online],
+    ...(master ? [['manage', 'Manage', 0] as const] : []),
+    ['ranking', 'Ranking', 0],
+  ] as const) {
+    const t = button('', () => {
+      guildTab = key;
+      if (key === 'ranking') send({ type: 'guild', op: 'ranking' });
+      refreshWindows('guild');
+    });
+    t.setAttribute('role', 'tab');
+    t.setAttribute('aria-selected', String(guildTab === key));
+    t.append(name);
+    if (n) t.append(node('small', String(n)));
+    tabs.append(t);
+  }
+  if (guildTab === 'manage' && !master) guildTab = 'members';
+  w.append(head, tabs);
+  const foot = node('footer');
+  if (guildTab === 'members') {
+    // The notice, editable in place by the master and junior masters.
+    const notice = node('div', '', 'gnotice');
+    if (noticeEditing && staff) {
+      const form = node('form', '', 'byname');
+      const input = node('input');
+      input.maxLength = 100;
+      input.value = g.notice;
+      input.setAttribute('aria-label', 'Guild notice');
+      form.append(
+        input,
+        clientButton('Save', () => form.requestSubmit(), 'orange'),
+      );
+      form.onsubmit = (e) => {
+        e.preventDefault();
+        noticeEditing = false;
+        send({ type: 'guild', op: 'notice', text: input.value });
+      };
+      notice.append(form);
+      setTimeout(() => input.focus());
+    } else {
+      notice.append(
+        node('p', g.notice || (staff ? 'No notice yet. Write one for your members.' : 'No notice yet.')),
+      );
+      if (staff)
+        notice.append(
+          clientButton(
+            'Edit',
+            () => {
+              noticeEditing = true;
+              refreshWindows('guild');
+            },
+            'blue',
+          ),
+        );
+    }
+    const list = node('div', '', 'well people');
+    list.dataset.scroll = 'guild-members';
+    for (const m of g.members) {
+      const sub = m.online
+        ? `Lv. ${m.level} ${jobName(m.job)} · ${m.map || 'Somewhere'} · Ch. ${m.channel}`
+        : `Lv. ${m.level} ${jobName(m.job)} · Offline`;
+      const actions: HTMLElement[] = [];
+      const self = m.id === field?.self;
+      if (master && !self) {
+        const pick = node('select', '', 'rank');
+        pick.setAttribute('aria-label', 'Rank of ' + m.name);
+        for (let r = 2; r <= 5; r++) {
+          const o = node('option', g.titles[r - 1]);
+          o.value = String(r);
+          o.selected = m.rank === r;
+          pick.append(o);
+        }
+        pick.onchange = () => send({ type: 'guild', op: 'rank', id: m.id, rank: Number(pick.value) });
+        actions.push(pick);
+      }
+      if (!self && staff && m.rank > me)
+        actions.push(
+          clientButton(
+            'Expel',
+            () =>
+              confirmThen(`Expel ${m.name} from ${g.name}?`, () =>
+                send({ type: 'guild', op: 'expel', id: m.id }),
+              ),
+            'blue',
+          ),
+        );
+      const row = person(m.name, sub, ...actions);
+      row.classList.toggle('off', !m.online);
+      row.classList.toggle('online', m.online);
+      if (!master || self)
+        row.querySelector('b')!.append(node('span', g.titles[m.rank - 1] ?? 'Member', 'tag'));
+      list.append(row);
+    }
+    w.append(notice, list);
+    if (staff)
+      foot.append(
+        nameForm('Invite by name', 'Invite', (name) => send({ type: 'guild', op: 'invite', name })),
+      );
+    foot.append(clientButton('Board', openBoard, 'green'));
+    foot.append(
+      clientButton(
+        'Leave',
+        () =>
+          master && g.members.length > 1
+            ? say('Hand the guild to another member first, from Manage.')
+            : confirmThen(master ? `Disband ${g.name}?` : `Leave ${g.name}?`, () =>
+                send({ type: 'guild', op: master ? 'disband' : 'leave' }),
+              ),
+        'blue',
+      ),
+    );
+  } else if (guildTab === 'manage') {
+    const body = node('div', '', 'well gmanage');
+    body.dataset.scroll = 'guild-manage';
+    // Rank names.
+    const titles = node('form', '', 'titles');
+    titles.append(node('h3', 'Rank names'));
+    const inputs = g.titles.map((t, i) => {
+      const input = node('input');
+      input.maxLength = 12;
+      input.value = t;
+      input.setAttribute('aria-label', `Rank ${i + 1} name`);
+      const label = node('label', '');
+      label.append(node('span', i === 0 ? 'Master' : i === 1 ? 'Junior' : 'Rank ' + (i + 1)), input);
+      titles.append(label);
+      return input;
+    });
+    titles.append(clientButton('Save names', () => titles.requestSubmit(), 'orange'));
+    titles.onsubmit = (e) => {
+      e.preventDefault();
+      send({ type: 'guild', op: 'titles', titles: inputs.map((i) => i.value) });
+    };
+    // Room for more members.
+    const room = node('section', '', 'room');
+    room.append(node('h3', 'Members'));
+    const meter = node('i', '', 'meter');
+    meter.style.setProperty('--fill', (g.members.length / g.capacity) * 100 + '%');
+    room.append(node('p', `${g.members.length} of ${g.capacity} places taken.`), meter);
+    if (g.capacity < 100)
+      room.append(
+        clientButton(
+          `Add 5 places · ${shortMesos(g.costs.expand)}`,
+          () => send({ type: 'guild', op: 'expand' }),
+          'orange',
+        ),
+      );
+    // Hand over the guild.
+    const hand = node('section', '', 'room');
+    hand.append(node('h3', 'Hand over'));
+    const pick = node('select');
+    pick.setAttribute('aria-label', 'New guild master');
+    for (const m of g.members.filter((m) => m.id !== field?.self)) {
+      const o = node('option', m.name);
+      o.value = String(m.id);
+      pick.append(o);
+    }
+    hand.append(
+      node('p', 'Make another member the master. You become a junior master.'),
+      pick,
+      clientButton(
+        'Make master',
+        () =>
+          pick.value &&
+          confirmThen(`Make ${pick.selectedOptions[0]?.text} the guild master?`, () =>
+            send({ type: 'guild', op: 'transfer', id: Number(pick.value) }),
+          ),
+        'blue',
+      ),
+    );
+    pick.disabled = !pick.options.length;
+    body.append(emblemDesigner(g), titles, room, hand);
+    w.append(body);
+    foot.append(
+      clientButton(
+        'Disband guild',
+        () =>
+          confirmThen(`Disband ${g.name}? This cannot be undone.`, () =>
+            send({ type: 'guild', op: 'disband' }),
+          ),
+        'red',
+      ),
+    );
+  } else {
+    const list = node('div', '', 'well granks');
+    list.dataset.scroll = 'guild-ranking';
+    if (!ranking) list.append(node('p', 'Loading…', 'hint'));
+    ranking?.forEach((r, i) => {
+      const row = node('div', '', 'grank' + (r.name === g.name ? ' mine' : ''));
+      row.append(
+        node('em', String(i + 1)),
+        guildBadge(r, 26),
+        node('b', r.name),
+        node('small', `${r.members} members`),
+        node('span', r.points.toLocaleString('en') + ' GP'),
+      );
+      list.append(row);
+    });
+    w.append(list);
+    foot.append(node('small', 'Members earn guild points by clearing party quests.', 'hint'));
+  }
+  w.append(foot);
+  return w;
+}
+function emblemDesigner(g: GuildInfo) {
+  const box = node('section', '', 'designer');
+  // A copy, so designing never changes the guild's current emblem in place.
+  const e = (draft ??= { ...(g.emblem ?? { shape: 0, back: '#2980b9', mark: 0, color: '#f1c40f' }) });
+  const preview = node('div', '', 'preview');
+  preview.append(emblemSvg(e, 72));
+  const grid = (
+    label: string,
+    count: number,
+    current: number,
+    make: (i: number) => SVGElement,
+    pick: (i: number) => void,
+  ) => {
+    const row = node('div', '', 'choices');
+    row.setAttribute('role', 'radiogroup');
+    row.setAttribute('aria-label', label);
+    for (let i = 0; i < count; i++) {
+      const b = button('', () => {
+        pick(i);
+        refreshWindows('guild');
+      });
+      b.setAttribute('role', 'radio');
+      b.setAttribute('aria-checked', String(i === current));
+      b.append(make(i));
+      row.append(b);
+    }
+    return row;
+  };
+  const swatches = (label: string, current: string, pick: (c: string) => void) => {
+    const row = node('div', '', 'swatches');
+    row.setAttribute('aria-label', label);
+    for (const c of palette) {
+      const b = button('', () => {
+        pick(c);
+        refreshWindows('guild');
+      });
+      b.style.background = c;
+      b.setAttribute('aria-label', c);
+      b.setAttribute('aria-pressed', String(current === c));
+      row.append(b);
+    }
+    return row;
+  };
+  const controls = node('div', '', 'controls');
+  controls.append(
+    node('h4', 'Shape'),
+    grid(
+      'Shape',
+      shapes.length,
+      e.shape,
+      (i) => emblemSvg({ ...e, shape: i }, 28, shapes[i]![0]),
+      (i) => (e.shape = i),
+    ),
+    swatches('Background colour', e.back, (c) => (e.back = c)),
+    node('h4', 'Mark'),
+    grid(
+      'Mark',
+      marks.length,
+      e.mark,
+      (i) => emblemSvg({ ...e, mark: i }, 28, marks[i]![0]),
+      (i) => (e.mark = i),
+    ),
+    swatches('Mark colour', e.color, (c) => (e.color = c)),
+  );
+  const actions = node('div', '', 'row');
+  const same = JSON.stringify(g.emblem) === JSON.stringify(e);
+  const save = clientButton(
+    `Save · ${shortMesos(g.costs.emblem)}`,
+    () => send({ type: 'guild', op: 'emblem', emblem: e }),
+    'orange',
+  );
+  save.disabled = same;
+  actions.append(save);
+  if (g.emblem)
+    actions.append(
+      clientButton('Remove', () => send({ type: 'guild', op: 'emblem', emblem: null }), 'blue'),
+    );
+  box.append(node('h3', 'Emblem'), preview, controls, actions);
+  return box;
+}
+/** Ask before something that cannot be undone, in a small card over the window. */
+function confirmThen(question: string, yes: () => void) {
+  document.querySelector('.gconfirm')?.remove();
+  const card = node('div', '', 'invite gconfirm');
+  const row = node('div', '', 'row');
+  const close = () => card.remove();
+  row.append(
+    clientButton(
+      'Yes',
+      () => {
+        close();
+        yes();
+      },
+      'orange',
+    ),
+    clientButton('No', close, 'blue'),
+  );
+  card.append(node('p', question), row);
+  el('invites').hidden = false;
+  el('invites').append(card);
+}
+function openBoard() {
+  boardCompose = undefined;
+  send({ type: 'guild', op: 'board' });
+}
+function board(msg: Board) {
+  boardData = msg;
+  if (!desk.has('board')) {
+    signatures.set('board', signature('board'));
+    desk.show('board', { build: () => boardWindow(), at: [0.55, 0.2] });
+  } else refreshWindows('board');
+}
+const when = (t: number) =>
+  new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+function boardWindow() {
+  const w = frame('w-board', 'Guild board');
+  const g = crowd?.guild;
+  const b = boardData;
+  const staff = (g?.rank ?? 5) <= 2;
+  const body = node('div', '', 'well bbs');
+  body.dataset.scroll = 'board';
+  const foot = node('footer');
+  if (boardCompose) {
+    const c = boardCompose;
+    const form = node('form', '', 'compose');
+    const title = node('input');
+    title.maxLength = 40;
+    title.value = c.title;
+    title.placeholder = 'Title';
+    title.setAttribute('aria-label', 'Title');
+    const text = node('textarea');
+    text.maxLength = 1000;
+    text.value = c.text;
+    text.rows = 8;
+    text.placeholder = 'Write your post';
+    text.setAttribute('aria-label', 'Post');
+    const icons = node('div', '', 'choices');
+    icons.setAttribute('aria-label', 'Icon');
+    boardIcons.forEach((_, i) => {
+      const ib = button('', () => {
+        c.title = title.value;
+        c.text = text.value;
+        c.icon = i;
+        refreshWindows('board');
+      });
+      ib.setAttribute('aria-pressed', String(c.icon === i));
+      ib.append(iconSvg(i));
+      icons.append(ib);
+    });
+    form.append(title, icons, text);
+    if (staff && c.id === undefined) {
+      const lab = node('label', '', 'check');
+      const box = node('input');
+      box.type = 'checkbox';
+      box.checked = c.notice;
+      box.onchange = () => (c.notice = box.checked);
+      lab.append(box, node('span', 'Pin as the guild notice'));
+      form.append(lab);
+    }
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      if (c.id !== undefined)
+        send({
+          type: 'guild',
+          op: 'edit',
+          id: c.id,
+          title: title.value,
+          text: text.value,
+          icon: c.icon,
+        });
+      else
+        send({
+          type: 'guild',
+          op: 'post',
+          title: title.value,
+          text: text.value,
+          icon: c.icon,
+          notice: c.notice,
+        });
+      boardCompose = undefined;
+    };
+    body.append(form);
+    foot.append(
+      clientButton('Post', () => form.requestSubmit(), 'orange'),
+      clientButton(
+        'Cancel',
+        () => {
+          boardCompose = undefined;
+          refreshWindows('board');
+        },
+        'blue',
+      ),
+    );
+  } else if (b && 'post' in b) {
+    const p = b.post;
+    const mine = p.authorId === field?.self;
+    const article = node('article', '', 'post');
+    const head = node('header');
+    head.append(iconSvg(p.icon), node('b', p.title));
+    if (p.notice) head.append(node('span', 'Notice', 'tag'));
+    article.append(
+      head,
+      node('small', `${p.author} · ${when(p.created)}${p.edited ? ' · edited' : ''}`),
+      node('p', p.body),
+    );
+    const replies = node('div', '', 'replies');
+    for (const r of p.replies) {
+      const row = node('div', '', 'reply');
+      row.append(node('b', r.author), node('span', r.body), node('small', when(r.created)));
+      if (r.authorId === field?.self || staff) {
+        const drop = button(
+          '×',
+          () => send({ type: 'guild', op: 'remove', id: r.id, thread: p.id }),
+          'unpost',
+        );
+        drop.setAttribute('aria-label', 'Delete reply by ' + r.author);
+        row.append(drop);
+      }
+      replies.append(row);
+    }
+    const form = node('form', '', 'byname');
+    const input = node('input');
+    input.maxLength = 200;
+    input.placeholder = 'Reply';
+    input.setAttribute('aria-label', 'Reply');
+    form.append(
+      input,
+      clientButton('Reply', () => form.requestSubmit(), 'orange'),
+    );
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      if (input.value.trim()) send({ type: 'guild', op: 'reply', id: p.id, text: input.value.trim() });
+    };
+    body.append(article, replies, form);
+    foot.append(clientButton('Back', () => send({ type: 'guild', op: 'board' }), 'blue'));
+    if (mine)
+      foot.append(
+        clientButton(
+          'Edit',
+          () => {
+            boardCompose = { id: p.id, title: p.title, text: p.body, icon: p.icon, notice: p.notice };
+            refreshWindows('board');
+          },
+          'blue',
+        ),
+      );
+    if (mine || staff)
+      foot.append(
+        clientButton(
+          'Delete',
+          () =>
+            confirmThen(`Delete “${p.title}”?`, () => send({ type: 'guild', op: 'remove', id: p.id })),
+          'red',
+        ),
+      );
+  } else {
+    const list = b && 'threads' in b ? b : undefined;
+    if (!list?.threads.length) {
+      const e = node('div', '', 'empty');
+      e.append(node('b', 'Nothing posted yet'), node('p', 'Start a thread for your guild.'));
+      body.append(e);
+    }
+    for (const t of list?.threads ?? []) {
+      const row = button(
+        '',
+        () => send({ type: 'guild', op: 'read', id: t.id }),
+        'thread' + (t.notice ? ' pinned' : ''),
+      );
+      const text = node('span', '', 'text');
+      text.append(node('b', t.title), node('small', `${t.author} · ${when(t.created)}`));
+      row.append(iconSvg(t.icon), text, node('em', String(t.replies)));
+      body.append(row);
+    }
+    if (list && list.pages > 1) {
+      const pager = node('div', '', 'pager');
+      const prev = clientButton(
+        '‹',
+        () => send({ type: 'guild', op: 'board', page: list.page - 1 }),
+        'blue',
+      );
+      prev.disabled = list.page === 0;
+      const next = clientButton(
+        '›',
+        () => send({ type: 'guild', op: 'board', page: list.page + 1 }),
+        'blue',
+      );
+      next.disabled = list.page >= list.pages - 1;
+      pager.append(prev, node('span', `${list.page + 1} / ${list.pages}`), next);
+      foot.append(pager);
+    }
+    foot.append(
+      clientButton(
+        'New post',
+        () => {
+          boardCompose = { title: '', text: '', icon: 0, notice: false };
+          refreshWindows('board');
+        },
+        'orange',
+      ),
+    );
+  }
+  w.append(body, foot);
+  return w;
 }
 function offerGrid(o: NonNullable<Community['trade']>['mine'] | undefined, title: string, me: boolean) {
   const side = node('section', '', 'side' + (o?.confirmed ? ' agreed' : ''));
@@ -3270,11 +3904,51 @@ setInterval(() => {
     else if (b.t === 'skill' && repeatTick % 4 === 0) run(b);
   }
 }, 95);
+// Chat goes to the map by default. The button beside the box picks the party,
+// guild or buddies instead, and /p, /g, /b, /a, /w name and /r (reply to the
+// last whisper) pick for one line.
+let chatTo: Exclude<ChatTarget, 'whisper'> = 'all';
+let lastWhisper = '';
+const chatNames: Record<Exclude<ChatTarget, 'all' | 'whisper'>, string> = {
+  party: 'Party',
+  guild: 'Guild',
+  buddy: 'Buddy',
+};
+const chatOrder = ['all', 'party', 'guild', 'buddy'] as const;
+const chatButton = el('sb-target');
+chatButton.onclick = () => {
+  chatTo = chatOrder[(chatOrder.indexOf(chatTo) + 1) % chatOrder.length]!;
+  showChatTarget();
+};
+function showChatTarget() {
+  chatButton.textContent = chatTo === 'all' ? 'All' : chatNames[chatTo];
+  chatButton.className = 'c-' + chatTo;
+}
 el('chat').onsubmit = (e) => {
   e.preventDefault();
-  if (message.value.trim()) send({ type: 'chat', text: message.value.trim() });
+  let text = message.value.trim();
   message.value = '';
   message.blur();
+  if (!text) return;
+  let to: ChatTarget = chatTo;
+  let name: string | undefined;
+  const m = /^\/(p|g|b|a|w|r)(?:\s+|$)(.*)$/i.exec(text);
+  if (m) {
+    const key = m[1]!.toLowerCase();
+    text = m[2]!.trim();
+    if (key === 'w') {
+      const w = /^(\S+)\s+(.+)$/.exec(text);
+      if (!w) return log('Whisper with /w name message.');
+      [name, text] = [w[1]!, w[2]!];
+      to = 'whisper';
+    } else if (key === 'r') {
+      if (!lastWhisper) return log('Nobody has whispered to you yet.');
+      [name, to] = [lastWhisper, 'whisper'];
+    } else
+      to = ({ p: 'party', g: 'guild', b: 'buddy', a: 'all' } as const)[key as 'p' | 'g' | 'b' | 'a'];
+    if (!text) return;
+  }
+  send({ type: 'chat', text, ...(to !== 'all' && { to }), ...(name && { name }) });
 };
 message.onfocus = reset;
 // An item dragged out of the bag and let go over the field is dropped there.

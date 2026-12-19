@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -333,20 +333,14 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
   add('/valley.png', 'web/valley.png', 'image/png');
   add('/logo.png', 'docs/brand/razzle-logo.png', 'image/png');
   add('/icon.png', 'docs/brand/razzle-icon.png', 'image/png');
-  for (const name of [
-    'main',
-    'scene',
-    'sprites',
-    'sound',
-    'art',
-    'lobby',
-    'desk',
-    'keys',
-    'tooltip',
-    'minimap',
-    'wire',
-  ])
-    add('/' + name + '.js', 'dist/client/' + name + '.js', 'text/javascript');
+  // Every module of the browser build; the portal's own script only with the portal.
+  let modules: string[] = [];
+  try {
+    modules = readdirSync('dist/client').filter((f) => f.endsWith('.js') && f !== 'admin.js');
+  } catch {
+    // Without a build the page loads nothing but the HTML; pnpm build makes one.
+  }
+  for (const file of modules) add('/' + file, 'dist/client/' + file, 'text/javascript');
   const security = {
     'X-Content-Type-Options': 'nosniff',
     'Content-Security-Policy':

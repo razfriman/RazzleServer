@@ -1,3 +1,4 @@
+import { guildRules } from './guilds.ts';
 import { Field } from './field.ts';
 import { Writer } from '../protocol/packet.ts';
 import { Out } from '../protocol/opcodes.ts';
@@ -146,6 +147,13 @@ export class Kerning implements Instance {
         if (!q.give(2000002, 10)) q.money(1500);
       }
     }
+    // Each member who clears it earns their guild points.
+    if (this.stage === 4)
+      this.leader.social.guilds.credit(
+        this.players,
+        guildRules.partyQuestPoints,
+        'the Kerning party quest',
+      );
     this.stage++;
     this.next();
   }

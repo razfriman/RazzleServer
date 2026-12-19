@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { In, Out } from '../src/protocol/opcodes.ts';
 import { Reader, Writer } from '../src/protocol/packet.ts';
 import { damageMob } from '../src/game/combat.ts';
+import { guildRules } from '../src/game/guilds.ts';
 import { find } from '../src/game/inventory.ts';
 import { handle, party, talk, world, yes } from './world.ts';
 
@@ -130,6 +131,11 @@ test('Kerning party plays through five isolated stages and cleans up the bonus m
     p.warp(103000000);
   }
   party(a, b, c, d);
+  // Two of the four share a guild, which earns points when they clear it.
+  a.money(guildRules.createCost);
+  assert(a.social.guilds.create(a, 'Clearers').ok);
+  assert(a.social.guilds.invite(a, b).ok && a.social.guilds.accept(b).ok);
+  const clearers = a.social.guilds.of(a)!;
   talk(a, 9020000);
   yes(a);
   assert.equal(a.c.map, 103000800);
@@ -169,6 +175,7 @@ test('Kerning party plays through five isolated stages and cleans up the bonus m
   talk(a, 9020001);
   assert.equal(a.c.map, 103000805);
   assert(group.every((q) => q.c.flags.kerning === 1));
+  assert.equal(clearers.points, 2 * guildRules.partyQuestPoints);
   now += 61000;
   channel.tick(now);
   assert(group.every((q) => !q.instance && q.c.map === 103000890));

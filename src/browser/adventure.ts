@@ -19,6 +19,7 @@ import type { Field } from '../game/field.ts';
 import { REACH } from '../game/reactors.ts';
 import { moderate, online } from '../game/moderation.ts';
 import { cashView, shopCommand } from '../game/shop.ts';
+import { expandCost, guildRules } from '../game/guilds.ts';
 
 export { appearance, lookKey };
 /** How far away a clicked NPC can be: about a screen, as in the client. */
@@ -136,6 +137,30 @@ export class Adventure {
         r.i32();
         this.field(r.u8());
         break;
+      case Out.GroupMessage: {
+        const mode = r.u8();
+        const channel = (['buddy', 'party', 'guild'] as const)[mode];
+        if (channel) this.send({ type: 'chat', name: r.string(), text: r.string(200), channel });
+        break;
+      }
+      case Out.Whisper: {
+        const code = r.u8();
+        if (code === 18) {
+          const from = r.string();
+          r.u8();
+          r.u8();
+          this.send({ type: 'chat', name: from, text: r.string(200), channel: 'whispered' });
+        } else if (code === 10) {
+          const name = r.string(),
+            found = r.u8();
+          const sent = this.whispered;
+          this.whispered = undefined;
+          if (!found) this.notice(name + ' is not online.');
+          else if (sent)
+            this.send({ type: 'chat', name: sent.name, text: sent.text, channel: 'whisper' });
+        }
+        break;
+      }
       case Out.RemotePlayerChat: {
         const speaker = field.players.get(r.i32());
         r.skip(1);
@@ -415,6 +440,7 @@ export class Adventure {
         },
       }),
       ...(invite && { invite: { from: invite.from } }),
+      ...this.guildView(),
       buddies: this.buddies,
       nearby: [...field.players.values()]
         .filter((q) => q !== p)
@@ -434,6 +460,52 @@ export class Adventure {
       this.send(view, encoded);
     }
   }
+  private guildView(): Pick<Community, 'guild' | 'guildInvite' | 'founding'> {
+    const { p } = this;
+    const { social, data } = p;
+    const guilds = social.guilds;
+    const g = guilds.of(p);
+    const invite = guilds.invitation(p);
+    if (g) guilds.refresh(p);
+    if (!g)
+      return {
+        founding: { cost: guildRules.createCost, minLevel: guildRules.minLevel },
+        ...(invite && { guildInvite: invite }),
+      };
+    return {
+      guild: {
+        id: g.id,
+        name: g.name,
+        leader: g.leader,
+        notice: g.notice,
+        capacity: g.capacity,
+        points: g.points,
+        ...(g.emblem && { emblem: g.emblem }),
+        titles: g.titles,
+        rank: g.members.get(p.c.id)?.rank ?? 5,
+        members: [...g.members.values()]
+          .map((m) => {
+            const q = social.online.get(m.id);
+            return {
+              id: m.id,
+              name: q?.c.name ?? m.name,
+              level: q?.c.level ?? m.level,
+              job: q?.c.job ?? m.job,
+              rank: m.rank,
+              online: !!q,
+              map: q ? (data.names.Maps[q.c.map] ?? '') : '',
+              channel: q ? q.channel.index + 1 : 0,
+            };
+          })
+          .sort((a, b) => a.rank - b.rank || +b.online - +a.online || a.name.localeCompare(b.name)),
+        costs: {
+          create: guildRules.createCost,
+          expand: expandCost(g.capacity),
+          emblem: guildRules.emblemCost,
+        },
+      },
+    };
+  }
   /** Names of party members seen online, to show them while they are away. */
   private readonly known = new Map<number, string>();
   /** Find a player for a party, buddy or trade command, or say why not. */
@@ -443,6 +515,157 @@ export class Adventure {
     if (!q) this.notice((name ? name + ' is' : 'That player is') + ' not online.');
     else if (q === this.p) return void this.notice("That's you!");
     return q;
+  }
+  /** The last whisper sent, echoed once the server finds its recipient. */
+  private whispered?: { name: string; text: string };
+  /** Chat to the map, or to the party, guild, buddies or one player. */
+  private talk(msg: Extract<Command, { type: 'chat' }>) {
+    const { p } = this;
+    const to = msg.to ?? 'all';
+    if (to === 'all' || msg.text.startsWith(p.config.CommandIndicator))
+      return this.packet(In.PlayerChat, new Writer().string(msg.text));
+    const left = p.mutedUntil - Date.now();
+    if (left > 0) return this.notice(`You are muted for ${Math.ceil(left / 60000)} more minutes.`);
+    if (!p.ready('chat', 250)) return this.notice('You are chatting too fast.');
+    const { social } = p;
+    const group = (mode: number, list: Player[]) => {
+      const w = new Writer(Out.GroupMessage).u8(mode).string(p.c.name).string(msg.text);
+      for (const q of new Set([p, ...list])) q.send(w);
+    };
+    switch (to) {
+      case 'party':
+        if (!social.party(p)) return this.notice('You are not in a party.');
+        return group(1, social.members(p));
+      case 'buddy':
+        return group(
+          0,
+          p.store.contacts(p.c.id).flatMap((b) => (b.accepted ? (social.online.get(b.id) ?? []) : [])),
+        );
+      case 'guild': {
+        const res = social.guilds.chat(p, msg.text);
+        if (!res.ok) this.notice(res.text);
+        return;
+      }
+      case 'whisper': {
+        if (!msg.name) return this.notice('Whisper to whom?');
+        if (msg.name.toLowerCase() === p.c.name.toLowerCase()) return this.notice("That's you!");
+        this.whispered = { name: msg.name, text: msg.text };
+        return this.packet(In.CommandWhisperFind, new Writer().u8(6).string(msg.name).string(msg.text));
+      }
+    }
+  }
+  private guild(op: Extract<Command, { type: 'guild' }>) {
+    const { p } = this;
+    const guilds = p.social.guilds;
+    const tell = (res: { ok: boolean; text?: string }) => {
+      if (res.text) this.notice(res.text);
+      return res.ok;
+    };
+    switch (op.op) {
+      case 'create':
+        return void tell(guilds.create(p, op.name ?? ''));
+      case 'invite': {
+        const q = this.someone(op.id, op.name);
+        if (q) tell(guilds.invite(p, q));
+        return;
+      }
+      case 'accept':
+        return void tell(guilds.accept(p));
+      case 'decline':
+        return void tell(guilds.decline(p));
+      case 'leave':
+        return void tell(guilds.leave(p));
+      case 'expel':
+        return void tell(guilds.expel(p, op.id ?? -1));
+      case 'rank':
+        return void tell(guilds.rank(p, op.id ?? -1, op.rank ?? 0));
+      case 'transfer':
+        return void tell(guilds.transfer(p, op.id ?? -1));
+      case 'titles':
+        return void tell(guilds.titles(p, op.titles ?? []));
+      case 'notice':
+        return void tell(guilds.notice(p, op.text ?? ''));
+      case 'expand':
+        this.statsDirty = true;
+        return void tell(guilds.expand(p));
+      case 'emblem':
+        this.statsDirty = true;
+        return void tell(guilds.emblem(p, op.emblem ?? undefined));
+      case 'disband':
+        return void tell(guilds.disband(p));
+      case 'board':
+        return this.board(op.page ?? 0);
+      case 'read':
+        return this.post(op.id ?? -1);
+      case 'post': {
+        const res = guilds.post(p, op.title ?? '', op.text ?? '', op.icon ?? 0, !!op.notice);
+        if (tell(res) && res.id !== undefined) this.post(res.id);
+        return;
+      }
+      case 'reply':
+        tell(guilds.reply(p, op.id ?? -1, op.text ?? ''));
+        return this.post(op.id ?? -1);
+      case 'edit':
+        tell(guilds.edit(p, op.id ?? -1, op.title ?? '', op.text ?? '', op.icon ?? 0));
+        return this.post(op.id ?? -1);
+      case 'remove':
+        if (tell(guilds.remove(p, op.id ?? -1, op.thread)))
+          return op.thread !== undefined ? this.post(op.thread) : this.board(0);
+        return;
+      case 'ranking':
+        return this.send({
+          type: 'guildRanking',
+          guilds: guilds.ranking().map((g) => ({
+            name: g.name,
+            points: g.points,
+            members: g.members.size,
+            ...(g.emblem && { emblem: g.emblem }),
+          })),
+        });
+    }
+  }
+  private board(page: number) {
+    const view = this.p.social.guilds.threads(this.p, page);
+    if (!view) return this.notice('You are not in a guild.');
+    this.send({
+      type: 'board',
+      page: view.page,
+      pages: view.pages,
+      threads: view.threads.map((t) => ({
+        id: t.id,
+        author: t.authorName,
+        title: t.title,
+        notice: !!t.notice,
+        icon: t.icon,
+        created: t.created,
+        replies: t.replies,
+      })),
+    });
+  }
+  private post(id: number) {
+    const post = this.p.social.guilds.read(this.p, id);
+    if (!post) return this.board(0);
+    this.send({
+      type: 'board',
+      post: {
+        id: post.id,
+        author: post.authorName,
+        authorId: post.author,
+        title: post.title,
+        body: post.body,
+        notice: !!post.notice,
+        icon: post.icon,
+        created: post.created,
+        edited: post.edited,
+        replies: post.replies.map((r) => ({
+          id: r.id,
+          author: r.authorName,
+          authorId: r.author,
+          body: r.body,
+          created: r.created,
+        })),
+      },
+    });
   }
   private party(op: Extract<Command, { type: 'party' }>) {
     const { social } = this.p;
@@ -773,7 +996,10 @@ export class Adventure {
       case 'stat':
         return this.packet(In.DistributeAp, new Writer().i32(statBits[msg.key]));
       case 'chat':
-        return this.packet(In.PlayerChat, new Writer().string(msg.text));
+        return this.talk(msg);
+      case 'guild':
+        this.communityDirty = true;
+        return this.guild(msg);
       case 'item':
         return this.use(msg.index);
       case 'dropItem': {

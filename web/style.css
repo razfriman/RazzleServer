@@ -4340,7 +4340,8 @@ body.binding .cap:not(.fixed) {
 /* Invitations over the field: a party or trade request with yes and no. */
 #invites {
   position: absolute;
-  z-index: 12;
+  /* Above the windows, so a window never hides an invitation. */
+  z-index: 14;
   left: 50%;
   top: calc(120px * var(--ui, 1));
   display: grid;
@@ -4961,4 +4962,593 @@ body.binding .cap:not(.fixed) {
 }
 body.carrying #world {
   cursor: copy;
+}
+
+/* Chat targets: the status bar switch and coloured lines for each channel. */
+#sb-target {
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+#sb-target.c-party {
+  background: linear-gradient(#f5a54a, #c8661a);
+  box-shadow: inset 0 1px #ffd9a8;
+}
+#sb-target.c-guild {
+  background: linear-gradient(#a98bff, #6a45d6);
+  box-shadow: inset 0 1px #d8cbff;
+}
+#sb-target.c-buddy {
+  background: linear-gradient(#ff8fb8, #d4467c);
+  box-shadow: inset 0 1px #ffd0e1;
+}
+#log .c-party {
+  color: #ffc27a;
+}
+#log .c-guild {
+  color: #cdb8ff;
+}
+#log .c-buddy {
+  color: #ffb3cf;
+}
+#log .c-whisper {
+  color: #9af59a;
+}
+
+/* Guild window: the guild's emblem and standing, the notice, the roster, and
+   for the master the tools to run it. */
+.w.w-guild {
+  width: 430px;
+}
+.w-guild .tabs,
+.w-board .tabs {
+  display: flex;
+  gap: 4px;
+  margin: 0 -2px 8px;
+}
+.w-guild .tabs button,
+.w-guild .tabs button:hover,
+.w-guild .tabs button:active {
+  flex: 1;
+  height: 30px;
+  gap: 5px;
+  border: 1px solid #7088ab;
+  border-radius: 7px;
+  background: linear-gradient(#e7ecf3, #c9d3e0);
+  box-shadow: inset 0 1px #fff;
+  color: #4d5b74;
+  font:
+    900 11px/1 Nunito,
+    system-ui,
+    sans-serif;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  text-shadow: none;
+  transform: none;
+}
+.w-guild .tabs button[aria-selected='true'] {
+  border-color: #b4520a;
+  background: linear-gradient(#ffc274, #f08a24);
+  box-shadow: inset 0 1px #ffe2b8;
+  color: #fff;
+  text-shadow: 0 1px #7a3604;
+}
+.w-guild .tabs small {
+  min-width: 15px;
+  padding: 1px 4px;
+  border-radius: 8px;
+  background: #22304a26;
+  font-size: 9px;
+}
+.gbadge {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--size, 46px);
+  height: var(--size, 46px);
+}
+.gbadge b {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  border-radius: 28%;
+  background: linear-gradient(#9fb0c8, #6c7f9c);
+  box-shadow: inset 0 1px #ffffff80;
+  color: #fff;
+  font:
+    900 calc(var(--size, 46px) * 0.45) / 1 Nunito,
+    sans-serif;
+}
+.gbadge svg {
+  filter: drop-shadow(0 1px 1px #0005);
+}
+.ghead {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border: 1px solid #c3cfdf;
+  border-radius: 10px;
+  background: linear-gradient(#fff, #eef2f8);
+}
+.ghead .text {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.ghead .text b {
+  color: #101a33;
+  font:
+    900 19px/1.1 Nunito,
+    sans-serif;
+}
+.ghead .text small {
+  color: #59647a;
+  font-size: 12px;
+  font-weight: 800;
+}
+.gnotice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border: 1px solid #ecd38c;
+  border-radius: 9px;
+  background: #fff8e1;
+}
+.gnotice p {
+  flex: 1;
+  margin: 0;
+  color: #5a4300;
+  font-weight: 800;
+  line-height: 1.4;
+}
+.gnotice .cb {
+  height: 26px;
+  padding: 0 10px;
+  font-size: 11px;
+}
+.gnotice .byname {
+  flex: 1;
+}
+.w-guild .people,
+.w-guild .gmanage,
+.w-guild .granks {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  min-height: 200px;
+  max-height: min(380px, calc((100vh - 300px) / var(--ui, 1)));
+  overflow-y: auto;
+}
+.w-guild select {
+  flex: none;
+  width: 118px;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid #9fb0c8;
+  border-radius: 7px;
+  background: #fff;
+  color: #22304a;
+  font:
+    800 12px Nunito,
+    sans-serif;
+}
+.w-guild footer,
+.w-board footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+.w-guild footer .hint {
+  color: #59647a;
+  font-weight: 700;
+}
+.cb.red {
+  border-color: #8e1d1d;
+  background: linear-gradient(#ff8a7a, #d9372b);
+  box-shadow:
+    inset 0 1px #ffd0c9,
+    0 2px 0 #8a1c1c,
+    0 3px 6px #6d14143a;
+  text-shadow: 0 1px 1px #7a1717;
+}
+.found {
+  display: grid;
+  gap: 10px;
+  padding: 26px 14px;
+  text-align: center;
+}
+.found b {
+  color: #22304a;
+  font-size: 15px;
+}
+.found p {
+  margin: 0;
+  color: #59647a;
+  font-weight: 700;
+  line-height: 1.45;
+}
+.gmanage section,
+.gmanage form {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid #c3cfdf;
+  border-radius: 10px;
+  background: #fff;
+}
+.gmanage h3 {
+  margin: 0;
+  color: #22304a;
+  font:
+    900 12px/1 Nunito,
+    sans-serif;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.gmanage h4 {
+  margin: 2px 0 0;
+  color: #59647a;
+  font:
+    800 11px/1 Nunito,
+    sans-serif;
+}
+.gmanage p {
+  margin: 0;
+  color: #59647a;
+  font-weight: 700;
+}
+.gmanage .titles label {
+  display: grid;
+  grid-template-columns: 64px 1fr;
+  align-items: center;
+  gap: 8px;
+  color: #59647a;
+  font-size: 12px;
+  font-weight: 800;
+}
+.gmanage input {
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid #9fb0c8;
+  border-radius: 7px;
+  font:
+    700 13px Nunito,
+    sans-serif;
+}
+.gmanage .meter {
+  height: 8px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, #4cc35a var(--fill), #dfe6ee var(--fill));
+}
+.designer {
+  grid-template-columns: 84px 1fr;
+}
+.designer h3,
+.designer .row {
+  grid-column: 1 / -1;
+}
+.designer .preview {
+  display: grid;
+  place-items: center;
+  align-self: start;
+  width: 84px;
+  height: 84px;
+  border-radius: 12px;
+  background: radial-gradient(circle at 50% 35%, #fff, #e3e9f2);
+  box-shadow: inset 0 0 0 1px #c3cfdf;
+}
+.designer .controls {
+  display: grid;
+  gap: 6px;
+}
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.choices button,
+.choices button:hover,
+.choices button:active {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid #c3cfdf;
+  border-radius: 8px;
+  background: #f6f8fb;
+  box-shadow: none;
+  transform: none;
+}
+.choices button[aria-checked='true'],
+.choices button[aria-pressed='true'] {
+  border-color: #f08a24;
+  background: #fff1df;
+  box-shadow: 0 0 0 2px #ffc27488;
+}
+.swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.swatches button,
+.swatches button:hover,
+.swatches button:active {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #9fb0c8;
+  transform: none;
+}
+.swatches button[aria-pressed='true'] {
+  box-shadow:
+    0 0 0 1px #9fb0c8,
+    0 0 0 3px #f08a24;
+}
+.designer .row {
+  display: flex;
+  gap: 6px;
+}
+.grank {
+  display: grid;
+  grid-template-columns: 24px auto 1fr auto auto;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid #c3cfdf;
+  border-radius: 9px;
+  background: #fff;
+}
+.grank.mine {
+  border-color: #f0a419;
+  background: #fff8e1;
+}
+.grank em {
+  color: #8592a8;
+  font:
+    900 13px/1 Nunito,
+    sans-serif;
+  font-style: normal;
+  text-align: center;
+}
+.grank b {
+  color: #101a33;
+}
+.grank small {
+  color: #59647a;
+  font-weight: 700;
+}
+.grank span {
+  color: #b4520a;
+  font-weight: 900;
+}
+
+/* Guild board: threads with an icon, title and reply count; a post with its
+   replies; and the compose form. */
+.w.w-board {
+  width: 460px;
+}
+.w-board .bbs {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  min-height: 260px;
+  max-height: min(440px, calc((100vh - 240px) / var(--ui, 1)));
+  overflow-y: auto;
+}
+.w-board .empty {
+  padding: 40px 10px;
+  text-align: center;
+}
+.w-board .empty b {
+  color: #22304a;
+  font-size: 14px;
+}
+.w-board .empty p {
+  margin: 6px 0 0;
+  color: #59647a;
+  font-weight: 700;
+}
+.w-board .thread,
+.w-board .thread:hover,
+.w-board .thread:active {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid #c3cfdf;
+  border-radius: 9px;
+  background: #fff;
+  box-shadow: none;
+  color: inherit;
+  text-align: left;
+  text-shadow: none;
+  text-transform: none;
+  transform: none;
+}
+.w-board .thread:hover {
+  border-color: #f0a419;
+}
+.w-board .thread.pinned {
+  border-color: #ecd38c;
+  background: #fff8e1;
+}
+.w-board .thread .text {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+.w-board .thread b {
+  overflow: hidden;
+  color: #101a33;
+  font:
+    900 13.5px Nunito,
+    sans-serif;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.w-board .thread small,
+.w-board .post small,
+.w-board .reply small {
+  color: #8592a8;
+  font:
+    700 11.5px Nunito,
+    sans-serif;
+}
+.w-board .thread em {
+  min-width: 22px;
+  padding: 2px 6px;
+  border-radius: 9px;
+  background: #22304a1a;
+  color: #4d5b74;
+  font:
+    900 11px/1 Nunito,
+    sans-serif;
+  font-style: normal;
+  text-align: center;
+}
+.w-board .post {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid #c3cfdf;
+  border-radius: 10px;
+  background: #fff;
+}
+.w-board .post header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  background: none;
+}
+.w-board .post header b {
+  color: #101a33;
+  font:
+    900 16px Nunito,
+    sans-serif;
+}
+.w-board .post .tag {
+  padding: 1px 6px;
+  border-radius: 8px;
+  background: linear-gradient(#ffd16a, #f0a419);
+  color: #5a2e00;
+  font-size: 9.5px;
+  font-weight: 900;
+  text-transform: uppercase;
+}
+.w-board .post p {
+  margin: 4px 0 0;
+  color: #22304a;
+  font-weight: 700;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.w-board .replies {
+  display: grid;
+  gap: 4px;
+}
+.w-board .reply {
+  display: grid;
+  grid-template-columns: auto 1fr auto auto;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: #eef2f8;
+}
+.w-board .reply b {
+  color: #2f5fa8;
+  font-size: 12.5px;
+}
+.w-board .reply span {
+  color: #22304a;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.w-board .reply .unpost,
+.w-board .reply .unpost:hover {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: #6b7891;
+  font-size: 18px;
+  font-weight: 900;
+  line-height: 1;
+  transform: none;
+}
+.w-board .reply .unpost:hover {
+  color: #d9372b;
+}
+.w-board .compose {
+  display: grid;
+  gap: 8px;
+}
+.w-board .compose input,
+.w-board .compose textarea {
+  padding: 8px 10px;
+  border: 1px solid #9fb0c8;
+  border-radius: 8px;
+  background: #fff;
+  font:
+    700 13px/1.45 Nunito,
+    sans-serif;
+  resize: vertical;
+}
+.w-board .compose input:focus,
+.w-board .compose textarea:focus {
+  border-color: #f08a24;
+  outline: 2px solid #ffc27455;
+}
+.w-board .check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #59647a;
+  font-weight: 800;
+}
+.w-board .pager {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: auto;
+  color: #59647a;
+  font-weight: 800;
+}
+.w-board .pager .cb {
+  min-width: 30px;
+  height: 28px;
+  padding: 0;
+}
+/* Emblems are drawn at the size they're made with, not the 1em icon size. */
+svg.emblem {
+  flex: none;
+  fill: initial;
+}
+/* Manage has a header, tabs and a footer around it: keep the window above the status bar. */
+.w-guild .gmanage {
+  max-height: min(340px, calc((100vh - 420px) / var(--ui, 1)));
+  min-height: 160px;
+}
+.w-board .check input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+  accent-color: #f08a24;
 }
