@@ -226,6 +226,30 @@ export interface Frame {
   /** A new drop carries the point it was released from, and mesos their amount. */
   drops: (Point & { id: number; item: number; from?: Point; meso?: number })[];
 }
+/**
+ * A frame as sent: positions and actions as short arrays, with names, looks,
+ * monster templates and drop contents only for what this player has not seen
+ * in the previous frame, or that changed. The browser expands it to a Frame.
+ */
+export interface FrameWire {
+  type: 'frame';
+  t: number;
+  /** Players: id, x, y, act code, facing left (1) or right (0). */
+  p: [number, number, number, number, 0 | 1][];
+  /** Monsters: id, x, y, HP, act code, facing left (1) or right (0). */
+  m: [number, number, number, number, number, 0 | 1][];
+  /** Drops by id. */
+  d: number[];
+  /** New or changed players: name, style, look. */
+  pi?: Record<number, [string, number, string]>;
+  /** New monsters: template, name, max HP, boss (1) or not (0). */
+  mi?: Record<number, [number, string, number, 0 | 1]>;
+  /** New drops: x, y, item, mesos (0 for an item), and the release point while it flies. */
+  di?: Record<
+    number,
+    [number, number, number, number] | [number, number, number, number, number, number]
+  >;
+}
 export interface Stats {
   type: 'stats';
   name: string;
@@ -265,7 +289,7 @@ export interface Stats {
 }
 export type Event =
   | MapView
-  | Frame
+  | FrameWire
   | Stats
   | { type: 'hello'; world: string; channels: number; register: boolean }
   | {

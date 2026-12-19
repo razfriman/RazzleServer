@@ -1,6 +1,7 @@
 // Compare revisions under the same Node version and machine load.
 // Timings are diagnostics, not CI thresholds.
 import assert from 'node:assert/strict';
+import { performance } from 'node:perf_hooks';
 import { settings } from '../src/config.ts';
 import { startBrowser } from '../src/browser/host.ts';
 import { Out } from '../src/protocol/opcodes.ts';
@@ -83,6 +84,53 @@ async function loopback() {
     server.close();
   }
 }
+// Twenty-four browser players hunting on Henesys Hunting Ground I (about 40
+// monsters), walking, jumping and attacking. Measures how busy the server
+// is and how many bytes each player receives a second.
+async function hunt() {
+  const server = new Runtime(
+    settings.parse({ Database: ':memory:', Worlds: [{ Id: 0, Name: 'Tespia', Channels: 1 }] }),
+  ).start();
+  const web = await startBrowser(server, 0);
+  const players: Awaited<ReturnType<typeof player>>[] = [];
+  try {
+    for (let i = 0; i < 24; i += 6)
+      players.push(
+        ...(await Promise.all(
+          [0, 1, 2, 3, 4, 5].map((j) => player(web.port, 'Hunter' + (i + j), true, 120000)),
+        )),
+      );
+    for (const p of server.channels[0]!.online.values()) p.warp(104040000);
+    await new Promise((r) => setTimeout(r, 1500));
+    const bytes = server.metrics.outboundBytes;
+    const busy = performance.eventLoopUtilization();
+    const started = performance.now();
+    let tick = 0;
+    const driver = setInterval(() => {
+      tick++;
+      players.forEach((p, i) => {
+        if ((tick + i) % 20 === 0)
+          p.send({ type: 'walk', dir: (((tick / 20 + i) % 3) - 1) as -1 | 0 | 1 });
+        if ((tick + i) % 7 === 0) p.send({ type: 'action', key: 'attack' });
+        if ((tick + i) % 45 === 0) p.send({ type: 'action', key: 'jump' });
+      });
+    }, 100);
+    await new Promise((r) => setTimeout(r, 10000));
+    clearInterval(driver);
+    const seconds = (performance.now() - started) / 1000;
+    // The players' own sockets share this process, so this overstates the server alone.
+    results.huntEventLoopPercent =
+      Math.round(performance.eventLoopUtilization(busy).utilization * 1000) / 10;
+    results.huntBytesPerPlayerSecond = Math.round(
+      (server.metrics.outboundBytes - bytes) / players.length / seconds,
+    );
+  } finally {
+    for (const p of players) p.ws.terminate();
+    await web.close();
+    server.close();
+  }
+}
 codec();
 await loopback();
+await hunt();
 console.log(JSON.stringify(results));

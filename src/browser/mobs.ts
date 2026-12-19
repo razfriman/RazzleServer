@@ -62,12 +62,15 @@ const gravity = 2000,
   knockSpeed = 90,
   hitTime = 600,
   chaseTime = 12000;
+const column = 64;
 const random = (lo: number, hi: number) => lo + Math.random() * (hi - lo);
 
 export class Herd {
   private brains = new Map<number, Brain>();
   private readonly lines: Line[];
   private readonly walls: Wall[];
+  /** Lines by 64-unit column of x, so a lookup checks only the lines there. */
+  private readonly columns = new Map<number, Line[]>();
   private readonly gaitOf: (template: number) => Gait;
   private readonly target: (id: number) => Point | undefined;
   constructor(
@@ -78,6 +81,12 @@ export class Herd {
   ) {
     this.lines = lines;
     this.walls = walls;
+    for (const l of lines)
+      for (let c = Math.floor(l.x / column); c <= Math.floor(l.x2 / column); c++) {
+        const list = this.columns.get(c);
+        if (list) list.push(l);
+        else this.columns.set(c, [l]);
+      }
     this.gaitOf = gaitOf;
     this.target = target;
   }
@@ -248,7 +257,7 @@ export class Herd {
   /** The walkable surface at x closest to y, within reach (and below a ceiling). */
   private ground(x: number, y: number, reach: number, above = -Infinity) {
     let best: { y: number; id: number } | undefined;
-    for (const l of this.lines) {
+    for (const l of this.columns.get(Math.floor(x / column)) ?? []) {
       if (x < l.x || x > l.x2) continue;
       const sy = surface(l, x);
       if (sy < above || Math.abs(sy - y) > reach) continue;

@@ -216,6 +216,7 @@ class BrowserSession {
     player.join();
     this.game.snapshot();
   }
+  /** Move this player and, if it controls the field, its monsters. */
   tick(frame: number, now: number) {
     if (frame % 30 === 0) this.budget = 100;
     if (frame % 450 === 0) {
@@ -224,7 +225,10 @@ class BrowserSession {
       this.socket.ping();
     }
     this.game?.step(now);
-    this.game?.snapshot();
+  }
+  /** Send what this player sees, once everyone has moved this tick. */
+  snapshot(frame: number) {
+    this.game?.snapshot(frame);
   }
   private leave() {
     const p = this.player;
@@ -319,6 +323,7 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
     'keys',
     'tooltip',
     'minimap',
+    'wire',
   ])
     add('/' + name + '.js', 'dist/client/' + name + '.js', 'text/javascript');
   const security = {
@@ -419,15 +424,20 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
   const timer = setInterval(() => {
     frame++;
     const now = Date.now();
-    for (const [client, session] of sessions) {
-      if (client.readyState !== WebSocket.OPEN) continue;
-      try {
-        session.tick(frame, now);
-      } catch (e) {
-        console.error('Browser tick failed', e);
-        client.terminate();
+    // Everyone moves first, then each field's frame is built once and sent.
+    for (const step of [
+      (session: BrowserSession) => session.tick(frame, now),
+      (session: BrowserSession) => session.snapshot(frame),
+    ])
+      for (const [client, session] of sessions) {
+        if (client.readyState !== WebSocket.OPEN) continue;
+        try {
+          step(session);
+        } catch (e) {
+          console.error('Browser tick failed', e);
+          client.terminate();
+        }
       }
-    }
   }, 1000 / 30);
   return {
     port: address.port,

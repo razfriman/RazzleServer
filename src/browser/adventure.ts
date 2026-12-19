@@ -1,6 +1,6 @@
 import type { Player } from '../game/player.ts';
 import { point } from '../game/data.ts';
-import { tab, type Character } from '../game/character.ts';
+import { tab } from '../game/character.ts';
 import { experience } from '../game/experience.ts';
 import { In, Out } from '../protocol/opcodes.ts';
 import { statBits } from '../protocol/character.ts';
@@ -9,41 +9,16 @@ import { canLearn } from '../game/jobs.ts';
 import { journal } from '../game/quests.ts';
 import { Motion, terrain, walls } from './physics.ts';
 import { equipped } from '../game/equipment.ts';
-import type { Act, Command, Community, Event, MapView, Point, Frame } from './messages.ts';
+import type { Command, Community, Event, FrameWire, MapView, Point } from './messages.ts';
+import { appearance, fieldFrame, lookKey, stances, Viewer } from './frames.ts';
 import type { ClientAssets } from '../wz/assets.ts';
-import { Herd, gait, act as mobAct } from './mobs.ts';
+import { Herd, gait } from './mobs.ts';
 import { AdminTools } from './admin.ts';
 import { damageMob } from '../game/combat.ts';
 import { moderate, online } from '../game/moderation.ts';
 import { cashView, shopCommand } from '../game/shop.ts';
 
-export function appearance(c: Character) {
-  return [30020, 31040].includes(c.hair) ? 1 : [30000, 31050].includes(c.hair) ? 2 : 0;
-}
-/** Identify the worn look for client art. Cash items cover the matching slot. */
-export function lookKey(c: Pick<Character, 'skin' | 'face' | 'hair' | 'items'>) {
-  const worn = new Map<number, number>();
-  for (const i of c.items) if (i.slot < 0 && i.slot > -100) worn.set(i.slot, i.id);
-  for (const i of c.items) if (i.slot <= -100) worn.set(i.slot + 100, i.id);
-  const ids = [...worn.values()].filter((id) => tab(id) === 1).sort((a, b) => a - b);
-  return [c.skin, c.face, c.hair, ...ids.slice(0, 16)].join('.');
-}
-// Climbing and prone stances follow the later client numbering. The renderer
-// also infers walking from motion.
-const stances = { ladder: 14, rope: 16, prone: 10, jump: 6 } as const;
-function act(stance: number, alive: boolean): Act {
-  if (!alive) return 'dead';
-  const s = stance & ~1;
-  return s === stances.ladder
-    ? 'ladder'
-    : s === stances.rope
-      ? 'rope'
-      : s === stances.prone
-        ? 'prone'
-        : s === stances.jump
-          ? 'jump'
-          : 'stand';
-}
+export { appearance, lookKey };
 /** How far away a clicked NPC can be: about a screen, as in the client. */
 export const reach = 1000;
 /** Text without the client's colour and style codes. */
@@ -66,7 +41,6 @@ export class Adventure {
   private seq = 0;
   private prompt?: number;
   private statsDirty = true;
-  private lastFrame = '';
   private lastHit = 0;
   private herd!: Herd;
   private readonly tools: AdminTools;
@@ -107,7 +81,7 @@ export class Adventure {
     this.seq = seq;
     this.prompt = undefined;
     this.statsDirty = true;
-    this.lastFrame = '';
+    this.viewer.reset();
     this.lastJournal = '';
     const lines = terrain(field.info);
     // Ladders and ropes exist only in the client archive, not in the data cache.
@@ -547,55 +521,20 @@ export class Adventure {
       }
     }
   }
-  snapshot() {
+  private readonly viewer = new Viewer();
+  /** Send this player's frame; stamp identifies the tick so a field builds its entries once. */
+  snapshot(stamp = -1) {
     if (this.statsDirty) this.stats();
-    this.community();
-    const { field, data, body } = this.p;
-    const visible = (at: Point) =>
-      Math.abs(body.position.x - at.x) < 1100 && Math.abs(body.position.y - at.y) < 800;
-    const frame: Frame = { type: 'frame', t: Date.now(), players: [], mobs: [], drops: [] };
-    for (const { body: b, c } of field.players.values())
-      if (visible(b.position))
-        frame.players.push({
-          ...b.position,
-          id: c.id,
-          name: c.name,
-          style: appearance(c),
-          look: lookKey(c),
-          act: act(b.stance, c.hp > 0),
-          left: !!(b.stance & 1),
-        });
-    for (const m of field.mobs.values())
-      if (visible(m.position)) {
-        const template = m.spawn.MapleId;
-        frame.mobs.push({
-          ...m.position,
-          id: m.oid,
-          template,
-          name: data.names.Mobs[template] ?? 'Monster',
-          hp: m.hp,
-          max: m.info.MaxHealth,
-          act: mobAct(m.stance),
-          left: !!(m.stance & 1),
-          ...(m.info.IsBoss && { boss: true as const }),
-        });
-      }
-    const now = this.p.channel.now();
-    for (const d of field.drops.values())
-      if (visible(d.position))
-        frame.drops.push({
-          ...d.position,
-          id: d.oid,
-          item: d.item,
-          ...(now - d.created < 1500 && { from: d.origin }),
-          ...(!d.item && { meso: d.amount }),
-        });
-    const value = JSON.stringify(frame);
-    if (value !== this.lastFrame) {
-      this.send(frame, value);
-      this.lastFrame = value;
+    if (stamp < 0 || stamp % 6 === 0 || this.communityDirty) {
+      this.communityDirty = false;
+      this.community();
     }
+    const { field, data, body } = this.p;
+    const encoded = this.viewer.frame(fieldFrame(field, data, stamp), body.position, Date.now());
+    if (encoded) this.send({ type: 'frame' } as FrameWire, encoded);
   }
+  /** Set after the player's own party, buddy or trade action, to show it at once. */
+  private communityDirty = false;
   // Only the field's controller drives its monsters, so each moves once a tick.
   private patrol() {
     const p = this.p;
@@ -858,10 +797,13 @@ export class Adventure {
         return this.send({ type: 'cash', ...cashView(p) });
       }
       case 'party':
+        this.communityDirty = true;
         return this.party(msg);
       case 'buddy':
+        this.communityDirty = true;
         return this.buddy(msg);
       case 'trade':
+        this.communityDirty = true;
         this.trade(msg);
         // Items and mesos may have moved.
         this.statsDirty = true;

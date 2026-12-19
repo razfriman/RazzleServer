@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { on } from 'node:events';
 import WebSocket from 'ws';
-import type { Command, Event } from '../src/browser/messages.ts';
+import type { Command, Event, Frame } from '../src/browser/messages.ts';
+import { Expander } from '../src/client/wire.ts';
 
-export type Of<T extends Event['type']> = Event & { type: T };
+/** An event as the browser sees it: frames come expanded. */
+export type Seen = Exclude<Event, { type: 'frame' }> | Frame;
+export type Of<T extends Seen['type']> = Seen & { type: T };
 
 /** A WebSocket connection to the game, as the browser client opens it. */
 export function connect(port: number, timeout = 14000) {
@@ -11,14 +14,17 @@ export function connect(port: number, timeout = 14000) {
   const ws = new WebSocket('ws://127.0.0.1:' + port + '/play', { origin });
   const incoming = on(ws, 'message', { signal: AbortSignal.timeout(timeout) });
   const send = (cmd: Command) => ws.send(JSON.stringify(cmd));
-  /** The next event of any type. */
-  async function next() {
+  const wire = new Expander();
+  /** The next event of any type, with frames expanded as the browser does. */
+  async function next(): Promise<Seen> {
     const n = await incoming.next();
     assert(!n.done);
-    return JSON.parse(String(n.value[0])) as Event;
+    const msg = JSON.parse(String(n.value[0])) as Event;
+    if (msg.type === 'field') wire.reset();
+    return msg.type === 'frame' ? wire.expand(msg) : msg;
   }
   /** Wait for an event of this type, failing on any error the server reports. */
-  async function read<T extends Event['type']>(type: T, match: (e: Of<T>) => boolean = () => true) {
+  async function read<T extends Seen['type']>(type: T, match: (e: Of<T>) => boolean = () => true) {
     for (;;) {
       const msg = await next();
       if (msg.type === type && match(msg as Of<T>)) return msg as Of<T>;

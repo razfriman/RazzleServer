@@ -14,6 +14,7 @@ import { Lobby, type Step } from './lobby.ts';
 import { Desk, type Spec } from './desk.ts';
 import { attachTip } from './tooltip.ts';
 import { Minimap } from './minimap.ts';
+import { Expander } from './wire.ts';
 import * as keyset from './keys.ts';
 import type { Binding, WinKey } from './keys.ts';
 
@@ -24,6 +25,8 @@ const dialog = document.querySelector('dialog')!,
 const game = el('game'),
   home = el('home'),
   scene = new Scene(el('world'));
+/** Expands the server's compact frames. */
+const wire = new Expander();
 const lobby = new Lobby(el<HTMLCanvasElement>('lobby'), el('stage'));
 const desk = new Desk(el('desk'));
 const keymap = new keyset.Keymap();
@@ -1349,6 +1352,7 @@ function receive(msg: Message) {
       game.hidden = false;
       lobby.stop();
       reset();
+      wire.reset();
       el('toast').textContent = '';
       // Entering from the roster plays the client's game-in chime.
       if (!field) sfx('Game/GameIn');
@@ -1367,8 +1371,9 @@ function receive(msg: Message) {
         say(touch ? 'Move right and hold Attack.' : 'Move right · X to attack · Z to loot');
       break;
     case 'frame': {
-      scene.update(msg);
-      const me = msg.players.find((p) => p.id === field?.self);
+      const frame = wire.expand(msg);
+      scene.update(frame);
+      const me = frame.players.find((p) => p.id === field?.self);
       if (me && (me.act === 'dead') !== dead) {
         dead = me.act === 'dead';
         if (dead) sfx('Game/Tombstone');

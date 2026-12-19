@@ -16,7 +16,7 @@ The server simulates the player's movement against the map's footholds 30 times 
 
 Writers start at 48 bytes by default. Pass a capacity hint for predictable larger responses. A response sent to everyone on a map is built once and shared, because readers never change it.
 
-Run `pnpm bench` repeatedly under the same Node version and machine load. The [benchmark](../test/bench.ts) reports median nanoseconds to read and write a short chat response, and how many bytes 20,000 of them keep alive. It then signs in 16 browser players on one map, has one walk back and forth, and reports how evenly another player's frames arrive (median and 95th-percentile gap, ideally about 33 ms) and how many bytes each player receives a second. Real network latency and rendering need separate measurement.
+Run `pnpm bench` repeatedly under the same Node version and machine load. The [benchmark](../test/bench.ts) reports median nanoseconds to read and write a short chat response, and how many bytes 20,000 of them keep alive. It then signs in 16 browser players on one map, has one walk back and forth, and reports how evenly another player's frames arrive (median and 95th-percentile gap, ideally about 33 ms) and how many bytes each player receives a second. Last, 24 players hunt on Henesys Hunting Ground I (about 40 monsters), walking, jumping and attacking for ten seconds; it reports how busy the event loop was (`huntEventLoopPercent`, which includes the players' own sockets in the same process) and the bytes each player receives a second. Real network latency and rendering need separate measurement.
 
 ## Channel and field ownership
 

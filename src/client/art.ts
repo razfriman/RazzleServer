@@ -16,17 +16,25 @@ export async function probe() {
   return available;
 }
 
-const images = new Map<string, HTMLImageElement>();
+// An image counts as ready once the browser has decoded it off the main
+// thread. Drawing one that is merely loaded decodes it there, mid-frame,
+// which stutters when new monsters or players come into view.
+const images = new Map<string, { img: HTMLImageElement; ready: boolean }>();
 const path = (src: string) => src.split('/').map(encodeURIComponent).join('/');
 export function image(src: string) {
-  let img = images.get(src);
-  if (!img) {
-    img = new Image();
-    img.decoding = 'async';
+  let entry = images.get(src);
+  if (!entry) {
+    const img = new Image();
+    const made = { img, ready: false };
     img.src = '/wz/png/' + path(src);
-    images.set(src, img);
+    img.decode().then(
+      () => (made.ready = true),
+      () => (made.ready = img.complete && img.naturalWidth > 0),
+    );
+    images.set(src, made);
+    entry = made;
   }
-  return img.complete && img.naturalWidth ? img : undefined;
+  return entry.ready ? entry.img : undefined;
 }
 
 // JSON documents keyed by URL: undefined while loading, null when missing.
