@@ -1,4 +1,6 @@
-# RazzleServer
+<h1 align="center">
+  <img src="docs/brand/razzle-logo.png" alt="RazzleServer" width="430">
+</h1>
 
 A TypeScript server targeting MapleStory v40b. Node.js 24 runs the source directly. Login, channels, the shop listener, NPC scripts and SQLite storage run in one process.
 
