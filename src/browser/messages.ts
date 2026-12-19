@@ -2,6 +2,8 @@ import type { journal } from '../game/quests.ts';
 import type { Bonus } from '../game/data.ts';
 import { z } from 'zod';
 import { settingKeys, type SettingsView } from '../server/settings.ts';
+import { moderationOps, type online } from '../game/moderation.ts';
+import type { AuditEntry, ReportEntry } from '../server/store.ts';
 
 export const creationKeys = [
   'Faces',
@@ -117,6 +119,15 @@ export const command = z.discriminatedUnion('type', [
     amount: z.int().min(-2147483647).max(2147483647).optional(),
   }),
   z.object({ type: z.literal('roster') }),
+  // Administrators moderate: list returns players online, open reports and the audit log.
+  z.object({
+    type: z.literal('mod'),
+    op: z.enum([...moderationOps, 'list']),
+    name: z.string().trim().min(1).max(12).optional(),
+    minutes: z.int().min(0).max(5256000).optional(),
+    text: z.string().trim().max(180).optional(),
+    id: id.optional(),
+  }),
   // Party, buddies and trading: a player is named by id when known, else by name.
   z.object({
     type: z.literal('party'),
@@ -308,6 +319,13 @@ export type Event =
   | { type: 'ticker'; text: string }
   /** The quest log, sent when it changes. Marks are keyed by NPC template. */
   | ({ type: 'quests' } & Journal)
+  | { type: 'kicked' | 'broadcast'; text: string }
+  | {
+      type: 'moderation';
+      players: ReturnType<typeof online>;
+      reports: ReportEntry[];
+      audit: AuditEntry[];
+    }
   | Community;
 export interface Member {
   id: number;

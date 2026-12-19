@@ -24,6 +24,7 @@ import type { Merchant } from './merchant.ts';
 import type { Trade } from './trade.ts';
 
 import { canLearn, advance } from './jobs.ts';
+import { moderationCommand, moderationCommands } from './moderation.ts';
 import { Buffs } from './buffs.ts';
 
 interface Dependencies {
@@ -35,10 +36,17 @@ interface Dependencies {
   send: (packet: Writer) => void;
   announce?: (packet: Writer) => void;
   lookup: (name: string) => Player | undefined;
+  /** End this player's session with a message, for administrators' kicks and bans. */
+  kick?: (text: string) => void;
+  /** Until when the account may not chat (epoch ms). */
+  muted?: number;
 }
 export class Player {
   readonly companions = new Companions(this);
   silencedUntil = 0;
+  /** Chat is blocked until this time (epoch ms) when an administrator mutes the account. */
+  mutedUntil = 0;
+  readonly kick: (text: string) => void;
   blindUntil = 0;
   poisonUntil = 0;
   readonly buffs = new Buffs(this);
@@ -85,6 +93,8 @@ export class Player {
     this.lookup = d.lookup;
     this.send = d.send;
     this.admin = d.admin;
+    this.kick = d.kick ?? (() => undefined);
+    this.mutedUntil = d.muted ?? 0;
     this.vault = d.store.vault(this.c);
     const f = d.channel.field(this.c.map);
     if (!f) throw Error('Missing saved map');
@@ -326,6 +336,7 @@ export class Player {
         'Usage: ' + this.config.CommandIndicator + 'set ' + Object.keys(aliases).join('|') + ' <value>',
       );
     const result = live.set(world, key, LiveSettings.parse(key, args.slice(1).join(' ')));
+    if (result.ok) this.store.audit(this.c.name, 'setting', `${key} = ${args.slice(1).join(' ')}`);
     if (!result.told) this.notice(result.text);
     if (result.warning) this.notice(result.warning);
   }
@@ -333,6 +344,8 @@ export class Player {
     if (!text.trim() || !this.ready('chat', 250)) return;
     const prefix = this.config.CommandIndicator;
     if (!text.startsWith(prefix)) {
+      const left = this.mutedUntil - Date.now();
+      if (left > 0) return this.notice(`You are muted for ${Math.ceil(left / 60000)} more minutes.`);
       this.field.broadcast(
         new Writer(Out.RemotePlayerChat).i32(this.c.id).bool(this.admin).string(text).bool(true),
       );
@@ -349,6 +362,8 @@ export class Player {
     if (cmd === 'quests') return showQuests(this);
     if (cmd === 'rates' || ((cmd === 'settings' || cmd === 'set') && this.admin))
       return this.settingsCommand(cmd, text.slice(1).split(/\s+/).slice(1));
+    if (this.admin && moderationCommands.includes(cmd ?? ''))
+      return moderationCommand(this, cmd!, text.slice(1).split(/\s+/).slice(1));
     if (cmd === 'coconut' && this.admin) return this.field.event.start(this);
     if (cmd === 'reset' && this.admin) return this.field.event.stop(false);
     if (cmd === 'leave' && this.instance) return this.instance.cancel();
@@ -364,6 +379,12 @@ export class Player {
       const quantity = Number(count ?? 1);
       if (quantity > 1000 || !this.give(Number(arg), quantity))
         this.notice('Invalid item, quantity, or inventory space.');
+      else
+        this.store.audit(
+          this.c.name,
+          'item',
+          `${quantity} × ${this.data.names.Items[Number(arg)] ?? arg}`,
+        );
     } else if (cmd === 'map' && this.admin && this.data.maps.has(Number(arg))) this.warp(Number(arg));
     else {
       this.notice(

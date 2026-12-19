@@ -14,6 +14,7 @@ import type { ClientAssets } from '../wz/assets.ts';
 import { Herd, gait, act as mobAct } from './mobs.ts';
 import { AdminTools } from './admin.ts';
 import { damageMob } from '../game/combat.ts';
+import { moderate, online } from '../game/moderation.ts';
 
 export function appearance(c: Character) {
   return [30020, 31040].includes(c.hair) ? 1 : [30000, 31050].includes(c.hair) ? 2 : 0;
@@ -170,6 +171,8 @@ export class Adventure {
       case Out.Notice: {
         const kind = r.u8();
         if (kind === 5) this.notice(r.string(4096));
+        // World notices from administrators.
+        else if (kind === 0 || kind === 1) this.send({ type: 'broadcast', text: r.string(4096) });
         else if (kind === 4) this.send({ type: 'ticker', text: r.u8() ? r.string(4096) : '' });
         break;
       }
@@ -812,6 +815,7 @@ export class Adventure {
         if (!p.admin || !live) return this.notice('Only administrators can do that.');
         if (msg.key && msg.value !== undefined) {
           const result = live.set(p.channel.world, msg.key, msg.value);
+          if (result.ok) p.store.audit(p.c.name, 'setting', `${msg.key} = ${String(msg.value)}`);
           if (!result.told) this.notice(result.text);
           if (result.warning) this.notice(result.warning);
         }
@@ -833,6 +837,16 @@ export class Adventure {
         const n = Math.min(msg.quantity ?? item.quantity, item.quantity);
         this.packet(In.NpcShop, new Writer().u8(1).i16(item.slot).i32(item.id).i16(n));
         return;
+      }
+      case 'mod': {
+        if (!p.admin) return this.notice('Only administrators can do that.');
+        if (msg.op !== 'list') this.notice(moderate(p, msg.op, msg));
+        return this.send({
+          type: 'moderation',
+          players: online(p),
+          reports: p.store.reports(),
+          audit: p.store.auditLog(),
+        });
       }
       case 'party':
         return this.party(msg);

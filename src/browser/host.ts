@@ -88,6 +88,14 @@ class BrowserSession {
       register && this.runtime.config.EnableAutoRegister,
     );
     if (this.socket.readyState !== WebSocket.OPEN) return;
+    if (account === 3) {
+      const ban = this.runtime.store.banned(name);
+      const until =
+        !ban || ban.until === Infinity
+          ? ''
+          : ' until ' + new Date(ban.until).toUTCString().slice(5, 22) + ' UTC';
+      return this.error('This account is banned' + until + (ban?.reason ? ': ' + ban.reason : '.'));
+    }
     if (typeof account === 'number')
       return this.error(
         account === 7 ? 'Server busy. Try again shortly.' : 'Check your account name and password.',
@@ -187,6 +195,11 @@ class BrowserSession {
       channel,
       character,
       admin: !!account.admin,
+      muted: account.muted,
+      kick: (text) => {
+        this.send({ type: 'kicked', text });
+        this.socket.close(1008, 'Disconnected by an administrator');
+      },
       send: (packet) => this.game?.receive(packet),
       announce: (packet) => {
         for (const ch of worldChannels) for (const other of ch.online.values()) other.send(packet);

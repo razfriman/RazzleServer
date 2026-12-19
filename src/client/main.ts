@@ -1389,6 +1389,18 @@ function receive(msg: Message) {
       adminState.settings = msg;
       refreshWindows('admin');
       break;
+    case 'moderation':
+      adminState.mod = msg;
+      refreshWindows('admin');
+      break;
+    case 'kicked':
+      kicked = msg.text;
+      break;
+    case 'broadcast':
+      log('Notice: ' + msg.text);
+      announce(msg.text);
+      sfx('UI/DlgNotice');
+      break;
     case 'ticker':
       ticker(msg.text);
       break;
@@ -1421,7 +1433,7 @@ socket.onclose = () => {
   scene.stop();
   panel('Disconnected', 'offline', false);
   content.append(
-    node('p', 'Reconnect to return to your adventure.'),
+    node('p', kicked ?? 'Reconnect to return to your adventure.'),
     button('Reconnect', () => location.reload(), 'gold'),
   );
 };
@@ -2255,7 +2267,7 @@ function swapWindow(s: Stats) {
 // ---- Admin window -------------------------------------------------------------
 // Administrators search the game data and act on it: spawn monsters, give
 // items, warp, set job, level, stats and skills, and switch behaviours.
-type AdminTab = 'spawn' | 'items' | 'warp' | 'character' | 'behaviour' | 'server';
+type AdminTab = 'spawn' | 'items' | 'warp' | 'character' | 'behaviour' | 'server' | 'players' | 'log';
 type Settings = Extract<Message, { type: 'settings' }>;
 type Found = Extract<Message, { type: 'search' }>['results'][number];
 const adminState: {
@@ -2265,7 +2277,21 @@ const adminState: {
   picked: Record<string, Found | undefined>;
   count: number;
   settings?: Settings;
-} = { tab: 'spawn', query: {}, results: {}, picked: {}, count: 1 };
+  mod?: Moderation;
+  muteFor: number;
+  banFor: number;
+  reason: string;
+} = {
+  tab: 'spawn',
+  query: {},
+  results: {},
+  picked: {},
+  count: 1,
+  muteFor: 10,
+  banFor: 1440,
+  reason: '',
+};
+type Moderation = Extract<Message, { type: 'moderation' }>;
 let adminList: HTMLElement | undefined,
   searchTimer = 0;
 const tabKind: Partial<Record<AdminTab, 'mob' | 'item' | 'map' | 'skill'>> = {
@@ -2334,6 +2360,8 @@ function adminWindow(s: Stats) {
     ['character', 'Character'],
     ['behaviour', 'Behaviour'],
     ['server', 'Server'],
+    ['players', 'Players'],
+    ['log', 'Log'],
   ];
   for (const [t, name] of names) {
     const b = button(name, () => {
@@ -2472,6 +2500,8 @@ function adminWindow(s: Stats) {
     if (!s.skills.length) list.append(node('p', 'This job has no skills.', 'hint'));
     body.append(node('h3', 'Skills'), list);
   } else if (tab === 'server') body.append(...serverTab());
+  else if (tab === 'players') body.append(...playersTab());
+  else if (tab === 'log') body.append(...logTab());
   else {
     for (const [key, name, about] of [
       ['autoLoot', 'Auto-loot', 'Pick up drops within reach as they land.'],
@@ -2491,6 +2521,184 @@ function adminWindow(s: Stats) {
   }
   w.append(tabs, body);
   return w;
+}
+
+// The Players and Log tabs: moderate who is online, announce to the world,
+// work through player reports and read what administrators have done.
+function mod(
+  op: Extract<Command, { type: 'mod' }>['op'],
+  rest: Omit<Extract<Command, { type: 'mod' }>, 'type' | 'op'> = {},
+) {
+  send({ type: 'mod', op, ...rest });
+}
+const lengths: [number, string][] = [
+  [10, '10 minutes'],
+  [60, '1 hour'],
+  [1440, '1 day'],
+  [10080, '7 days'],
+  [43200, '30 days'],
+  [0, 'Forever'],
+];
+function lengthPick(value: number, label: string, onChange: (n: number) => void, forever = true) {
+  const sel = node('select');
+  sel.setAttribute('aria-label', label);
+  for (const [n, text] of lengths) {
+    if (!n && !forever) continue;
+    const o = node('option', text);
+    o.value = String(n);
+    o.selected = n === value;
+    sel.append(o);
+  }
+  sel.onchange = () => onChange(Number(sel.value));
+  return sel;
+}
+const lengthName = (n: number) => lengths.find(([m]) => m === n)?.[1].toLowerCase() ?? n + ' minutes';
+function playersTab(): HTMLElement[] {
+  const m = adminState.mod;
+  if (!m) {
+    mod('list');
+    return [node('p', 'Loading players…', 'hint')];
+  }
+  const out: HTMLElement[] = [];
+  // Announce to everyone in the world.
+  const shout = node('form', '', 'line act');
+  const text = node('input');
+  text.placeholder = 'Announce to everyone in the world';
+  text.maxLength = 180;
+  text.setAttribute('aria-label', 'Announcement');
+  shout.append(
+    text,
+    clientButton('Announce', () => shout.requestSubmit(), 'orange'),
+  );
+  shout.onsubmit = (e) => {
+    e.preventDefault();
+    if (text.value.trim()) mod('broadcast', { text: text.value.trim() });
+    text.value = '';
+  };
+  const opts = node('div', '', 'line mod-opts');
+  const reason = node('input');
+  reason.placeholder = 'Ban reason (shown to them)';
+  reason.maxLength = 120;
+  reason.value = adminState.reason;
+  reason.oninput = () => (adminState.reason = reason.value);
+  opts.append(
+    node('span', 'Mute', 'hint'),
+    lengthPick(adminState.muteFor, 'Mute length', (n) => (adminState.muteFor = n), false),
+    node('span', 'Ban', 'hint'),
+    lengthPick(adminState.banFor, 'Ban length', (n) => (adminState.banFor = n)),
+  );
+  out.push(shout, opts, reason);
+  const ban = (name: string) => {
+    if (
+      confirm(`Ban ${name} ${adminState.banFor ? 'for ' + lengthName(adminState.banFor) : 'for good'}?`)
+    )
+      mod('ban', { name, minutes: adminState.banFor, text: adminState.reason });
+  };
+  const list = node('div', '', 'mod-list');
+  list.dataset.scroll = 'mod-players';
+  const self = field?.self;
+  for (const p of m.players) {
+    const r = node('div', '', 'mod-row');
+    const head = node('div', '', 'who');
+    const name = node('b', p.name);
+    if (p.admin) name.append(node('span', 'Admin', 'tag'));
+    if (p.muted) name.append(node('span', 'Muted', 'tag muted'));
+    head.append(name, node('small', `Lv. ${p.level} ${jobName(p.job)} · ${p.map} · Ch. ${p.channel}`));
+    const acts = node('div', '', 'acts');
+    if (p.id !== self) {
+      acts.append(
+        button('Go to', () => mod('goto', { name: p.name }), 'chip'),
+        button('Bring', () => mod('summon', { name: p.name }), 'chip'),
+        p.muted
+          ? button('Unmute', () => mod('unmute', { name: p.name }), 'chip')
+          : button('Mute', () => mod('mute', { name: p.name, minutes: adminState.muteFor }), 'chip'),
+        button('Kick', () => mod('kick', { name: p.name }), 'chip warn'),
+        button('Ban', () => ban(p.name), 'chip danger'),
+      );
+    } else acts.append(node('small', 'You', 'hint'));
+    r.append(head, acts);
+    list.append(r);
+  }
+  // Anyone by name, online or not: lift bans and mutes, or ban an absent player.
+  const byName = node('form', '', 'line act');
+  const who = node('input');
+  who.placeholder = 'Any character by name';
+  who.maxLength = 12;
+  who.setAttribute('aria-label', 'Character name');
+  byName.onsubmit = (e) => e.preventDefault();
+  const named = (fn: (name: string) => void) => () => who.value.trim() && fn(who.value.trim());
+  byName.append(
+    who,
+    button(
+      'Unban',
+      named((name) => mod('unban', { name })),
+      'chip',
+    ),
+    button(
+      'Unmute',
+      named((name) => mod('unmute', { name })),
+      'chip',
+    ),
+    button('Ban', named(ban), 'chip danger'),
+  );
+  const refresh = clientButton('Refresh', () => mod('list'), 'blue');
+  out.push(node('h3', `Online · ${m.players.length}`), list, node('h3', 'By name'), byName, refresh);
+  return out;
+}
+const ago = (at: number) => {
+  const s = Math.max(0, Math.round((Date.now() - at) / 1000));
+  return s < 60
+    ? 'just now'
+    : s < 3600
+      ? Math.floor(s / 60) + 'm ago'
+      : s < 86400
+        ? Math.floor(s / 3600) + 'h ago'
+        : Math.floor(s / 86400) + 'd ago';
+};
+const reportTypes = ['Other', 'Hacking', 'Abuse', 'Scamming', 'Botting'];
+function logTab(): HTMLElement[] {
+  const m = adminState.mod;
+  if (!m) {
+    mod('list');
+    return [node('p', 'Loading the log…', 'hint')];
+  }
+  const reports = node('div', '', 'mod-list');
+  for (const r of m.reports) {
+    const card = node('div', '', 'report');
+    const head = node('div', '', 'who');
+    head.append(
+      node('b', `${r.author ?? '?'} reported ${r.target ?? '?'}`),
+      node('small', `${reportTypes[r.type] ?? 'Report'} · ${ago(r.at)}`),
+    );
+    card.append(
+      head,
+      node('p', r.description || 'No details.'),
+      button('Resolve', () => mod('resolve', { id: r.id }), 'chip'),
+    );
+    reports.append(card);
+  }
+  if (!m.reports.length) reports.append(node('p', 'No open reports.', 'hint'));
+  const audit = node('div', '', 'audit');
+  audit.dataset.scroll = 'mod-audit';
+  for (const a of m.audit) {
+    const row = node('div', '', 'entry');
+    row.title = new Date(a.at).toLocaleString();
+    row.append(
+      node('small', ago(a.at)),
+      node('b', a.actor),
+      node('span', a.action, 'act'),
+      node('span', a.detail, 'detail'),
+    );
+    audit.append(row);
+  }
+  if (!m.audit.length) audit.append(node('p', 'Nothing yet.', 'hint'));
+  return [
+    node('h3', `Reports · ${m.reports.length}`),
+    reports,
+    node('h3', 'Administrator actions'),
+    audit,
+    clientButton('Refresh', () => mod('list'), 'blue'),
+  ];
 }
 
 // The Server tab: live world rates, the ticker and server rules.
@@ -2600,6 +2808,20 @@ function serverTab(): HTMLElement[] {
   ];
 }
 // The world's scrolling ticker across the top of the screen.
+/** Why the server ended the session, shown when the connection closes. */
+let kicked: string | undefined;
+/** An administrator's announcement across the top of the screen for a while. */
+let announceTimer = 0;
+function announce(text: string) {
+  const box = el('announce');
+  box.textContent = text;
+  box.hidden = false;
+  box.classList.remove('show');
+  void box.offsetWidth;
+  box.classList.add('show');
+  clearTimeout(announceTimer);
+  announceTimer = window.setTimeout(() => (box.hidden = true), 9000);
+}
 function ticker(text: string) {
   const bar = el('ticker');
   bar.hidden = !text;

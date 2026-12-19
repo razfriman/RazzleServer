@@ -10,8 +10,37 @@ export interface Account {
   name: string;
   gender: number;
   admin: number;
+  /** Until when, in epoch milliseconds, the account may not chat. */
+  muted: number;
 }
-type Credentials = Account & { salt: Uint8Array; digest: Uint8Array };
+/** Why an account may not sign in, and until when (epoch ms; Infinity for good). */
+export interface Banned {
+  until: number;
+  reason: string;
+}
+export interface AuditEntry {
+  id: number;
+  at: number;
+  actor: string;
+  action: string;
+  detail: string;
+}
+export interface ReportEntry {
+  id: number;
+  at: number;
+  author: string;
+  target: string;
+  type: number;
+  description: string;
+}
+/** Bans with no end are stored as this many milliseconds. */
+const forever = 8.64e15;
+type Credentials = Account & {
+  salt: Uint8Array;
+  digest: Uint8Array;
+  banned: number;
+  ban_reason: string;
+};
 function hash(password: string, salt: Uint8Array) {
   return new Promise<Buffer>((resolve, reject) =>
     scrypt(password, salt, 64, (err, key) => (err ? reject(err) : resolve(key))),
@@ -25,7 +54,7 @@ export class Store {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
     this.db = new DatabaseSync(path);
     const version = Number(this.db.prepare('PRAGMA user_version').get()?.user_version);
-    if (version > 2) {
+    if (version > 3) {
       this.db.close();
       throw Error('Database schema is newer than this server');
     }
@@ -67,9 +96,72 @@ export class Store {
     CREATE TABLE IF NOT EXISTS wallets(
      account INTEGER NOT NULL REFERENCES accounts(id), world INTEGER NOT NULL,state TEXT NOT NULL,PRIMARY KEY(account,world)
     ) STRICT;
-    PRAGMA user_version=2;
+    CREATE TABLE IF NOT EXISTS audit(
+     id INTEGER PRIMARY KEY, at INTEGER NOT NULL, actor TEXT NOT NULL,
+     action TEXT NOT NULL, detail TEXT NOT NULL
+    ) STRICT;
     COMMIT;
     `);
+    // Version 3 adds bans, mutes and resolved reports to older databases.
+    const has = (table: string, column: string) =>
+      (this.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).some(
+        (c) => c.name === column,
+      );
+    for (const [table, column, type] of [
+      ['accounts', 'banned', 'INTEGER NOT NULL DEFAULT 0'],
+      ['accounts', 'ban_reason', "TEXT NOT NULL DEFAULT ''"],
+      ['accounts', 'muted', 'INTEGER NOT NULL DEFAULT 0'],
+      ['reports', 'resolved', 'INTEGER NOT NULL DEFAULT 0'],
+    ] as const)
+      if (!has(table, column)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+    this.db.exec('PRAGMA user_version=3');
+  }
+  /** Record an administrator's action. */
+  audit(actor: string, action: string, detail: string) {
+    this.db
+      .prepare('INSERT INTO audit(at,actor,action,detail) VALUES(?,?,?,?)')
+      .run(Date.now(), actor, action, detail.slice(0, 300));
+  }
+  auditLog(limit = 60) {
+    return this.db
+      .prepare('SELECT id,at,actor,action,detail FROM audit ORDER BY id DESC LIMIT ?')
+      .all(limit) as unknown as AuditEntry[];
+  }
+  /** The account behind a character name in a world. */
+  owner(world: number, name: string) {
+    return this.db
+      .prepare(
+        'SELECT a.id,a.name,c.name AS character FROM characters c JOIN accounts a ON a.id=c.account WHERE c.world=? AND c.name=?',
+      )
+      .get(world, name) as { id: number; name: string; character: string } | undefined;
+  }
+  /** Why and until when an account is banned, if it is. */
+  banned(name: string): Banned | undefined {
+    const row = this.db.prepare('SELECT banned,ban_reason FROM accounts WHERE name=?').get(name) as
+      { banned: number; ban_reason: string } | undefined;
+    if (!row || row.banned <= Date.now()) return;
+    return { until: row.banned >= forever ? Infinity : row.banned, reason: row.ban_reason };
+  }
+  /** Ban an account until a time (epoch ms), or lift the ban with 0. */
+  ban(account: number, until: number, reason = '') {
+    return !!this.db
+      .prepare('UPDATE accounts SET banned=?,ban_reason=? WHERE id=?')
+      .run(Math.min(until, forever), reason.slice(0, 120), account).changes;
+  }
+  mute(account: number, until: number) {
+    return !!this.db.prepare('UPDATE accounts SET muted=? WHERE id=?').run(until, account).changes;
+  }
+  reports(limit = 40) {
+    return this.db
+      .prepare(
+        `SELECT r.id,r.created*1000 AS at,a.name AS author,t.name AS target,r.type,r.description
+         FROM reports r LEFT JOIN characters a ON a.id=r.author LEFT JOIN characters t ON t.id=r.target
+         WHERE r.resolved=0 ORDER BY r.id DESC LIMIT ?`,
+      )
+      .all(limit) as unknown as ReportEntry[];
+  }
+  resolve(report: number) {
+    return !!this.db.prepare('UPDATE reports SET resolved=1 WHERE id=?').run(report).changes;
   }
   wallet(world: number, account: number): Wallet {
     const row = this.db
@@ -148,7 +240,7 @@ export class Store {
       throw e;
     }
   }
-  async login(name: string, password: string, register: boolean): Promise<Account | 4 | 5 | 7> {
+  async login(name: string, password: string, register: boolean): Promise<Account | 3 | 4 | 5 | 7> {
     if (!/^[a-z0-9_]{3,16}$/i.test(name) || !password) return 5;
     if (this.pending >= 16) return 7;
     this.pending++;
@@ -160,14 +252,15 @@ export class Store {
       const digest = await hash(password, salt);
       if (record) {
         if (!timingSafeEqual(digest, record.digest)) return 4;
-        const { id, gender, admin } = record;
-        return { id, name: record.name, gender, admin };
+        const { id, gender, admin, banned, muted } = record;
+        if (banned > Date.now()) return 3;
+        return { id, name: record.name, gender, admin, muted };
       }
       const result = this.db
         .prepare('INSERT INTO accounts(name,salt,digest) VALUES(?,?,?) ON CONFLICT DO NOTHING')
         .run(name, salt, digest);
       if (!result.changes) return 7;
-      return { id: Number(result.lastInsertRowid), name, gender: 0, admin: 0 };
+      return { id: Number(result.lastInsertRowid), name, gender: 0, admin: 0, muted: 0 };
     } finally {
       this.pending--;
     }

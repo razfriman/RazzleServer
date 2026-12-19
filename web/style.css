@@ -3297,7 +3297,8 @@ body.binding .cap:not(.fixed) {
   text-shadow: none;
   transform: none;
 }
-.w-admin .tabs [aria-selected='true'] {
+.w-admin .tabs button[aria-selected='true'],
+.w-admin .tabs button[aria-selected='true']:hover {
   border-color: #a4480a;
   background: linear-gradient(#ffb357, #f0811c);
   color: #fff;
@@ -4495,4 +4496,214 @@ body.binding .cap:not(.fixed) {
   font:
     700 13px Nunito,
     sans-serif;
+}
+
+/* Admin Players and Log tabs. Eight tabs sit in two rows. */
+.w-admin .tabs {
+  grid-template-columns: repeat(4, 1fr);
+}
+.w-admin .mod-opts {
+  flex-wrap: nowrap;
+}
+.w-admin .mod-opts select {
+  flex: 1;
+  min-width: 0;
+}
+.w-admin .body > input {
+  width: 100%;
+  height: 30px;
+  margin: 4px 0 2px;
+  padding: 0 10px;
+  border: 1px solid #9fb0c8;
+  border-radius: 7px;
+  font:
+    700 12.5px Nunito,
+    sans-serif;
+}
+.w-admin .mod-list {
+  display: grid;
+  gap: 5px;
+}
+.w-admin .mod-row,
+.w-admin .report {
+  display: grid;
+  gap: 5px;
+  padding: 7px 9px;
+  border: 1px solid #c3cfdf;
+  border-radius: 8px;
+  background: #fff;
+}
+.w-admin .who {
+  display: grid;
+  gap: 1px;
+}
+.w-admin .who b {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #101a33;
+  font-size: 13px;
+}
+.w-admin .who small {
+  color: #59647a;
+  font-size: 11px;
+  font-weight: 700;
+}
+.w-admin .who .tag {
+  padding: 1px 6px;
+  border-radius: 8px;
+  background: linear-gradient(#ffd16a, #f0a419);
+  color: #5a2e00;
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.w-admin .who .tag.muted {
+  background: #e3e8ef;
+  color: #59647a;
+}
+.w-admin .acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.w-admin .acts .chip,
+.w-admin .line .chip,
+.w-admin .report .chip {
+  min-height: 24px;
+  padding: 0 9px;
+  border: 1px solid #9fb0c8;
+  border-radius: 12px;
+  background: linear-gradient(#fff, #e9eef5);
+  box-shadow: none;
+  color: #22304a;
+  font:
+    800 11px/1 Nunito,
+    sans-serif;
+  text-shadow: none;
+  transform: none;
+}
+.w-admin .acts .chip:hover,
+.w-admin .line .chip:hover,
+.w-admin .report .chip:hover {
+  border-color: #5a7fb0;
+  background: #fff;
+}
+.w-admin .chip.warn {
+  border-color: #e0a64a;
+  color: #8a4b00;
+}
+.w-admin .chip.danger {
+  border-color: #e5484d;
+  background: linear-gradient(#fff5f5, #ffe3e3);
+  color: #b3261e;
+}
+.w-admin .report {
+  border-left: 4px solid #e5484d;
+}
+.w-admin .report p {
+  margin: 0;
+  color: #2b3850;
+  font-size: 12px;
+  font-weight: 700;
+}
+.w-admin .report .chip {
+  justify-self: start;
+}
+.w-admin .audit {
+  display: grid;
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid #c3cfdf;
+  border-radius: 8px;
+  background: #fff;
+}
+.w-admin .audit .entry {
+  display: grid;
+  grid-template-columns: 52px auto auto 1fr;
+  align-items: baseline;
+  gap: 6px;
+  padding: 5px 8px;
+  border-bottom: 1px solid #eef2f7;
+  font-size: 11.5px;
+}
+.w-admin .audit .entry small {
+  color: #8592a6;
+  font-weight: 700;
+}
+.w-admin .audit .entry .act {
+  padding: 0 6px;
+  border-radius: 7px;
+  background: #e3ecf8;
+  color: #3a5a8a;
+  font-size: 10px;
+  font-weight: 900;
+  text-transform: uppercase;
+}
+.w-admin .audit .entry .detail {
+  overflow: hidden;
+  color: #2b3850;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.w-admin .body > .cb {
+  margin-top: 8px;
+}
+
+/* An administrator's announcement: a gold banner across the top for a while. */
+#announce {
+  position: absolute;
+  z-index: 13;
+  pointer-events: none;
+  left: 50%;
+  top: calc(64px * var(--ui, 1));
+  max-width: min(640px, 70vw);
+  padding: 10px 22px;
+  translate: -50% 0;
+  border: 1px solid #8a5a00;
+  border-radius: 12px;
+  background: linear-gradient(#ffe08a, #f5b52e);
+  box-shadow: 0 8px 24px #0007;
+  color: #3d2400;
+  font:
+    900 calc(16px * var(--ui, 1)) / 1.3 Nunito,
+    sans-serif;
+  text-align: center;
+}
+#announce[hidden] {
+  display: none;
+}
+#announce.show {
+  animation: announce 9s ease both;
+}
+@keyframes announce {
+  0% {
+    opacity: 0;
+    translate: -50% -10px;
+  }
+  4%,
+  90% {
+    opacity: 1;
+    translate: -50% 0;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+/* The announcement and by-name rows: the text box takes the space. */
+.w-admin form.line.act input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.w-admin form.line.act .cb:first-of-type {
+  flex: none;
+  min-width: 104px;
+}
+.w-admin .body > .cb {
+  display: block;
+  width: auto;
+  margin-left: auto;
+  padding: 0 20px;
 }

@@ -31,6 +31,7 @@ export class AdminTools {
       { c, data } = p;
     if (!p.admin) return this.notice('Only administrators can do that.');
     const value = msg.value ?? 0;
+    if (msg.op !== 'search') this.record(msg);
     switch (msg.op) {
       case 'search':
         return this.send({
@@ -133,6 +134,40 @@ export class AdminTools {
         return;
       }
     }
+  }
+  /** Write the action to the audit log in words. */
+  private record(msg: AdminCommand) {
+    const { data, store, c } = this.p;
+    const id = msg.id ?? 0,
+      n = msg.value ?? 0;
+    const name =
+      msg.op === 'spawn'
+        ? data.names.Mobs[id]
+        : msg.op === 'item'
+          ? data.names.Items[id]
+          : msg.op === 'warp'
+            ? data.names.Maps[id]
+            : msg.op === 'skill'
+              ? data.names.Skills[id]
+              : undefined;
+    const detail =
+      msg.op === 'flag'
+        ? `${msg.key} ${msg.on ? 'on' : 'off'}`
+        : msg.op === 'job'
+          ? (jobList().find((j) => j.id === id)?.name ?? String(id))
+          : msg.op === 'level'
+            ? 'to ' + n
+            : msg.op === 'meso'
+              ? n.toLocaleString() + ' mesos'
+              : msg.op === 'stat'
+                ? `${msg.key} = ${n}`
+                : [
+                    name ?? (msg.id !== undefined ? String(id) : ''),
+                    msg.value !== undefined ? '× ' + n : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ');
+    store.audit(c.name, msg.op, detail);
   }
   private setSkill(id: number, level: number, max: number) {
     const { c } = this.p;
