@@ -363,6 +363,12 @@ function item(id: number, node: Props): Json {
     out.Weather = weather;
     out.WeatherFloat = num(info, 'floatType') || undefined;
   }
+  // Pet food: how much it fills, and which pets eat it.
+  if (kind === 212) {
+    out.PetFood = num(spec, 'inc');
+    const pets = [...spec.entries()].filter(([k]) => /^\d+$/.test(k)).map(([, v]) => Number(v));
+    if (pets.length) out.PetFoodFor = pets;
+  }
   for (const [from, to] of consumeStats) out[to] = num(spec, from) ?? undefined;
   if (out.CMoveTo === undefined && kind === 203) out.CMoveTo = num(spec, 'moveTo');
   // The ailments a potion cures, as the server's bit flags.
@@ -406,6 +412,8 @@ function items(a: WzSource) {
       MaxPerStack: 1,
       Summons: [],
       SalePrice: num(info, 'price'),
+      // Fullness lost a minute while out.
+      PetHunger: num(info, 'hungry'),
     });
   }
   return out;

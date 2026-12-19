@@ -824,6 +824,11 @@ function clientButton(label: string, click: () => void, tone = 'orange') {
   return button(label, click, 'cb ' + tone);
 }
 type Item = Stats['items'][number];
+/** Closeness a pet needs to reach each level after the first. */
+const petCloseness = [
+  0, 1, 3, 6, 14, 31, 60, 108, 181, 287, 434, 632, 891, 1224, 1642, 2161, 2793, 3557, 4467, 5542, 6801,
+  8263, 9950, 11882, 14084, 16578, 19391, 22547, 26074, 30000,
+];
 const tabNames = ['Equip', 'Use', 'Setup', 'Etc', 'Cash'];
 const tabOf = (item: Item) => Math.floor(item.id / 1000000);
 // The info bar under the item grid names the slot under the pointer or focus.
@@ -839,15 +844,32 @@ function describe(item: Item | undefined, label = '') {
   const icon = node('span', '', 'icon');
   iconOf(item.id, icon);
   const text = node('div');
-  text.append(node('b', item.name));
+  text.append(
+    node('b', item.pet && item.pet.name !== item.name ? `${item.pet.name} · ${item.name}` : item.name),
+  );
+  if (item.pet) {
+    const { level, closeness, fullness } = item.pet;
+    const next = petCloseness[level];
+    text.append(
+      node(
+        'small',
+        `Level ${level} · Closeness ${closeness}${next ? ' / ' + next : ''} · Fullness ${fullness}%`,
+        fullness <= 30 ? 'hungry' : '',
+      ),
+    );
+  }
   const how =
     item.slot < 0
       ? 'Equipped'
-      : item.usable
-        ? tabOf(item) === 1
-          ? 'Double-click to equip'
-          : 'Double-click to use'
-        : '';
+      : item.pet
+        ? item.pet.out
+          ? 'Double-click to send back'
+          : 'Double-click to call'
+        : item.usable
+          ? tabOf(item) === 1
+            ? 'Double-click to equip'
+            : 'Double-click to use'
+          : '';
   const drop = item.slot > 0 && tabOf(item) !== 5 ? 'Drag out to drop' : '';
   const bound = boundKeys({ t: 'item', id: item.id });
   text.append(
@@ -891,6 +913,7 @@ function cell(item: Item | undefined, index: number, label = '') {
   attachTip(b, item, () => stats, iconOf);
   iconOf(item.id, b);
   if (item.quantity > 1) b.append(node('span', String(item.quantity), 'qty'));
+  if (item.pet?.out) b.classList.add('out');
   if (tabOf(item) === 2 && item.slot > 0) {
     carry(b, { t: 'item', id: item.id, name: item.name });
     const keys = boundKeys({ t: 'item', id: item.id });
@@ -1517,6 +1540,9 @@ function receive(msg: Message) {
       break;
     case 'reactors':
       scene.setReactors(msg.list);
+      break;
+    case 'summonHit':
+      scene.pop(String(msg.damage), '#ffce49', msg.at);
       break;
     case 'strike':
       scene.strike(msg.id, msg.skill);

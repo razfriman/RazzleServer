@@ -6,25 +6,32 @@ import type { Frame, FrameWire } from '../browser/messages.ts';
 /** Action codes in a wire frame: the index into these lists. The server encodes with them too. */
 export const playerActs = ['stand', 'jump', 'ladder', 'rope', 'prone', 'dead'] as const;
 export const mobActs = ['stand', 'move', 'jump', 'hit'] as const;
+export const petActs = ['stand0', 'move', 'jump', 'hang', 'rest0'] as const;
+export const summonActs = ['stand', 'fly', 'attack1', 'summoned'] as const;
+const companionKinds = ['pet', 'summon', 'door'] as const;
 
 type PlayerInfo = NonNullable<FrameWire['pi']>[number];
 type MobInfo = NonNullable<FrameWire['mi']>[number];
 type DropInfo = NonNullable<FrameWire['di']>[number];
+type CompanionInfo = NonNullable<FrameWire['ci']>[number];
 export class Expander {
   private players = new Map<number, PlayerInfo>();
   private mobs = new Map<number, MobInfo>();
   private drops = new Map<number, DropInfo>();
+  private companions = new Map<number, CompanionInfo>();
   /** Forget everything, as on entering a new field. */
   reset() {
     this.players.clear();
     this.mobs.clear();
     this.drops.clear();
+    this.companions.clear();
   }
   expand(w: FrameWire): Frame {
     const players = new Map<number, PlayerInfo>();
     const mobs = new Map<number, MobInfo>();
     const drops = new Map<number, DropInfo>();
-    const frame: Frame = { type: 'frame', t: w.t, players: [], mobs: [], drops: [] };
+    const companions = new Map<number, CompanionInfo>();
+    const frame: Frame = { type: 'frame', t: w.t, players: [], mobs: [], drops: [], companions: [] };
     for (const [id, x, y, act, left] of w.p) {
       const info = w.pi?.[id] ?? this.players.get(id);
       if (!info) continue;
@@ -74,9 +81,33 @@ export class Expander {
         ...(fresh && fx !== undefined && fy !== undefined && { from: { x: fx, y: fy } }),
       });
     }
+    for (const [id, x, y, act, left] of w.c ?? []) {
+      const info = w.ci?.[id] ?? this.companions.get(id);
+      if (!info) continue;
+      companions.set(id, info);
+      const [kind, template, name] = info;
+      frame.companions.push({
+        id,
+        x,
+        y,
+        kind: companionKinds[kind],
+        template,
+        name,
+        act:
+          kind === 0
+            ? (petActs[act] ?? 'stand0')
+            : kind === 1
+              ? (summonActs[act] ?? 'stand')
+              : act
+                ? 'town'
+                : 'field',
+        left: left === 1,
+      });
+    }
     this.players = players;
     this.mobs = mobs;
     this.drops = drops;
+    this.companions = companions;
     return frame;
   }
 }

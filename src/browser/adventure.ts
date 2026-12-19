@@ -62,6 +62,7 @@ export class Adventure {
     this.send = send;
     this.client = client;
     this.tools = new AdminTools(player, send, (text) => this.notice(text));
+    player.summonHit = (at, damage, skill) => this.send({ type: 'summonHit', at, damage, skill });
   }
   private notice(text: string) {
     this.send({ type: 'notice', text });
@@ -407,15 +408,16 @@ export class Adventure {
       luk,
       next: experience[c.level] ?? 1,
       ...(this.p.admin && { admin: { ...this.tools.flags } }),
-      items: c.items.map(({ id, slot, quantity, bonus, slots, successes }) => ({
+      items: c.items.map(({ id, slot, quantity, bonus, slots, successes, pet, serial }) => ({
         id,
         slot,
         quantity,
+        ...(pet && { pet: { ...pet, out: !!serial && this.p.companions.petSerial === serial } }),
         ...(bonus && Object.values(bonus).some(Boolean) && { bonus }),
         ...(slots !== undefined && { slots }),
         ...(successes && { successes }),
         name: data.names.Items[id] ?? 'Item ' + id,
-        usable: tab(id) <= 2,
+        usable: tab(id) <= 2 || !!pet,
         ...(slot > 0 && data.items.get(id)?.SalePrice ? { price: data.items.get(id)!.SalePrice } : {}),
       })),
     });
@@ -838,6 +840,7 @@ export class Adventure {
     m.speed = Math.min(140, Math.max(100, 100 + equipped(p, 'Speed')));
     m.jumpPower = Math.min(123, Math.max(100, 100 + equipped(p, 'Jump')));
     m.step(1 / 30);
+    p.companions.follow(1 / 30, this.map.lines);
     const pos = { x: Math.round(m.x), y: Math.round(m.y) },
       stance = m.climb
         ? m.climb.rope
@@ -1028,6 +1031,7 @@ export class Adventure {
         ref.CMoveTo !== undefined ? In.UseReturnScroll : In.UseItem,
         new Writer().i16(item.slot).i32(item.id),
       );
+    else if (tab(item.id) === 5 && item.pet) this.packet(In.PetEnterField, new Writer().i16(item.slot));
     else if (tab(item.id) === 1) {
       const kind = Math.floor(item.id / 10000);
       const slot = ref.IsWeapon ? 11 : [1, 2, 3, 4, 5, 5, 6, 7, 8, 10, 9][kind - 100];
@@ -1239,6 +1243,7 @@ export class Adventure {
         break;
       }
       case 'portal': {
+        if (p.companions.enterDoor()) break;
         const t = nearest(this.map.portals, body.position, (v) => v, 100);
         if (t) {
           const map = c.map;

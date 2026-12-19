@@ -308,6 +308,19 @@ export interface Frame {
   })[];
   /** A new drop carries the point it was released from, and mesos their amount. */
   drops: (Point & { id: number; item: number; from?: Point; meso?: number })[];
+  /** Pets, summons and Mystic Doors, each with the client art to draw it. */
+  companions: Companion[];
+}
+export interface Companion extends Point {
+  id: number;
+  kind: 'pet' | 'summon' | 'door';
+  /** The pet's item, the summoning skill, or 2311002 for a door. */
+  template: number;
+  /** A pet's name. */
+  name: string;
+  /** The animation: a pet's or summon's action, or a door's "town" or "field". */
+  act: string;
+  left: boolean;
 }
 /**
  * A frame as sent: positions and actions as short arrays, with names, looks,
@@ -323,6 +336,10 @@ export interface FrameWire {
   m: [number, number, number, number, number, 0 | 1][];
   /** Drops by id. */
   d: number[];
+  /** Pets, summons and doors: id, x, y, act code, facing left (1) or right (0). Absent when none. */
+  c?: [number, number, number, number, 0 | 1][];
+  /** New ones: kind (0 pet, 1 summon, 2 door), item or skill id, and a pet's name. */
+  ci?: Record<number, [0 | 1 | 2, number, string]>;
   /** New or changed players: name, style, look. */
   /** Name, hair style, look key and, for a guild member, [guild name, emblem shape, back, mark, colour]. */
   pi?: Record<number, [string, number, string, GuildTag?]>;
@@ -367,6 +384,8 @@ export interface Stats {
     bonus?: Partial<Record<Bonus, number>>;
     slots?: number;
     successes?: number;
+    /** Pets: their name, level, closeness, fullness and whether this one is out. */
+    pet?: { name: string; level: number; closeness: number; fullness: number; out: boolean };
   }[];
   /** Present for administrators: the behaviours switched on for this session. */
   admin?: AdminFlags;
@@ -436,6 +455,8 @@ export type Event =
       items: { id: number; name: string; quantity: number }[];
     }
   | { type: 'strike'; id: number; at?: Point; damage?: number; skill?: number }
+  /** Your summon hit a monster at this point. */
+  | { type: 'summonHit'; at: Point; damage: number; skill: number }
   /** Every reactor on the map, sent when the map loads and whenever one changes. */
   | { type: 'reactors'; list: ReactorView[] }
   /** A client sound effect such as "Game/Jump", from Sound/Game.img. */

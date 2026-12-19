@@ -11,6 +11,7 @@ function field(stamp: number, snailX: number, heroLook = 'a', far = false): Fiel
     players: [entry(1, 0, '[1,0,0,0,0]', `["Hero",0,"${heroLook}"]`)],
     mobs: [entry(9, far ? 5000 : snailX, `[9,${far ? 5000 : snailX},0,8,1,1]`, '[100100,"Snail",8,0]')],
     drops: [entry(4, 30, '4', '[30,0,0,25]')],
+    companions: [entry(5, 20, '[5,20,0,1,1]', '[0,5000000,"Kitty"]')],
   };
 }
 const parse = (s: string | undefined) => (s ? (JSON.parse(s) as FrameWire) : undefined);
@@ -25,6 +26,11 @@ test('frames carry static information once and skip repeats', () => {
   assert.deepEqual(first.di, { 4: [30, 0, 0, 25] });
   const shown = wire.expand(first);
   assert.equal(shown.players[0]!.name, 'Hero');
+  assert.deepEqual(first.ci, { 5: [0, 5000000, 'Kitty'] });
+  assert.deepEqual(
+    { kind: shown.companions[0]!.kind, act: shown.companions[0]!.act, name: shown.companions[0]!.name },
+    { kind: 'pet', act: 'move', name: 'Kitty' },
+  );
   assert.deepEqual(
     { name: shown.mobs[0]!.name, act: shown.mobs[0]!.act, left: shown.mobs[0]!.left },
     { name: 'Snail', act: 'move', left: true },

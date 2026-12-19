@@ -31,7 +31,7 @@ export interface Mob extends Body {
   guardUntil?: number;
   guard?: number;
 }
-interface Drop {
+export interface Drop {
   oid: number;
   owner: number;
   source: number;
@@ -143,6 +143,8 @@ export class Field {
   readonly players = new Map<number, Player>();
   readonly event = new FieldEvent(this);
   readonly doors = new Map<number, Writer>();
+  /** Where each open Mystic Door stands, by its caster, and whether this is the town end. */
+  readonly doorSpots = new Map<number, { x: number; y: number; town: boolean }>();
   readonly stalls = new Map<number, Merchant>();
   readonly mobs = new Map<number, Mob>();
   readonly npcs = new Map<number, Spawn>();

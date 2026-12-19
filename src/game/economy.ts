@@ -5,7 +5,7 @@ import { itemData, appearance } from '../protocol/character.ts';
 import { canTrade, find, grant, move, quantityChange, remove } from './inventory.ts';
 import { maxMeso, tab } from './character.ts';
 import type { NpcInfo, Offer } from './data.ts';
-import { near } from './field.ts';
+import { near, type Drop } from './field.ts';
 
 export function inventory(p: Player, op: number, r: Reader) {
   const { c, field, data } = p;
@@ -50,22 +50,7 @@ export function inventory(p: Player, op: number, r: Reader) {
     case In.DropPickup: {
       r.skip(4);
       const d = field.drops.get(r.i32());
-      if (
-        !d ||
-        !near(d.position, p.body.position, 250) ||
-        (d.owner && d.owner !== c.id && p.channel.now() - d.created < 15000)
-      )
-        return p.stats();
-      const w = new Writer(Out.Message).u8(0).bool(!d.item);
-      if (d.item) {
-        if (!p.give(d.item, d.amount, d.instance)) return p.stats();
-        w.i32(d.item).i32(d.amount).zeros(8);
-      } else {
-        if (!p.money(d.amount)) return p.stats();
-        w.i32(d.amount).i16(0);
-      }
-      field.removeDrop(d.oid, c.id);
-      p.send(w);
+      if (!d || !near(d.position, p.body.position, 250) || !takeDrop(p, d)) return p.stats();
       break;
     }
     case In.UseReturnScroll:
@@ -82,6 +67,9 @@ export function inventory(p: Player, op: number, r: Reader) {
         if (!data.maps.has(map)) return p.stats();
         p.send(remove(c, item, 1));
         p.warp(map);
+      } else if (ref.PetFood) {
+        if (!p.companions.feed(ref)) return p.stats();
+        p.send(remove(c, item, 1));
       } else {
         const hp = (ref.CHealth ?? 0) + Math.floor((p.buffs.maxHp * (ref.CHealthPercentage ?? 0)) / 100);
         const mp = (ref.CMana ?? 0) + Math.floor((p.buffs.maxMp * (ref.CManaPercentage ?? 0)) / 100);
@@ -94,6 +82,27 @@ export function inventory(p: Player, op: number, r: Reader) {
       }
     }
   }
+}
+
+/**
+ * Give a player a drop from the floor, as their own pickup or their pet's.
+ * Drops stay their owner's for 15 seconds. False when it can't be taken.
+ */
+export function takeDrop(p: Player, d: Drop) {
+  const { c, field } = p;
+  if (!field.drops.has(d.oid) || (d.owner && d.owner !== c.id && p.channel.now() - d.created < 15000))
+    return false;
+  const w = new Writer(Out.Message).u8(0).bool(!d.item);
+  if (d.item) {
+    if (!p.give(d.item, d.amount, d.instance)) return false;
+    w.i32(d.item).i32(d.amount).zeros(8);
+  } else {
+    if (!p.money(d.amount)) return false;
+    w.i32(d.amount).i16(0);
+  }
+  field.removeDrop(d.oid, c.id);
+  p.send(w);
+  return true;
 }
 
 export function openShop(p: Player, npc: NpcInfo) {

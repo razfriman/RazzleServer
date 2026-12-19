@@ -2072,6 +2072,18 @@ kbd {
   transform: none;
   cursor: pointer;
 }
+/* A pet that is out. */
+.slot.out {
+  border-color: #e9a21c;
+  background: linear-gradient(#fff6dc, #ffe6a6);
+  box-shadow:
+    inset 0 1px #ffffff,
+    0 0 0 2px #ffcf5a88;
+}
+small.hungry {
+  color: #c2410c;
+  font-weight: 800;
+}
 .slot.empty {
   cursor: default;
   background: linear-gradient(#ebe8de, #e1ddd0);

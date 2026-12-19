@@ -97,6 +97,10 @@ Double-click a special item, or press its hotkey, to use it:
 - **AP Reset** moves one point from one stat to another.
 - **Meso sacks** and the congratulatory song work at once.
 
+**Pets** from the Cash Shop live in the Cash tab. Double-click one to call it out, and again to send it back. It trots after you, hangs beside you on ropes, naps when you stand still, and picks up items it walks over (mesos too, with a Meso Magnet). Each minute out it grows hungrier; feed it **Pet Food** from the Use tab, and a starving pet goes back to the bag. Fed while hungry, it sometimes grows closer, and closeness raises its level. Hover over a pet to see its level, closeness and fullness.
+
+**Summons** such as the Silver Hawk, Golden Eagle and Summon Dragon fly beside you and attack nearby monsters on their own; puppets stay where they were placed. A Priest's **Mystic Door** opens beside you and in the nearest town: press Up at either door to go through, for you and your party.
+
 **Settings** (**O**, or Menu → Settings) turns sound on and off, sets the music and effects volumes, picks the interface size (Small, Normal, Large or Larger, on top of the size chosen for your screen), picks the art (Original, New or Mark gaps; see [replacement art and sound](../README.md#replacement-art-and-sound)) and shows or hides the minimap. The browser remembers each choice.
 
 Touch controls appear on smaller screens and touch devices. Sound is on by default and starts with your first click or key press, as browsers require. The speaker button turns music and effects off, and the browser remembers the choice. Combat continues while menus are open.

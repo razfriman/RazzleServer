@@ -47,6 +47,8 @@ interface Dependencies {
 }
 export class Player {
   readonly companions = new Companions(this);
+  /** Show the player their summon's hit; set by the browser session. */
+  summonHit?: (at: { x: number; y: number }, damage: number, skill: number) => void;
   silencedUntil = 0;
   /** Chat is blocked until this time (epoch ms) when an administrator mutes the account. */
   mutedUntil = 0;
@@ -197,10 +199,17 @@ export class Player {
     }
     this.flush();
   }
-  warp(map: number, destination?: number | string, initial = false, privateField?: Field) {
+  /** Move to a map, at a named or numbered portal, or at a point such as a Mystic Door. */
+  warp(
+    map: number,
+    destination?: number | string | { x: number; y: number },
+    initial = false,
+    privateField?: Field,
+  ) {
     if (this.instance && !privateField) return false;
     const field = privateField ?? this.channel.field(map);
     if (!field) return false;
+    const spot = typeof destination === 'object' ? destination : undefined;
     const portal =
       field.info.Portals.find((x) =>
         typeof destination === 'string' ? x.Label === destination : (x.Id ?? 0) === destination,
@@ -213,7 +222,7 @@ export class Player {
     this.field = field;
     this.c.map = map;
     this.c.portal = portal.Id ?? 0;
-    this.body = { position: point(portal.Position), stance: 2, foothold: 0 };
+    this.body = { position: spot ? { ...spot } : point(portal.Position), stance: 2, foothold: 0 };
     this.sequence = (this.sequence + 1) & 255;
     this.send(enter(this.c, this.data, this.channel.index, this.sequence, initial));
     this.field.join(this);

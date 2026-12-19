@@ -1,4 +1,4 @@
-import type { Actor, Frame, MapView, Point, ReactorView } from '../browser/messages.ts';
+import type { Actor, Companion, Frame, MapView, Point, ReactorView } from '../browser/messages.ts';
 import { hero, monster, treasure } from './sprites.ts';
 import * as art from './art.ts';
 import { music, sfx } from './sound.ts';
@@ -146,6 +146,7 @@ interface Snap {
   t: number;
   players: Map<number, Actor>;
   mobs: Map<number, Mob>;
+  companions: Map<number, Companion>;
 }
 /** How far behind the newest snapshot the view runs, so there is always a
  * later snapshot to move toward. The server sends 30 a second. */
@@ -176,6 +177,8 @@ export class Scene {
   private positions = new Map<number, Point>();
   private swings = new Map<number, number>();
   private mobs = new Map<number, MobState>();
+  /** When each pet's or summon's current action began, to start its animation. */
+  private acts = new Map<number, { act: string; since: number }>();
   private drops = new Map<number, { start: number; from?: Point }>();
   /** Reactors by id, with the state a hit left and when, to play its hit animation. */
   private reactors = new Map<number, ReactorView & { from: number; since: number }>();
@@ -238,6 +241,7 @@ export class Scene {
     return {
       players: [...B.players.values()].map((p) => at(p, A.players.get(p.id))),
       mobs: [...B.mobs.values()].map((m) => at(m, A.mobs.get(m.id))),
+      companions: [...B.companions.values()].map((m) => at(m, A.companions.get(m.id))),
     };
   }
   open(field: MapView) {
@@ -250,6 +254,7 @@ export class Scene {
     this.offset = Infinity;
     this.swings.clear();
     this.mobs.clear();
+    this.acts.clear();
     this.drops.clear();
     this.reactors.clear();
     this.taken = [];
@@ -296,7 +301,14 @@ export class Scene {
       t: frame.t,
       players: new Map(frame.players.map((p) => [p.id, p])),
       mobs: new Map(frame.mobs.map((m) => [m.id, m])),
+      companions: new Map(frame.companions.map((m) => [m.id, m])),
     });
+    for (const m of frame.companions) {
+      const was = this.acts.get(m.id);
+      if (was?.act !== m.act) this.acts.set(m.id, { act: m.act, since: now });
+    }
+    for (const id of this.acts.keys())
+      if (!frame.companions.some((m) => m.id === id)) this.acts.delete(id);
     if (this.snaps.length > 12) this.snaps.shift();
     for (const id of this.positions.keys())
       if (!frame.players.some((p) => p.id === id)) {
@@ -389,6 +401,27 @@ export class Scene {
     const p = this.frame?.players.find((x) => x.id === id);
     const weapon = p && art.look(p.look)?.sfx;
     sfx(skill ? `Skill/${skill}/Use` : weapon ? `Weapon/${weapon}/Attack` : undefined);
+  }
+  /** Draw a pet, summon or Mystic Door from the client's own art. */
+  private companion(c: Pen, m: Companion, x: number, y: number, now: number) {
+    const since = this.acts.get(m.id)?.since ?? 0;
+    const t = now - since;
+    if (m.kind === 'door') {
+      const frames = art.frames('Skill/231.img/skill/2311002/mDoor');
+      if (frames?.length) art.animate(c, frames, now, x, y, false);
+      return;
+    }
+    const base =
+      m.kind === 'pet'
+        ? `Item/Pet/${m.template}.img/`
+        : `Skill/${String(Math.floor(m.template / 10000)).padStart(3, '0')}.img/skill/${m.template}/summon/`;
+    const fallback = m.kind === 'pet' ? 'stand0' : m.act === 'fly' ? 'stand' : 'fly';
+    const frames = art.frames(base + m.act) ?? art.frames(base + fallback) ?? art.frames(base + 'stand');
+    // The art faces left; mirror it to face right.
+    const loop = m.act !== 'attack1' && m.act !== 'summoned';
+    if (frames?.length)
+      art.animate(c, frames, loop ? now + m.id * 131 : Math.min(t, 1500), x, y, !m.left);
+    if (m.kind === 'pet' && m.name) tag(c, m.name, x, y + 2, '#fff4c8');
   }
   pop(text: string, color = '#ffe473', at?: Point) {
     const pos = at ?? this.positions.get(this.field?.self ?? -1);
@@ -613,6 +646,7 @@ export class Scene {
       const to = this.positions.get(d.by) ?? d;
       this.item(c, d, d.x + (to.x - d.x) * k * k, d.y + (to.y - 30 - d.y) * k * k, t, 0, 1 - k);
     }
+    for (const v of view.companions) if (v.p.kind !== 'summon') this.companion(c, v.p, v.x, v.y, now);
     for (const { p, x, y, vx, vy } of view.players) {
       const moving = Math.abs(vx) > 0.5;
       const climbing = Math.abs(vy) > 0.5;
@@ -674,6 +708,7 @@ export class Scene {
       art.backs(c, s, true, now - this.opened, w, h, center.x, center.y, ox, oy);
       c.translate(ox, oy);
     }
+    for (const v of view.companions) if (v.p.kind === 'summon') this.companion(c, v.p, v.x, v.y, now);
     this.pops = this.pops.filter((v) => now - v.start < 900);
     for (const pop of this.pops) {
       const t = (now - pop.start) / 900;

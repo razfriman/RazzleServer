@@ -1,12 +1,13 @@
 import type { Player } from './player.ts';
-import type { Skill } from './data.ts';
+import type { ItemInfo, Skill } from './data.ts';
+import type { Line } from '../browser/messages.ts';
 import type { Body } from '../protocol/character.ts';
 import { type Point, Writer, type Reader } from '../protocol/packet.ts';
 import { movement } from '../protocol/movement.ts';
 import { In, Out } from '../protocol/opcodes.ts';
 import { damageMob } from './combat.ts';
 import { near } from './field.ts';
-import { inventory } from './economy.ts';
+import { inventory, takeDrop } from './economy.ts';
 import { find } from './inventory.ts';
 
 type Summon = Body & {
@@ -24,11 +25,42 @@ interface Door {
   origin: Point;
   town: Point;
 }
+/** Closeness a pet needs for each level from 1 to 30. */
+export const closeness = [
+  0, 1, 3, 6, 14, 31, 60, 108, 181, 287, 434, 632, 891, 1224, 1642, 2161, 2793, 3557, 4467, 5542, 6801,
+  8263, 9950, 11882, 14084, 16578, 19391, 22547, 26074, 30000,
+];
+export const petLevel = (n: number) => Math.max(1, closeness.filter((need) => need <= n).length);
+/** Actions a browser sees, as indexes into these lists. */
+export const petActs = ['stand0', 'move', 'jump', 'hang', 'rest0'] as const;
+export const summonActs = ['stand', 'fly', 'attack1', 'summoned'] as const;
+/** The Meso Magnet lets a pet pick up mesos as well as items. */
+const mesoMagnet = 1812000;
+
+/** What a browser draws for a pet, summon or door. */
+export interface CompanionView {
+  kind: 0 | 1 | 2;
+  x: number;
+  y: number;
+  act: number;
+  left: boolean;
+  template: number;
+  name: string;
+}
 export class Companions {
   private p: Player;
   private pet?: Body & { serial: string };
   private summon?: Summon;
   private door?: Door;
+  private petAct = 0;
+  private petLeft = false;
+  private idleSince = 0;
+  private nextHunger = 0;
+  private nextLoot = 0;
+  private summonAct = 0;
+  private summonLeft = false;
+  private summonSince = 0;
+  private nextSummonHit = 0;
   constructor(p: Player) {
     this.p = p;
   }
@@ -45,6 +77,9 @@ export class Companions {
       hp: puppet ? (skill.ParameterA ?? 1) : p.c.maxHp,
       power: skill.WeaponAttack ?? skill.MagicAttack ?? 0,
     };
+    this.summonAct = 3;
+    this.summonSince = p.channel.now();
+    this.nextSummonHit = this.summonSince + 1200;
     this.showSummon();
   }
   private showSummon(viewer?: Player) {
@@ -96,7 +131,14 @@ export class Companions {
     const same = item.serial === this.pet?.serial;
     if (this.pet) this.removePet();
     if (!same) {
+      if (item.pet.fullness <= 5) {
+        p.notice(`${item.pet.name} is too hungry to come out. Feed it Pet Food first.`);
+        return p.stats();
+      }
       this.pet = { ...p.body, serial: item.serial };
+      this.petAct = 0;
+      this.idleSince = p.channel.now();
+      this.nextHunger = p.channel.now() + 60000;
       this.showPet();
     }
     p.stats();
@@ -126,7 +168,7 @@ export class Companions {
       const success = p.channel.random() < 0.5;
       if (success) {
         item.pet.closeness = Math.min(30000, item.pet.closeness + 1);
-        item.pet.level = Math.min(30, 1 + Math.floor(Math.sqrt(item.pet.closeness / 10)));
+        item.pet.level = petLevel(item.pet.closeness);
         p.dirty = true;
       }
       p.field.broadcast(
@@ -140,7 +182,8 @@ export class Companions {
     } else if (op === In.PetLoot) {
       if (r.remaining < 8) return;
       const drop = p.field.drops.get(r.data.readInt32LE(r.offset + 4));
-      if (drop && !drop.item && near(drop.position, body.position, 100)) inventory(p, In.DropPickup, r);
+      if (drop && this.mayLoot(drop.item) && near(drop.position, body.position, 100))
+        inventory(p, In.DropPickup, r);
     }
   }
   summonAction(op: number, r: Reader) {
@@ -199,7 +242,8 @@ export class Companions {
     const target = p.channel.field(to),
       portal = target?.info.Portals.find((x) => x.Label === 'sp');
     if (!target || !portal) return false;
-    const town = { x: portal.Position?.X ?? 0, y: portal.Position?.Y ?? 0 };
+    // The town end stands on the ground below the town's spawn point.
+    const town = target.ground({ x: portal.Position?.X ?? 0, y: portal.Position?.Y ?? 0 });
     this.cancel(2311002);
     this.door = {
       from: p.c.map,
@@ -214,6 +258,8 @@ export class Companions {
         .i32(p.c.id)
         .point(field === target ? town : p.body.position);
       field.doors.set(p.c.id, packet);
+      const at = field === target ? town : p.body.position;
+      field.doorSpots.set(p.c.id, { x: at.x, y: at.y, town: field === target });
       field.broadcast(packet);
     }
     return true;
@@ -225,7 +271,8 @@ export class Companions {
     if (p !== this.p && !p.social.party(p)?.members.has(this.p.c.id)) return;
     const town = p.c.map === d.to;
     if ((!town && p.c.map !== d.from) || !near(p.body.position, town ? d.town : d.origin, 300)) return;
-    p.warp(town ? d.from : d.to);
+    // Each end leads out beside the other.
+    p.warp(town ? d.from : d.to, town ? d.origin : d.town);
   }
   cancel(id: number) {
     if (this.summon?.id === id) {
@@ -235,6 +282,7 @@ export class Companions {
     if (id === 2311002 && this.door) {
       for (const map of [this.door.from, this.door.to]) {
         const field = this.p.channel.fields.get(map);
+        field?.doorSpots.delete(this.p.c.id);
         if (field?.doors.delete(this.p.c.id))
           field.broadcast(new Writer(Out.DoorLeaveField).u8(1).i32(this.p.c.id));
       }
@@ -245,6 +293,230 @@ export class Companions {
     if (this.summon && this.summon.expires <= now) this.cancel(this.summon.id);
     if (this.door && this.door.expires <= now) this.cancel(2311002);
     if (this.pet && !this.p.c.items.some((i) => i.serial === this.pet?.serial)) this.removePet();
+    if (this.pet && now >= this.nextHunger) this.hunger(now);
+  }
+  /** The bag item of the pet that is out. */
+  get petSerial() {
+    return this.pet?.serial;
+  }
+  private petItem() {
+    const serial = this.pet?.serial;
+    return serial ? this.p.c.items.find((i) => i.serial === serial) : undefined;
+  }
+  // Pets grow hungrier each minute out, by their own rate, and go back to
+  // the bag when they are starving.
+  private hunger(now: number) {
+    const p = this.p,
+      item = this.petItem();
+    this.nextHunger = now + 60000;
+    if (!item?.pet) return;
+    const rate = p.data.items.get(item.id)?.PetHunger ?? 1;
+    item.pet.fullness = Math.max(0, item.pet.fullness - rate);
+    p.dirty = true;
+    if (item.pet.fullness <= 5) {
+      item.pet.fullness = 15;
+      this.removePet();
+      p.notice(`${item.pet.name} is starving and went back to your bag. Feed it Pet Food.`);
+    } else if (item.pet.fullness <= 30 && item.pet.fullness + rate > 30)
+      p.notice(`${item.pet.name} is getting hungry.`);
+    p.stats();
+  }
+  /**
+   * Feed the pet that is out. A hungry pet fills up and, half the time,
+   * grows closer; a full one turns its nose up and may grow a little distant.
+   */
+  feed(food: ItemInfo) {
+    const p = this.p,
+      item = this.petItem();
+    if (!item?.pet) {
+      p.notice('Call a pet out first.');
+      return false;
+    }
+    if (food.PetFoodFor && !food.PetFoodFor.includes(item.id)) {
+      p.notice(`${item.pet.name} won't eat that.`);
+      return false;
+    }
+    const pet = item.pet,
+      fond = p.channel.random() < 0.5;
+    if (pet.fullness < 100) {
+      pet.fullness = Math.min(100, pet.fullness + (food.PetFood ?? 30));
+      if (fond) this.grow(1);
+      p.notice(`${pet.name} enjoyed the food.`);
+    } else {
+      if (fond) this.grow(-1);
+      p.notice(`${pet.name} is already full.`);
+    }
+    p.dirty = true;
+    p.stats();
+    return true;
+  }
+  /** Change the pet's closeness, announcing a new level. */
+  private grow(by: number) {
+    const pet = this.petItem()?.pet;
+    if (!pet) return;
+    pet.closeness = Math.max(0, Math.min(30000, pet.closeness + by));
+    const level = petLevel(pet.closeness);
+    if (level > pet.level) this.p.notice(`${pet.name} grew to level ${level}!`);
+    pet.level = level;
+  }
+  private mayLoot(item: number) {
+    return item > 0 || this.p.c.items.some((i) => i.id === mesoMagnet && i.slot < 0);
+  }
+  /**
+   * Move what follows a browser player: the pet trots after its owner along
+   * the ground, a flying summon hovers behind and attacks what comes near,
+   * and the pet picks up what it walks over.
+   */
+  follow(dt: number, lines: Line[]) {
+    const p = this.p,
+      now = p.channel.now();
+    if (this.pet) this.walkPet(dt, lines, now);
+    if (this.summon) this.flySummon(dt, now);
+  }
+  private walkPet(dt: number, lines: Line[], now: number) {
+    const p = this.p,
+      pet = this.pet!,
+      o = p.body.position,
+      ownerLeft = (p.body.stance & 1) === 1,
+      climbing = [14, 16].includes(p.body.stance & ~1);
+    let { x, y } = pet.position;
+    // Too far behind, as after a portal or a fall, it catches up at once.
+    if (Math.abs(o.x - x) > 520 || Math.abs(o.y - y) > 380) {
+      x = o.x;
+      y = o.y;
+    }
+    const tx = o.x + (ownerLeft ? 52 : -52),
+      dx = tx - x;
+    let act = 0;
+    if (climbing) {
+      x = o.x + (ownerLeft ? 26 : -26);
+      y = o.y - 10;
+      act = 3;
+    } else {
+      if (Math.abs(dx) > 8) {
+        const speed = Math.abs(dx) > 140 ? 260 : 165;
+        x += Math.sign(dx) * Math.min(Math.abs(dx), speed * dt);
+        this.petLeft = dx < 0;
+        act = 1;
+      } else this.petLeft = ownerLeft;
+      // Stand on the ground nearest the owner's height below or level with it.
+      let ground: number | undefined;
+      for (const l of lines) {
+        if (x < l.x || x > l.x2) continue;
+        const gy = l.y + ((l.y2 - l.y) * (x - l.x)) / (l.x2 - l.x);
+        if (gy < o.y - 70 || gy > o.y + 420) continue;
+        if (ground === undefined || Math.abs(gy - o.y) < Math.abs(ground - o.y)) ground = gy;
+      }
+      if (ground === undefined) {
+        y += Math.sign(o.y - y) * Math.min(Math.abs(o.y - y), 600 * dt);
+        act = 2;
+      } else if (ground > y + 2) {
+        y = Math.min(ground, y + 600 * dt);
+        act = 2;
+      } else y = ground;
+    }
+    if (act) this.idleSince = now;
+    if (act === 0 && now - this.idleSince > 8000) act = 4;
+    pet.position = { x: Math.round(x), y: Math.round(y) };
+    pet.stance = this.petLeft ? 1 : 0;
+    this.petAct = act;
+    if (now >= this.nextLoot) {
+      this.nextLoot = now + 150;
+      for (const d of p.field.drops.values())
+        if (
+          this.mayLoot(d.item) &&
+          Math.abs(d.position.x - pet.position.x) < 50 &&
+          Math.abs(d.position.y - pet.position.y) < 45 &&
+          takeDrop(p, d)
+        )
+          break;
+    }
+  }
+  private flySummon(dt: number, now: number) {
+    const p = this.p,
+      s = this.summon!,
+      o = p.body.position;
+    let act = now - this.summonSince < 600 ? this.summonAct : 0;
+    if (!s.puppet) {
+      const ownerLeft = (p.body.stance & 1) === 1;
+      const tx = o.x + (ownerLeft ? 55 : -55),
+        ty = o.y - 55 + Math.sin(now / 380) * 6;
+      const dx = tx - s.position.x,
+        dy = ty - s.position.y,
+        far = Math.hypot(dx, dy);
+      if (far > 700) s.position = { x: Math.round(tx), y: Math.round(ty) };
+      else if (far > 4) {
+        const k = Math.min(1, ((far > 160 ? 420 : 230) * dt) / far);
+        s.position = { x: Math.round(s.position.x + dx * k), y: Math.round(s.position.y + dy * k) };
+        if (Math.abs(dx) > 4) this.summonLeft = dx < 0;
+        if (!act) act = 1;
+      }
+      // Attack the nearest monster in reach every so often.
+      if (now >= this.nextSummonHit) {
+        let target: (typeof p.field.mobs extends Map<number, infer M> ? M : never) | undefined,
+          best = 380;
+        for (const m of p.field.mobs.values()) {
+          const d = Math.hypot(m.position.x - s.position.x, m.position.y - s.position.y);
+          if (m.hp > 0 && d < best) {
+            best = d;
+            target = m;
+          }
+        }
+        this.nextSummonHit = now + (target ? 1500 : 300);
+        if (target) {
+          this.summonLeft = target.position.x < s.position.x;
+          this.summonAct = act = 2;
+          this.summonSince = now;
+          const top = (s.power * (p.c.level + 10)) / 10;
+          const amount = Math.max(1, Math.ceil(top * (0.85 + 0.15 * p.channel.random())));
+          const at = { ...target.position };
+          damageMob(p, target, amount);
+          p.summonHit?.(at, amount, s.id);
+        }
+      }
+    }
+    s.stance = this.summonLeft ? 1 : 0;
+    if (act !== 2 && act !== 3) this.summonAct = act;
+  }
+  /** The pet and summon as a browser draws them. */
+  views(): CompanionView[] {
+    const out: CompanionView[] = [];
+    const item = this.petItem();
+    if (this.pet && item?.pet)
+      out.push({
+        kind: 0,
+        ...this.pet.position,
+        act: this.petAct,
+        left: this.petLeft,
+        template: item.id,
+        name: item.pet.name,
+      });
+    const s = this.summon;
+    if (s)
+      out.push({
+        kind: 1,
+        ...s.position,
+        act:
+          this.p.channel.now() - this.summonSince < 600 ? this.summonAct : this.summonAct === 1 ? 1 : 0,
+        left: this.summonLeft,
+        template: s.id,
+        name: '',
+      });
+    return out;
+  }
+  /** Use a door this player stands beside, when they may. */
+  enterDoor() {
+    const p = this.p;
+    for (const [owner, at] of p.field.doorSpots)
+      if (Math.abs(at.x - p.body.position.x) < 60 && Math.abs(at.y - p.body.position.y) < 70) {
+        const caster = p.social.online.get(owner);
+        if (!caster) return false;
+        const map = p.c.map;
+        caster.companions.useDoor(p);
+        if (p.c.map === map) p.notice("This door is only for its caster's party.");
+        return true;
+      }
+    return false;
   }
   close() {
     if (this.summon) this.cancel(this.summon.id);

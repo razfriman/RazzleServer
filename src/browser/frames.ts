@@ -34,6 +34,8 @@ export interface FieldFrame {
   players: Entry[];
   mobs: Entry[];
   drops: Entry[];
+  /** Pets, summons and Mystic Doors. */
+  companions: Entry[];
 }
 // Climbing and prone stances follow the later client numbering.
 export const stances = { ladder: 14, rope: 16, prone: 10, jump: 6 } as const;
@@ -105,7 +107,27 @@ export function fieldFrame(field: Field, data: Data, stamp: number): FieldFrame 
       info: JSON.stringify(now - d.created < 1500 ? [...head, d.origin.x, d.origin.y] : head),
     });
   }
-  const built = { stamp, players, mobs, drops };
+  // A player has at most one pet, one summon and one door, so the owner's id
+  // and the kind make each one's id.
+  const companions: Entry[] = [];
+  for (const q of field.players.values())
+    for (const v of q.companions.views())
+      companions.push({
+        id: q.c.id * 4 + v.kind,
+        x: v.x,
+        y: v.y,
+        row: `[${q.c.id * 4 + v.kind},${v.x},${v.y},${v.act},${v.left ? 1 : 0}]`,
+        info: JSON.stringify([v.kind, v.template, v.name]),
+      });
+  for (const [owner, at] of field.doorSpots)
+    companions.push({
+      id: owner * 4 + 2,
+      x: at.x,
+      y: at.y,
+      row: `[${owner * 4 + 2},${at.x},${at.y},${at.town ? 1 : 0},0]`,
+      info: JSON.stringify([2, 2311002, '']),
+    });
+  const built = { stamp, players, mobs, drops, companions };
   cache.set(field, built);
   return built;
 }
@@ -115,12 +137,14 @@ export class Viewer {
   private players = new Map<number, string>();
   private mobs = new Set<number>();
   private drops = new Set<number>();
+  private companions = new Map<number, string>();
   private last = '';
   private repeats = 0;
   reset() {
     this.players.clear();
     this.mobs.clear();
     this.drops.clear();
+    this.companions.clear();
     this.last = '';
     this.repeats = 0;
   }
@@ -135,7 +159,9 @@ export class Viewer {
       m: string[] = [],
       mi: string[] = [],
       d: string[] = [],
-      di: string[] = [];
+      di: string[] = [],
+      c: string[] = [],
+      ci: string[] = [];
     const players = new Map<number, string>();
     for (const e of f.players)
       if (visible(e)) {
@@ -157,13 +183,23 @@ export class Viewer {
         drops.add(e.id);
         if (!this.drops.has(e.id)) di.push(`"${e.id}":${e.info}`);
       }
+    const companions = new Map<number, string>();
+    for (const e of f.companions)
+      if (visible(e)) {
+        c.push(e.row);
+        companions.set(e.id, e.info);
+        if (this.companions.get(e.id) !== e.info) ci.push(`"${e.id}":${e.info}`);
+      }
     this.players = players;
     this.mobs = mobs;
     this.drops = drops;
+    this.companions = companions;
     let body = `"p":[${p.join(',')}],"m":[${m.join(',')}],"d":[${d.join(',')}]`;
     if (pi.length) body += `,"pi":{${pi.join(',')}}`;
     if (mi.length) body += `,"mi":{${mi.join(',')}}`;
     if (di.length) body += `,"di":{${di.join(',')}}`;
+    if (c.length) body += `,"c":[${c.join(',')}]`;
+    if (ci.length) body += `,"ci":{${ci.join(',')}}`;
     if (body === this.last) {
       if (++this.repeats > 1) return;
     } else {
