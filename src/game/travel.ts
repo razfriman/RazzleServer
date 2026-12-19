@@ -34,30 +34,6 @@ export function recoverTrip(map: number) {
 }
 export function specialNpc(p: Player, key: string): Script | undefined {
   switch (key) {
-    case 'Zakum06':
-      return function* () {
-        const awake = [...p.field.mobs.values()].some(
-          (m) => m.spawn.MapleId >= 8800000 && m.spawn.MapleId <= 8800010,
-        );
-        if (awake) {
-          if (
-            yield confirm(
-              'Zakum is awake. Strike its eight arms before its body can be hurt. Do you want to flee to the Door to Zakum?',
-            )
-          )
-            p.warp(211042300);
-          return;
-        }
-        const choice: number = yield choose(
-          'This is the altar of Zakum. Offer an #bEye of Fire#k by dropping it on the altar, and Zakum will rise. Only the brave should stay.',
-          ['How do I get an Eye of Fire?', 'Take me back to the Door to Zakum.'],
-        );
-        if (choice === 0)
-          yield say(
-            'Adobis at the Door to Zakum guards the way. Clear his three missions in the Dead Mine: recover the documents, survive the Breath of Lava and bring him #bFire Ore#k. He will forge the eye for you.',
-          );
-        else p.warp(211042300);
-      };
     case 'party1_enter':
       return function* () {
         if (

@@ -14,7 +14,6 @@ const portals = new Map<string, number>([
   ['go_pcmap', 103000000],
   ['ossyria3_1', 200082100],
   ['ossyria3_2', 200080200],
-  ['Zakum04', 211042300],
   ['surfing', 104000000],
   ['florina2', 110000000],
   ['florina1', 104000000],
@@ -26,9 +25,6 @@ const portals = new Map<string, number>([
   ['out_tree', 209000000],
   ['subway_out', 103000100],
   ['goDungeon', 211040300],
-  ['Zakum00', 280010000],
-  ['Zakum01', 280020000],
-  ['Zakum02', 280030000],
   ['goKerning', 103000000],
 ]);
 const flowers = new Map([
@@ -167,10 +163,6 @@ export function service(p: Player, key: string): Script | undefined {
   const destination = portals.get(key);
   if (destination !== undefined && p.data.maps.has(destination))
     return function* () {
-      if (key.startsWith('Zakum') && p.c.level < 50) {
-        yield say('Come back at level 50.');
-        return;
-      }
       if (yield confirm('Travel to ' + p.data.names.Maps[destination] + '?')) p.warp(destination);
     };
   if (key.startsWith('inside_') || key === '3jobExit')

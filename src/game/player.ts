@@ -1,3 +1,4 @@
+import { zakum } from '../scripts/zakum.ts';
 import { aliases, labels, LiveSettings } from '../server/settings.ts';
 import { shopCommand, expireItems } from './shop.ts';
 import { prerequisite } from './skills.ts';
@@ -299,6 +300,7 @@ export class Player {
     };
     const script =
       scripts.get(ctx.npc) ??
+      zakum(this, ctx.script) ??
       specialNpc(this, ctx.script) ??
       questScript(this, ctx.npc) ??
       service(this, ctx.script) ??
