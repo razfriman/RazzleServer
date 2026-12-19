@@ -1,3 +1,7 @@
+import { zakum } from '../src/scripts/zakum.ts';
+import { crafting } from '../src/scripts/crafting.ts';
+import { island } from '../src/scripts/island.ts';
+import { gatherings } from '../src/scripts/gatherings.ts';
 import assert from 'node:assert/strict';
 import { handlers, sessionOpcodes } from '../src/game/handlers.ts';
 import { In } from '../src/protocol/opcodes.ts';
@@ -79,7 +83,11 @@ for (const id of placed) {
     scripts.has(key) ||
     key.startsWith('begin') ||
     specialNpc(player, key) ||
-    service(player, key)
+    service(player, key) ||
+    zakum(player, key) ||
+    crafting(player, id) ||
+    island(player, id) ||
+    gatherings(player, key)
   )
     continue;
   unhandled.push(id);
