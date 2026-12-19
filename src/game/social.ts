@@ -32,6 +32,17 @@ export class Social {
     const group = this.party(p);
     return group ? [...group.members].flatMap((id) => this.online.get(id) ?? []) : [];
   }
+  /** The party invitation waiting for this player, if it is still good. */
+  invitation(p: Player) {
+    const invite = this.invitations.get(p.c.id);
+    if (!invite || invite.until <= p.channel.now()) return;
+    return { id: invite.id, from: this.online.get(invite.from)?.c.name ?? '' };
+  }
+  /** An online player in this world, by name, ignoring case. */
+  named(name: string) {
+    const key = name.toLowerCase();
+    for (const q of this.online.values()) if (q.c.name.toLowerCase() === key) return q;
+  }
   nearby(p: Player) {
     return this.members(p).filter((q) => q.field === p.field && q.c.hp > 0);
   }

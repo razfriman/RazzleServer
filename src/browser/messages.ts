@@ -117,6 +117,28 @@ export const command = z.discriminatedUnion('type', [
     amount: z.int().min(-2147483647).max(2147483647).optional(),
   }),
   z.object({ type: z.literal('roster') }),
+  // Party, buddies and trading: a player is named by id when known, else by name.
+  z.object({
+    type: z.literal('party'),
+    op: z.enum(['create', 'leave', 'invite', 'accept', 'decline', 'kick']),
+    id: id.optional(),
+    name: z.string().trim().min(1).max(12).optional(),
+  }),
+  z.object({
+    type: z.literal('buddy'),
+    op: z.enum(['add', 'accept', 'remove']),
+    id: id.optional(),
+    name: z.string().trim().min(1).max(12).optional(),
+  }),
+  z.object({
+    type: z.literal('trade'),
+    op: z.enum(['invite', 'accept', 'decline', 'item', 'meso', 'confirm', 'cancel']),
+    id: id.optional(),
+    // Index into the stats item list.
+    index: id.optional(),
+    quantity: z.int().min(1).max(32767).optional(),
+    amount: z.int().min(1).max(2147483647).optional(),
+  }),
   // Administrators read the live settings, or change one.
   z.object({
     type: z.literal('server'),
@@ -285,5 +307,41 @@ export type Event =
   /** The world's scrolling ticker; empty clears it. */
   | { type: 'ticker'; text: string }
   /** The quest log, sent when it changes. Marks are keyed by NPC template. */
-  | ({ type: 'quests' } & Journal);
+  | ({ type: 'quests' } & Journal)
+  | Community;
+export interface Member {
+  id: number;
+  name: string;
+  level: number;
+  job: number;
+}
+/** Party, buddies, nearby players, invitations and the trade in progress. */
+export interface Community {
+  type: 'community';
+  party?: {
+    leader: number;
+    members: (Member & {
+      online: boolean;
+      map: string;
+      channel: number;
+      here: boolean;
+      hp?: number;
+      maxHp?: number;
+    })[];
+  };
+  invite?: { from: string };
+  buddies: { id: number; name: string; online: boolean; channel: number; pending?: 'in' | 'out' }[];
+  nearby: Member[];
+  trade?: {
+    state: 'waiting' | 'invited' | 'open';
+    mine: Offer;
+    theirs?: Offer;
+  };
+}
+export interface Offer {
+  name: string;
+  meso: number;
+  confirmed: boolean;
+  items: { at: number; id: number; quantity: number; name: string }[];
+}
 export type Journal = ReturnType<typeof journal>;

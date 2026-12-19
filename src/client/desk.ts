@@ -114,6 +114,8 @@ export class Desk {
       if (e) e.scrollTop = Number(top);
     }
     if (focus >= 0) focusables()[focus]?.focus({ preventScroll: true });
+    // A window that grew keeps its bottom on screen.
+    if (w.style.top) this.clamp(w);
   }
   private front(w: HTMLElement) {
     w.style.zIndex = String(++this.z);
@@ -164,7 +166,8 @@ export class Desk {
   private clamp(w: HTMLElement) {
     const r = w.getBoundingClientRect();
     const x = Math.min(Math.max(0, r.left), Math.max(0, innerWidth - r.width));
-    const y = Math.min(Math.max(0, r.top), Math.max(0, innerHeight - this.reserve() - 40));
+    // Whole windows stay above the status bar; one taller than the space sits at the top.
+    const y = Math.min(Math.max(0, r.top), Math.max(0, innerHeight - this.reserve() - r.height));
     w.style.left = Math.round(x) + 'px';
     w.style.top = Math.round(y) + 'px';
   }

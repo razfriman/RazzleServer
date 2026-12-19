@@ -3538,14 +3538,18 @@ body.binding .cap:not(.fixed) {
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
+.w-swap .tabs,
 .w-trade .tabs {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 4px;
   margin-bottom: 6px;
 }
+.w-swap .tabs button,
 .w-trade .tabs button,
+.w-swap .tabs button:hover,
 .w-trade .tabs button:hover,
+.w-swap .tabs button:active,
 .w-trade .tabs button:active {
   min-height: 26px;
   padding: 0;
@@ -3561,12 +3565,14 @@ body.binding .cap:not(.fixed) {
   text-shadow: none;
   transform: none;
 }
+.w-swap .tabs [aria-selected='true'],
 .w-trade .tabs [aria-selected='true'] {
   border-color: #a4480a;
   background: linear-gradient(#ffb357, #f0811c);
   color: #fff;
   text-shadow: 0 1px #8a3c06;
 }
+.w-swap .list,
 .w-trade .list {
   display: grid;
   align-content: start;
@@ -3578,6 +3584,7 @@ body.binding .cap:not(.fixed) {
 .w-trade section:first-child .list {
   height: 362px;
 }
+.w-swap .trow,
 .w-trade .trow {
   display: flex;
   align-items: center;
@@ -3588,9 +3595,11 @@ body.binding .cap:not(.fixed) {
   border-radius: 9px;
   background: #fff;
 }
+.w-swap .trow:hover,
 .w-trade .trow:hover {
   border-color: #ffc98a;
 }
+.w-swap .pic,
 .w-trade .pic {
   flex: 0 0 38px;
   height: 38px;
@@ -3599,33 +3608,40 @@ body.binding .cap:not(.fixed) {
   border-radius: 8px;
   background: #eef2f7;
 }
+.w-swap .pic img,
 .w-trade .pic img {
   max-width: 34px;
   max-height: 34px;
   image-rendering: pixelated;
 }
+.w-swap .text,
 .w-trade .text {
   flex: 1;
   min-width: 0;
   display: grid;
 }
+.w-swap .text b,
 .w-trade .text b {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+.w-swap .text small,
 .w-trade .text small {
   color: #6a7690;
   font-weight: 700;
 }
+.w-swap .trow input,
 .w-trade .trow input {
   width: 58px;
   height: 30px;
 }
+.w-swap .trow .cb,
 .w-trade .trow .cb {
   min-width: 62px;
   min-height: 30px;
 }
+.w-swap .list p,
 .w-trade .list p {
   margin: 14px;
   text-align: center;
@@ -3638,6 +3654,7 @@ body.binding .cap:not(.fixed) {
   font-weight: 900;
 }
 .price .coin,
+.w-swap .coin,
 .w-trade .coin {
   width: 12px;
   height: 12px;
@@ -4133,4 +4150,349 @@ body.binding .cap:not(.fixed) {
 }
 #where.nomap #minimap {
   display: none;
+}
+
+/* Friends window: party, buddies and nearby players as cards with a letter
+   face, a status line and actions; invite and add by name at the foot. */
+.w.w-friends {
+  width: 400px;
+}
+.w-friends .tabs {
+  display: flex;
+  gap: 4px;
+  margin: 0 -2px 8px;
+}
+.w-friends .tabs button,
+.w-friends .tabs button:hover,
+.w-friends .tabs button:active {
+  flex: 1;
+  height: 30px;
+  gap: 5px;
+  border: 1px solid #7088ab;
+  border-radius: 7px;
+  background: linear-gradient(#e7ecf3, #c9d3e0);
+  box-shadow: inset 0 1px #fff;
+  color: #4d5b74;
+  font:
+    900 11px/1 Nunito,
+    system-ui,
+    sans-serif;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  text-shadow: none;
+  transform: none;
+}
+.w-friends .tabs button[aria-selected='true'] {
+  border-color: #b4520a;
+  background: linear-gradient(#ffc274, #f08a24);
+  box-shadow: inset 0 1px #ffe2b8;
+  color: #fff;
+  text-shadow: 0 1px #7a3604;
+}
+.w-friends .tabs small {
+  min-width: 15px;
+  padding: 1px 4px;
+  border-radius: 8px;
+  background: #22304a26;
+  font-size: 9px;
+}
+.w-friends .tabs small.alert {
+  background: #e5484d;
+  color: #fff;
+}
+.w-friends .people {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  min-height: 190px;
+  max-height: min(360px, calc((100vh - 260px) / var(--ui, 1)));
+  overflow-y: auto;
+}
+.w-friends .empty {
+  padding: 30px 10px;
+  text-align: center;
+}
+.w-friends .empty b {
+  color: #22304a;
+  font-size: 14px;
+}
+.w-friends .empty p {
+  margin: 6px 0 0;
+  color: #59647a;
+  font-weight: 700;
+  line-height: 1.45;
+}
+.person {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border: 1px solid #c3cfdf;
+  border-radius: 9px;
+  background: #fff;
+}
+.person .face {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: linear-gradient(#6fb3ff, #2f74d0);
+  box-shadow: inset 0 1px #ffffff80;
+  color: #fff;
+  font:
+    900 15px/1 Nunito,
+    sans-serif;
+  font-style: normal;
+}
+.person.online .face {
+  box-shadow:
+    inset 0 1px #ffffff80,
+    0 0 0 2px #fff,
+    0 0 0 4px #4cc35a;
+}
+.person.off {
+  opacity: 0.62;
+}
+.person.off .face {
+  background: linear-gradient(#b5bfcc, #8794a6);
+}
+.person .text {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+.person .text b {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #101a33;
+  font-size: 13.5px;
+}
+.person .text small {
+  overflow: hidden;
+  color: #59647a;
+  font-size: 11.5px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.person .tag,
+.w-swap .tag {
+  padding: 1px 6px;
+  border-radius: 8px;
+  background: linear-gradient(#ffd16a, #f0a419);
+  color: #5a2e00;
+  font-size: 9.5px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.person .hp {
+  height: 5px;
+  margin-top: 2px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, #e5484d var(--fill), #e9dcdc var(--fill));
+}
+.person .cb {
+  min-width: 0;
+  height: 28px;
+  padding: 0 10px;
+  font-size: 11px;
+}
+.w-friends footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+.w-friends footer .hint {
+  color: #59647a;
+  font-weight: 700;
+}
+.byname {
+  display: flex;
+  flex: 1;
+  gap: 6px;
+}
+.byname input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid #9fb0c8;
+  border-radius: 8px;
+  background: #fff;
+  font:
+    700 13px Nunito,
+    sans-serif;
+}
+.byname input:focus {
+  border-color: #f08a24;
+  outline: 2px solid #ffc27455;
+}
+
+/* Invitations over the field: a party or trade request with yes and no. */
+#invites {
+  position: absolute;
+  z-index: 12;
+  left: 50%;
+  top: calc(120px * var(--ui, 1));
+  display: grid;
+  gap: 8px;
+  translate: -50% 0;
+  zoom: var(--ui, 1);
+}
+#invites[hidden] {
+  display: none;
+}
+.invite {
+  display: grid;
+  gap: 9px;
+  min-width: 300px;
+  padding: 12px 14px;
+  border: 1px solid #0b0d11;
+  border-radius: 12px;
+  background: linear-gradient(#3d434ef2, #1d2026f2);
+  box-shadow: 0 8px 24px #0008;
+  color: #fff;
+  animation: invite-in 0.25s ease-out;
+}
+.invite p {
+  margin: 0;
+  font:
+    800 14px/1.3 Nunito,
+    sans-serif;
+  text-align: center;
+}
+.invite .row {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+@keyframes invite-in {
+  from {
+    opacity: 0;
+    translate: 0 -8px;
+  }
+}
+
+/* The card beside a clicked player. */
+.pmenu {
+  position: fixed;
+  z-index: 40;
+  width: 390px;
+  padding: 6px;
+  border: 1px solid #0b0d11;
+  border-radius: 12px;
+  background: linear-gradient(#3d434ef2, #1d2026f2);
+  box-shadow: 0 8px 24px #0008;
+}
+
+.pmenu .text {
+  min-width: 96px;
+}
+
+/* Trade: each side's nine slots and mesos above your own items. */
+.w.w-swap {
+  width: 460px;
+}
+.w-swap .cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.w-swap .side {
+  padding: 8px;
+  border: 1px solid #c3cfdf;
+  border-radius: 9px;
+  background: #fff;
+}
+.w-swap .side.agreed {
+  border-color: #4cc35a;
+  box-shadow: 0 0 0 2px #4cc35a44;
+}
+.w-swap h3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 0 6px;
+  color: #101a33;
+  font-size: 13px;
+}
+.w-swap .offer {
+  display: grid;
+  grid-template-columns: repeat(3, 44px);
+  justify-content: center;
+  gap: 5px;
+}
+.w-swap .slot {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid #c9d3e0;
+  border-radius: 8px;
+  background: linear-gradient(#f4f7fb, #e3e9f1);
+}
+.w-swap .slot.full {
+  border-color: #9fb0c8;
+  background: linear-gradient(#ffffff, #eef3f9);
+}
+.w-swap .slot img {
+  max-width: 70%;
+  max-height: 70%;
+  image-rendering: pixelated;
+}
+.w-swap .slot .qty {
+  position: absolute;
+  right: 4px;
+  bottom: 2px;
+  color: #101a33;
+  font-size: 11px;
+  font-weight: 900;
+  text-shadow:
+    0 0 2px #fff,
+    0 0 2px #fff;
+}
+.w-swap .purse {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 6px;
+  color: #59647a;
+  font-weight: 800;
+}
+.w-swap .yours {
+  margin-top: 8px;
+}
+.w-swap .yours .list {
+  max-height: min(170px, calc((100vh - 400px) / var(--ui, 1)));
+  overflow-y: auto;
+}
+.w-swap .wait {
+  margin: 10px 0 0;
+  color: #59647a;
+  font-weight: 800;
+  text-align: center;
+}
+.w-swap footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+.w-swap footer input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid #9fb0c8;
+  border-radius: 8px;
+  font:
+    700 13px Nunito,
+    sans-serif;
 }

@@ -9,7 +9,7 @@ import { canLearn } from '../game/jobs.ts';
 import { journal } from '../game/quests.ts';
 import { Motion, terrain, walls } from './physics.ts';
 import { equipped } from '../game/equipment.ts';
-import type { Act, Command, Event, MapView, Point, Frame } from './messages.ts';
+import type { Act, Command, Community, Event, MapView, Point, Frame } from './messages.ts';
 import type { ClientAssets } from '../wz/assets.ts';
 import { Herd, gait, act as mobAct } from './mobs.ts';
 import { AdminTools } from './admin.ts';
@@ -371,8 +371,181 @@ export class Adventure {
     }
   }
   private lastJournal = '';
+  // Party, buddies, nearby players and trade go out when they change. Buddies
+  // come from the database, so they are read every two seconds or after a change.
+  private lastCommunity = '';
+  private buddies: Community['buddies'] = [];
+  private buddiesAt = 0;
+  private community() {
+    const { p } = this;
+    const { social, data, field } = p;
+    const now = Date.now();
+    if (now - this.buddiesAt > 2000) {
+      this.buddiesAt = now;
+      this.buddies = p.store.contacts(p.c.id).map((b) => {
+        const on = social.online.get(b.id);
+        return {
+          id: b.id,
+          name: b.name,
+          online: !!b.accepted && !!on,
+          channel: b.accepted && on ? on.channel.index + 1 : 0,
+          ...(!b.accepted && { pending: b.sender === p.c.id ? ('out' as const) : ('in' as const) }),
+        };
+      });
+    }
+    const member = (q: Player) => ({ id: q.c.id, name: q.c.name, level: q.c.level, job: q.c.job });
+    const group = social.party(p);
+    const invite = social.invitation(p);
+    const trade = p.trade?.view(p);
+    const named = (o: NonNullable<typeof trade>['mine']) => ({
+      ...o,
+      items: o.items.map((i) => ({ ...i, name: data.names.Items[i.id] ?? 'Item ' + i.id })),
+    });
+    const view: Community = {
+      type: 'community',
+      ...(group && {
+        party: {
+          leader: group.leader,
+          members: [...group.members].map((id) => {
+            const q = social.online.get(id);
+            if (!q)
+              return {
+                id,
+                name: this.known.get(id) ?? 'Away',
+                level: 0,
+                job: 0,
+                online: false,
+                map: '',
+                channel: 0,
+                here: false,
+              };
+            this.known.set(id, q.c.name);
+            const here = q.field === field;
+            return {
+              ...member(q),
+              online: true,
+              map: data.names.Maps[q.c.map] ?? '',
+              channel: q.channel.index + 1,
+              here,
+              ...(here && { hp: q.c.hp, maxHp: q.buffs.maxHp }),
+            };
+          }),
+        },
+      }),
+      ...(invite && { invite: { from: invite.from } }),
+      buddies: this.buddies,
+      nearby: [...field.players.values()]
+        .filter((q) => q !== p)
+        .slice(0, 20)
+        .map(member),
+      ...(trade && {
+        trade: {
+          state: trade.state,
+          mine: named(trade.mine),
+          ...(trade.theirs && { theirs: named(trade.theirs) }),
+        },
+      }),
+    };
+    const encoded = JSON.stringify(view);
+    if (encoded !== this.lastCommunity) {
+      this.lastCommunity = encoded;
+      this.send(view, encoded);
+    }
+  }
+  /** Names of party members seen online, to show them while they are away. */
+  private readonly known = new Map<number, string>();
+  /** Find a player for a party, buddy or trade command, or say why not. */
+  private someone(id?: number, name?: string) {
+    const { social } = this.p;
+    const q = id !== undefined ? social.online.get(id) : name ? social.named(name) : undefined;
+    if (!q) this.notice((name ? name + ' is' : 'That player is') + ' not online.');
+    else if (q === this.p) return void this.notice("That's you!");
+    return q;
+  }
+  private party(op: Extract<Command, { type: 'party' }>) {
+    const { social } = this.p;
+    const w = () => new Writer();
+    switch (op.op) {
+      case 'create':
+        return this.packet(In.PartyCreate, w().u8(1));
+      case 'leave':
+        return this.packet(In.PartyCreate, w().u8(2));
+      case 'accept': {
+        const invite = social.invitation(this.p);
+        if (!invite) return this.notice('That invitation has expired.');
+        return this.packet(In.PartyCreate, w().u8(3).i32(invite.id));
+      }
+      case 'decline':
+        return this.packet(In.PartyMessage, w().u8(21));
+      case 'invite': {
+        const q = this.someone(op.id, op.name);
+        if (!q) return;
+        if (social.party(q)) return this.notice(q.c.name + ' is already in a party.');
+        // Inviting without a party starts one, as later clients do.
+        if (!social.party(this.p)) this.packet(In.PartyCreate, w().u8(1));
+        const g = social.party(this.p);
+        if (g?.leader !== this.p.c.id) return this.notice('Only the party leader can invite.');
+        this.packet(In.PartyCreate, w().u8(4).i32(q.c.id));
+        return this.notice('Invited ' + q.c.name + ' to your party.');
+      }
+      case 'kick':
+        if (op.id !== undefined) this.packet(In.PartyCreate, w().u8(5).i32(op.id));
+        return;
+    }
+  }
+  private buddy(op: Extract<Command, { type: 'buddy' }>) {
+    this.buddiesAt = 0;
+    if (op.op === 'add') {
+      const name =
+        op.name ?? (op.id !== undefined ? this.p.social.online.get(op.id)?.c.name : undefined);
+      if (!name) return this.notice('Type a name to add.');
+      if (name.toLowerCase() === this.p.c.name.toLowerCase()) return this.notice("That's you!");
+      return this.packet(In.Buddy, new Writer().u8(1).string(name));
+    }
+    if (op.id !== undefined)
+      this.packet(In.Buddy, new Writer().u8(op.op === 'accept' ? 2 : 3).i32(op.id));
+    // The other side's list refreshes on its next read.
+  }
+  private trade(op: Extract<Command, { type: 'trade' }>) {
+    const { p } = this;
+    const w = (code: number) => new Writer().u8(code);
+    const go = (x: Writer) => this.packet(In.PlayerInteraction, x);
+    switch (op.op) {
+      case 'invite': {
+        const q = op.id !== undefined ? p.field.players.get(op.id) : undefined;
+        if (!q || q === p) return this.notice('Stand on the same map to trade.');
+        if (q.busy) return this.notice(q.c.name + ' is busy right now.');
+        if (p.busy && !p.trade) return this.notice('Finish what you are doing first.');
+        if (!p.trade) go(w(0).u8(3));
+        go(w(2).i32(q.c.id));
+        return this.notice('Asked ' + q.c.name + ' to trade.');
+      }
+      case 'accept':
+        return go(w(4));
+      case 'decline':
+        return go(w(3));
+      case 'cancel':
+        return go(w(10));
+      case 'confirm':
+        return go(w(17));
+      case 'meso':
+        if (op.amount) go(w(16).i32(op.amount));
+        return;
+      case 'item': {
+        const item = op.index !== undefined ? p.c.items[op.index] : undefined;
+        const view = p.trade?.view(p);
+        if (!item || item.slot <= 0 || !view) return;
+        const taken = new Set(view.mine.items.map((i) => i.at));
+        const at = [1, 2, 3, 4, 5, 6, 7, 8, 9].find((n) => !taken.has(n));
+        if (!at) return this.notice('The trade window is full.');
+        const n = Math.min(item.quantity, op.quantity ?? item.quantity);
+        return go(w(15).u8(tab(item.id)).i16(item.slot).i16(n).u8(at));
+      }
+    }
+  }
   snapshot() {
     if (this.statsDirty) this.stats();
+    this.community();
     const { field, data, body } = this.p;
     const visible = (at: Point) =>
       Math.abs(body.position.x - at.x) < 1100 && Math.abs(body.position.y - at.y) < 800;
@@ -661,6 +834,15 @@ export class Adventure {
         this.packet(In.NpcShop, new Writer().u8(1).i16(item.slot).i32(item.id).i16(n));
         return;
       }
+      case 'party':
+        return this.party(msg);
+      case 'buddy':
+        return this.buddy(msg);
+      case 'trade':
+        this.trade(msg);
+        // Items and mesos may have moved.
+        this.statsDirty = true;
+        return;
       case 'vault': {
         if (p.storageFee === undefined) return;
         const w = new Writer();

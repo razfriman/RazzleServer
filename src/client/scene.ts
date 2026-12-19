@@ -175,6 +175,14 @@ export class Scene {
       (n) => Math.abs(x / zoom - ox - n.x) < 38 && Math.abs(y / zoom - oy - n.y + 45) < 61,
     )?.id;
   }
+  /** The other player drawn under a screen point, if any. */
+  playerAt(x: number, y: number) {
+    const { ox, oy, zoom } = this.transform;
+    const self = this.field?.self;
+    for (const [id, p] of this.positions)
+      if (id !== self && Math.abs(x / zoom - ox - p.x) < 26 && Math.abs(y / zoom - oy - p.y + 34) < 40)
+        return { id, name: this.frame?.players.find((q) => q.id === id)?.name ?? '' };
+  }
   private active = false;
   private snaps: Snap[] = [];
   /** Local clock minus server clock, taken from the fastest arrival. */

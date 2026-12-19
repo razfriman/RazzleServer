@@ -4,7 +4,7 @@
 
 export type ActKey = 'attack' | 'jump' | 'loot' | 'talk' | 'map';
 export type WinKey =
-  'items' | 'equip' | 'stats' | 'skills' | 'quests' | 'keys' | 'menu' | 'admin' | 'help';
+  'items' | 'equip' | 'stats' | 'skills' | 'quests' | 'friends' | 'keys' | 'menu' | 'admin' | 'help';
 export type Binding =
   | { t: 'act'; k: ActKey }
   | { t: 'win'; k: WinKey }
@@ -24,6 +24,7 @@ export const winNames: Record<WinKey, string> = {
   stats: 'Stats',
   skills: 'Skills',
   quests: 'Quests',
+  friends: 'Friends',
   keys: 'Key setting',
   menu: 'Menu',
   admin: 'Admin',
@@ -60,6 +61,7 @@ export const defaults: Record<string, Binding> = {
   KeyC: { t: 'win', k: 'stats' },
   KeyK: { t: 'win', k: 'skills' },
   KeyL: { t: 'win', k: 'quests' },
+  KeyP: { t: 'win', k: 'friends' },
   KeyB: { t: 'win', k: 'keys' },
   Backquote: { t: 'win', k: 'admin' },
   F1: { t: 'win', k: 'help' },

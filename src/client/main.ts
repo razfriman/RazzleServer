@@ -1,4 +1,11 @@
-import type { Action, Command, Event as Message, Stats, MapView } from '../browser/messages.ts';
+import type {
+  Action,
+  Command,
+  Community,
+  Event as Message,
+  Stats,
+  MapView,
+} from '../browser/messages.ts';
 import { hero } from './sprites.ts';
 import { Scene } from './scene.ts';
 import { sfx, soundOn, tone, toggle } from './sound.ts';
@@ -271,6 +278,8 @@ function spec(kind: WinKey): Spec | undefined {
       return { build: () => skillWindow(stats!), at: [0.32, 0.2] };
     case 'quests':
       return { build: () => questWindow(), at: [0.75, 0.18] };
+    case 'friends':
+      return { build: () => friendsWindow(), at: [0.22, 0.22] };
     case 'keys':
       return { build: () => keyWindow(stats!), at: [0.5, 0.97] };
     case 'admin':
@@ -309,6 +318,12 @@ function signature(kind: string) {
       return JSON.stringify([s.skills, s.sp, s.job, keyVersion, pending]);
     case 'quests':
       return JSON.stringify([questLog, questTab]);
+    case 'friends': {
+      const { trade: _, ...rest } = crowd ?? {};
+      return JSON.stringify([rest, friendsTab]);
+    }
+    case 'trade':
+      return JSON.stringify([crowd?.trade, s.items.filter((i) => i.slot > 0), s.meso, tradeTab]);
     case 'keys':
       return JSON.stringify([
         s.items.filter((i) => tabOf(i) === 2 && i.slot > 0),
@@ -1382,6 +1397,9 @@ function receive(msg: Message) {
       scene.marks = msg.marks;
       refreshWindows();
       break;
+    case 'community':
+      community(msg);
+      break;
     case 'shop':
       shopData = msg;
       openTrade('shop');
@@ -1723,6 +1741,7 @@ let shopData: ShopMsg | undefined,
   quietClose = false;
 desk.onClose = (kind) => {
   if ((kind === 'shop' || kind === 'storage') && !quietClose) action('cancel');
+  if (kind === 'trade' && !quietClose && crowd?.trade) send({ type: 'trade', op: 'cancel' });
 };
 function openTrade(kind: 'shop' | 'storage') {
   closeTrade(kind);
@@ -1922,6 +1941,314 @@ function storageWindow(s: Stats) {
     mine$,
   );
   w.append(cols, foot);
+  return w;
+}
+
+// ---- Friends: party, buddies and players nearby, plus trading --------------------
+let crowd: Community | undefined;
+let friendsTab: 'party' | 'buddies' | 'nearby' = 'party';
+function community(msg: Community) {
+  const before = crowd;
+  crowd = msg;
+  invites();
+  // The trade window follows the trade: open while one is under way, gone after.
+  const t = msg.trade;
+  if (t && t.state !== 'invited') {
+    if (!desk.has('trade')) {
+      signatures.set('trade', signature('trade'));
+      desk.show('trade', { build: () => swapWindow(stats!), at: [0.35, 0.25] });
+      sfx('UI/DlgNotice');
+    }
+  } else if (desk.has('trade')) {
+    quietClose = true;
+    desk.close('trade');
+    quietClose = false;
+  }
+  if (before?.party && !msg.party) log('You left the party.');
+  if (!before?.party && msg.party && msg.party.members.length > 1) log('You joined a party.');
+  refreshWindows();
+}
+const jobName = (job: number) => jobs[job] ?? 'Adventurer';
+/** Cards over the field for a party or trade invitation, with yes and no. */
+let inviteKey = '';
+function invites() {
+  const box = el('invites');
+  // Rebuilt only when they change, so a click in progress is not lost.
+  const key = JSON.stringify([
+    crowd?.invite,
+    crowd?.trade?.state === 'invited' && crowd.trade.theirs?.name,
+  ]);
+  if (key === inviteKey) return;
+  inviteKey = key;
+  box.replaceChildren();
+  const card = (text: string, yes: string, onYes: () => void, onNo: () => void) => {
+    const c = node('div', '', 'invite');
+    const row = node('div', '', 'row');
+    row.append(clientButton(yes, onYes, 'orange'), clientButton('No thanks', onNo, 'blue'));
+    c.append(node('p', text), row);
+    box.append(c);
+  };
+  if (crowd?.invite)
+    card(
+      crowd.invite.from + ' invited you to a party.',
+      'Join',
+      () => send({ type: 'party', op: 'accept' }),
+      () => send({ type: 'party', op: 'decline' }),
+    );
+  if (crowd?.trade?.state === 'invited')
+    card(
+      (crowd.trade.theirs?.name ?? 'Someone') + ' wants to trade.',
+      'Trade',
+      () => send({ type: 'trade', op: 'accept' }),
+      () => send({ type: 'trade', op: 'decline' }),
+    );
+  box.hidden = !box.childElementCount;
+}
+/** A name box with a button, for inviting or adding someone by name. */
+function nameForm(label: string, go: string, act: (name: string) => void) {
+  const f = node('form', '', 'byname');
+  const input = node('input');
+  input.maxLength = 12;
+  input.placeholder = label;
+  input.setAttribute('aria-label', label);
+  f.append(
+    input,
+    clientButton(go, () => f.requestSubmit(), 'orange'),
+  );
+  f.onsubmit = (e) => {
+    e.preventDefault();
+    if (input.value.trim()) act(input.value.trim());
+    input.value = '';
+  };
+  return f;
+}
+function person(name: string, sub: string, ...actions: HTMLElement[]) {
+  const r = node('div', '', 'person');
+  const text = node('div', '', 'text');
+  text.append(node('b', name), node('small', sub));
+  r.append(node('i', name.slice(0, 1).toUpperCase(), 'face'), text, ...actions);
+  return r;
+}
+function friendsWindow() {
+  const w = frame('w-friends', 'Friends');
+  const c = crowd;
+  const tabs = node('div', '', 'tabs');
+  tabs.setAttribute('role', 'tablist');
+  const pending = c?.buddies.filter((b) => b.pending === 'in').length ?? 0;
+  for (const [key, name, n] of [
+    ['party', 'Party', c?.party?.members.length ?? 0],
+    ['buddies', 'Buddies', pending || (c?.buddies.filter((b) => b.online).length ?? 0)],
+    ['nearby', 'Nearby', c?.nearby.length ?? 0],
+  ] as const) {
+    const t = button('', () => {
+      friendsTab = key;
+      refreshWindows('friends');
+    });
+    t.setAttribute('role', 'tab');
+    t.setAttribute('aria-selected', String(friendsTab === key));
+    t.append(name);
+    if (n) t.append(node('small', String(n), key === 'buddies' && pending ? 'alert' : ''));
+    tabs.append(t);
+  }
+  const list = node('div', '', 'well people');
+  list.dataset.scroll = 'friends-' + friendsTab;
+  const empty = (title: string, text: string) => {
+    const e = node('div', '', 'empty');
+    e.append(node('b', title), node('p', text));
+    list.append(e);
+  };
+  const foot = node('footer');
+  const self = field?.self;
+  if (friendsTab === 'party') {
+    const party = c?.party;
+    const lead = !!party && party.leader === self;
+    if (!party) {
+      empty('Not in a party', 'Invite someone by name, or from the Nearby tab, to start one.');
+    }
+    for (const m of party?.members ?? []) {
+      const sub = m.online
+        ? `Lv. ${m.level} ${jobName(m.job)} · ${m.here ? 'Here' : m.map + ' · Ch. ' + m.channel}`
+        : 'Offline';
+      const row = person(
+        m.name,
+        sub,
+        ...(lead && m.id !== self
+          ? [clientButton('Kick', () => send({ type: 'party', op: 'kick', id: m.id }), 'blue')]
+          : []),
+      );
+      row.classList.toggle('off', !m.online);
+      if (m.id === party!.leader) row.querySelector('b')!.append(node('span', 'Leader', 'tag'));
+      if (m.hp !== undefined && m.maxHp) {
+        const bar = node('i', '', 'hp');
+        bar.style.setProperty('--fill', (m.hp / m.maxHp) * 100 + '%');
+        row.querySelector('.text')!.append(bar);
+      }
+      list.append(row);
+    }
+    foot.append(
+      nameForm('Invite by name', 'Invite', (name) => send({ type: 'party', op: 'invite', name })),
+    );
+    if (party) foot.append(clientButton('Leave', () => send({ type: 'party', op: 'leave' }), 'blue'));
+    else foot.append(clientButton('Create', () => send({ type: 'party', op: 'create' }), 'blue'));
+  } else if (friendsTab === 'buddies') {
+    if (!c?.buddies.length)
+      empty('No buddies yet', 'Add a friend by name; they accept from their own list.');
+    const order = [...(c?.buddies ?? [])].sort(
+      (a, b) => +(b.pending === 'in') - +(a.pending === 'in') || +b.online - +a.online,
+    );
+    for (const b of order) {
+      const sub =
+        b.pending === 'in'
+          ? 'Wants to be your buddy'
+          : b.pending === 'out'
+            ? 'Request sent'
+            : b.online
+              ? 'Online · Ch. ' + b.channel
+              : 'Offline';
+      const actions =
+        b.pending === 'in'
+          ? [
+              clientButton('Accept', () => send({ type: 'buddy', op: 'accept', id: b.id }), 'orange'),
+              clientButton('Decline', () => send({ type: 'buddy', op: 'remove', id: b.id }), 'blue'),
+            ]
+          : [clientButton('Remove', () => send({ type: 'buddy', op: 'remove', id: b.id }), 'blue')];
+      const row = person(b.name, sub, ...actions);
+      row.classList.toggle('off', !b.online && !b.pending);
+      row.classList.toggle('online', b.online);
+      list.append(row);
+    }
+    foot.append(nameForm('Add by name', 'Add', (name) => send({ type: 'buddy', op: 'add', name })));
+  } else {
+    if (!c?.nearby.length) empty('Nobody else here', 'Players on this map show up here.');
+    for (const m of c?.nearby ?? []) list.append(nearbyRow(m));
+    foot.append(node('small', 'Click a player in the world for the same options.', 'hint'));
+  }
+  w.append(tabs, list, foot);
+  return w;
+}
+function nearbyRow(m: Community['nearby'][number]) {
+  const inParty = crowd?.party?.members.some((x) => x.id === m.id);
+  const isBuddy = crowd?.buddies.some((b) => b.id === m.id);
+  const party = clientButton('Party', () => send({ type: 'party', op: 'invite', id: m.id }), 'orange');
+  party.disabled = !!inParty;
+  const buddy = clientButton('Buddy', () => send({ type: 'buddy', op: 'add', id: m.id }), 'blue');
+  buddy.disabled = !!isBuddy;
+  const trade = clientButton('Trade', () => send({ type: 'trade', op: 'invite', id: m.id }), 'green');
+  return person(m.name, `Lv. ${m.level} ${jobName(m.job)}`, party, buddy, trade);
+}
+/** A small card by a clicked player: party, buddy and trade. */
+function playerMenu(id: number, x: number, y: number) {
+  const m = crowd?.nearby.find((p) => p.id === id);
+  const old = document.querySelector('.pmenu');
+  old?.remove();
+  if (!m) return;
+  const card = node('div', '', 'pmenu');
+  card.append(nearbyRow(m));
+  card.style.left = Math.max(10, Math.min(x - 195, innerWidth - 400)) + 'px';
+  card.style.top = Math.max(10, y - 90) + 'px';
+  document.body.append(card);
+  card.onclick = () => card.remove();
+  setTimeout(() =>
+    addEventListener(
+      'pointerdown',
+      (e) => {
+        if (!card.contains(e.target as Node)) card.remove();
+      },
+      { once: true },
+    ),
+  );
+}
+function offerGrid(o: NonNullable<Community['trade']>['mine'] | undefined, title: string, me: boolean) {
+  const side = node('section', '', 'side' + (o?.confirmed ? ' agreed' : ''));
+  const head = node('h3', title);
+  if (o?.confirmed) head.append(node('span', 'Ready', 'tag'));
+  const grid = node('div', '', 'offer');
+  for (let at = 1; at <= 9; at++) {
+    const i = o?.items.find((x) => x.at === at);
+    const slot = node('span', '', 'slot' + (i ? ' full' : ''));
+    if (i) {
+      iconOf(i.id, slot);
+      slot.tabIndex = 0;
+      attachTip(slot, { id: i.id, name: i.name, quantity: i.quantity }, () => stats, iconOf);
+      if (i.quantity > 1) slot.append(node('span', String(i.quantity), 'qty'));
+    }
+    grid.append(slot);
+  }
+  const purse = node('div', '', 'purse');
+  purse.append(node('small', me ? 'You offer' : 'They offer'), mesos(o?.meso ?? 0));
+  side.append(head, grid, purse);
+  return side;
+}
+function swapWindow(s: Stats) {
+  const t = crowd?.trade;
+  const w = frame('w-swap', 'Trade' + (t?.theirs ? ' with ' + t.theirs.name : ''));
+  if (!t) return w;
+  const cols = node('div', '', 'cols');
+  cols.append(offerGrid(t.mine, 'You', true), offerGrid(t.theirs, t.theirs?.name ?? 'Waiting…', false));
+  w.append(cols);
+  if (t.state === 'waiting') {
+    w.append(node('p', `Waiting for ${t.theirs?.name ?? 'them'} to answer…`, 'hint wait'));
+    const foot = node('footer');
+    foot.append(clientButton('Cancel', () => send({ type: 'trade', op: 'cancel' }), 'blue'));
+    w.append(foot);
+    return w;
+  }
+  const locked = t.mine.confirmed || !!t.theirs?.confirmed;
+  const bag = node('div', '', 'well list');
+  bag.dataset.scroll = 'swap-bag';
+  const offered = new Set(t.mine.items.map((i) => i.id));
+  for (const { item, index } of mine(s)) {
+    const n = qtyBox(item.quantity, 'How many ' + item.name);
+    n.value = String(item.quantity);
+    const go = clientButton('Offer', () =>
+      send({ type: 'trade', op: 'item', index, quantity: Number(n.value) || 1 }),
+    );
+    go.disabled = locked || t.mine.items.length >= 9 || (offered.has(item.id) && tabOf(item) === 1);
+    bag.append(
+      tradeRow(
+        item.id,
+        item.name,
+        item.quantity > 1 ? '× ' + item.quantity : '',
+        ...(item.quantity > 1 ? [n] : []),
+        go,
+      ),
+    );
+  }
+  if (!bag.childElementCount) bag.append(node('p', 'Nothing in this tab.', 'hint'));
+  const yours = node('section', '', 'yours');
+  yours.append(tradeTabs(), bag);
+  const foot = node('footer');
+  const amount = node('input');
+  amount.type = 'number';
+  amount.min = '1';
+  amount.max = String(s.meso);
+  amount.placeholder = 'Mesos';
+  amount.setAttribute('aria-label', 'Mesos to offer');
+  amount.disabled = locked;
+  const add = clientButton(
+    'Add mesos',
+    () => {
+      const n = Math.min(s.meso - t.mine.meso, Math.floor(Number(amount.value) || 0));
+      if (n > 0) send({ type: 'trade', op: 'meso', amount: n });
+      amount.value = '';
+    },
+    'blue',
+  );
+  add.disabled = locked;
+  const ok = clientButton(
+    t.mine.confirmed ? 'Waiting…' : t.theirs?.confirmed ? 'Accept trade' : 'Ready',
+    () => send({ type: 'trade', op: 'confirm' }),
+    'green',
+  );
+  ok.disabled = t.mine.confirmed;
+  ok.title = 'Both sides press Ready to swap; offers lock once either does.';
+  foot.append(
+    amount,
+    add,
+    ok,
+    clientButton('Cancel', () => send({ type: 'trade', op: 'cancel' }), 'blue'),
+  );
+  w.append(yours, foot);
   return w;
 }
 
@@ -2389,7 +2716,9 @@ el('chat').onsubmit = (e) => {
 message.onfocus = reset;
 el('world').addEventListener('pointerup', (e) => {
   const npc = scene.npcAt(e.clientX, e.clientY);
-  if (npc) send({ type: 'npc', id: npc });
+  if (npc) return send({ type: 'npc', id: npc });
+  const who = scene.playerAt(e.clientX, e.clientY);
+  if (who) playerMenu(who.id, e.clientX, e.clientY);
 });
 
 el('close').onclick = close;

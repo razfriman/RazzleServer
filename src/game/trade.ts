@@ -59,6 +59,29 @@ export class Trade {
     const w = packet(action.room).u8(3).u8(2).u8(0).u8(0);
     owner.send(appearance(w, owner.c).string(owner.c.name).u8(255));
   }
+  /** What one side of the trade sees: who, what is on the table and who has agreed. */
+  view(p: Player) {
+    const mine = p === this.owner.player ? this.owner : this.visitor;
+    const theirs = mine === this.owner ? this.visitor : this.owner;
+    if (!mine) return;
+    const side = (o?: Offer) =>
+      o && {
+        name: o.player.c.name,
+        meso: o.meso,
+        confirmed: o.confirmed,
+        items: [...o.items].map(([at, i]) => ({ at, id: i.id, quantity: i.quantity })),
+      };
+    return {
+      // Waiting: the owner has opened a trade nobody has joined; invited: someone asked you.
+      state: this.active
+        ? ('open' as const)
+        : mine === this.owner
+          ? ('waiting' as const)
+          : ('invited' as const),
+      mine: side(mine)!,
+      theirs: side(theirs),
+    };
+  }
   close(success = false) {
     for (const side of [this.owner, this.visitor]) {
       if (!side) continue;
