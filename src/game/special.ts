@@ -54,15 +54,16 @@ export function special(p: Player, r: Reader) {
     c[b]--;
     p.stats(a, b);
   } else if (id === 2150000) {
-    field.broadcast(new Writer(Out.JukeboxEffect).i32(id).string(c.name));
     field.musicUntil = p.channel.now() + 30000;
+    field.broadcast(new Writer(Out.JukeboxEffect).i32(id).string(c.name));
   } else if (id >= 2140000 && id <= 2140002) {
     const amount = p.data.items.get(id)?.Meso;
     if (!amount || !p.money(amount)) return p.stats();
     p.send(new Writer(Out.Message).u8(5).i32(amount).i16(0));
   } else if (id >= 2090000 && id <= 2090008) {
-    field.broadcast(new Writer(Out.WeatherEffect).bool(false).i32(id).string(r.string(150)));
+    // The end time first, so everyone told about the weather knows how long it lasts.
     field.weatherUntil = p.channel.now() + 30000;
+    field.broadcast(new Writer(Out.WeatherEffect).bool(false).i32(id).string(r.string(150)));
   } else {
     const world = id === 2082000;
     const w = new Writer(Out.Notice).u8(world ? 3 : 2).string(c.name + ' : ' + r.string(150));

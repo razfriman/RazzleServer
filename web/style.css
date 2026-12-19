@@ -5552,3 +5552,224 @@ svg.emblem {
   padding: 0;
   accent-color: #f08a24;
 }
+
+/* Weather from cash items drifts over the field, under the interface. */
+#weather {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+#weather[hidden],
+#weather-note[hidden],
+#shout[hidden] {
+  display: none;
+}
+#weather-note {
+  position: absolute;
+  z-index: 12;
+  left: 50%;
+  /* Zoom scales this offset too, so it is given unscaled. */
+  top: 104px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(560px, 80vw);
+  padding: 8px 16px 8px 10px;
+  translate: -50% 0;
+  border: 1px solid #ffffff60;
+  border-radius: 999px;
+  background: #0f2138c4;
+  box-shadow: 0 6px 18px #0006;
+  color: #fff;
+  font:
+    800 calc(14px * var(--ui, 1)) / 1.3 Nunito,
+    sans-serif;
+  pointer-events: none;
+  zoom: var(--ui, 1);
+}
+#weather-note .icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: #ffffff1f;
+}
+/* A world megaphone: a pink banner across the top, as the client shows them. */
+#shout {
+  position: absolute;
+  z-index: 13;
+  left: 50%;
+  top: calc(28px * var(--ui, 1));
+  max-width: min(720px, 80vw);
+  padding: 9px 20px;
+  translate: -50% 0;
+  border: 1px solid #8f1d4f;
+  border-radius: 12px;
+  background: linear-gradient(#ff9cc8, #e2558f);
+  box-shadow: 0 8px 22px #0007;
+  color: #fff;
+  font:
+    900 calc(15px * var(--ui, 1)) / 1.3 Nunito,
+    sans-serif;
+  text-align: center;
+  text-shadow: 0 1px 1px #7a1440;
+  pointer-events: none;
+}
+#shout.show {
+  animation: announce 7s ease both;
+}
+#log .c-mega {
+  background: #1d4f8acc;
+  color: #e6f2ff;
+}
+#log .c-world {
+  background: #b7366ecc;
+  color: #fff;
+}
+
+/* Cash item windows: a megaphone's message, the Teleport Rock's maps, AP reset. */
+.w.w-special {
+  width: 400px;
+}
+.sphead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  border: 1px solid #c3cfdf;
+  border-radius: 10px;
+  background: linear-gradient(#fff, #eef2f8);
+}
+.sphead .icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 9px;
+  background: #e6ecf4;
+}
+.sphead b {
+  flex: 1;
+  color: #101a33;
+  font-size: 15px;
+}
+.sphead small {
+  color: #59647a;
+  font-weight: 800;
+}
+.spform {
+  display: grid;
+  gap: 8px;
+}
+.spform p {
+  margin: 0;
+  color: #59647a;
+  font-weight: 700;
+  line-height: 1.4;
+}
+.spform input:not([type='checkbox']),
+.spform select {
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid #9fb0c8;
+  border-radius: 8px;
+  background: #fff;
+  font:
+    700 13.5px Nunito,
+    sans-serif;
+}
+.spform .count {
+  justify-self: end;
+  margin-top: -4px;
+  color: #8592a8;
+  font-weight: 800;
+}
+.spform .preview {
+  padding: 7px 11px;
+  border-radius: 8px;
+  color: #fff;
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+.spform .preview.c-mega {
+  background: #1d4f8a;
+}
+.spform .preview.c-world {
+  background: #b7366e;
+}
+.spform .preview.c-weather {
+  background: #0f2138;
+}
+.spform .check,
+.w-special .check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #59647a;
+  font-weight: 800;
+}
+.spform .check input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+  accent-color: #f08a24;
+}
+.spform.reset label {
+  display: grid;
+  grid-template-columns: 60px 1fr;
+  align-items: center;
+  gap: 8px;
+  color: #59647a;
+  font-weight: 800;
+}
+.w-special .rocks {
+  display: grid;
+  gap: 6px;
+}
+.w-special .rocks h3 {
+  margin: 4px 0 0;
+  color: #22304a;
+  font:
+    900 12px/1 Nunito,
+    sans-serif;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.w-special .rock {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px 6px 12px;
+  border: 1px solid #c3cfdf;
+  border-radius: 9px;
+  background: #fff;
+}
+.w-special .rock.here {
+  border-color: #4cc35a;
+}
+.w-special .rock b {
+  flex: 1;
+  color: #101a33;
+}
+.w-special .rock .cb {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 11px;
+}
+.w-special footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+}
+.w-special footer .hint {
+  flex: 1;
+  color: #59647a;
+  font-weight: 700;
+}

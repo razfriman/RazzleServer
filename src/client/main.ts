@@ -17,6 +17,7 @@ import { Desk, type Spec } from './desk.ts';
 import { attachTip } from './tooltip.ts';
 import { Minimap } from './minimap.ts';
 import { emblemSvg, marks, palette, shapes } from './emblem.ts';
+import { Weather } from './weather.ts';
 import { Expander } from './wire.ts';
 import * as keyset from './keys.ts';
 import type { Binding, WinKey } from './keys.ts';
@@ -341,6 +342,10 @@ function signature(kind: string) {
       return JSON.stringify([crowd?.guild, crowd?.founding, guildTab, noticeEditing, draft, ranking]);
     case 'board':
       return JSON.stringify([boardData, boardCompose, crowd?.guild?.rank]);
+    case 'special': {
+      const item = specialItem && s.items[specialItem.index];
+      return JSON.stringify([specialItem, item?.id, item?.quantity, rocksView]);
+    }
     case 'cash':
       return JSON.stringify([cashData, s.meso]);
     case 'settings':
@@ -891,7 +896,7 @@ function cell(item: Item | undefined, index: number, label = '') {
     const keys = boundKeys({ t: 'item', id: item.id });
     if (keys.length) b.append(node('kbd', keys[0], 'key'));
   }
-  const use = () => item.usable && send({ type: 'item', index });
+  const use = () => useItem(index);
   b.ondblclick = use;
   b.onkeydown = (e) => {
     if (e.key === 'Enter') use();
@@ -1558,6 +1563,25 @@ function receive(msg: Message) {
     case 'kicked':
       kicked = msg.text;
       break;
+    case 'megaphone':
+      log(
+        (msg.world && msg.channel ? `Ch. ${msg.channel} · ` : '') + msg.text,
+        msg.world ? 'c-world' : 'c-mega',
+      );
+      if (msg.world) shout(msg.text, msg.channel);
+      sfx('UI/DlgNotice');
+      break;
+    case 'weather':
+      weather.start(msg.art, msg.float, msg.ms);
+      weatherNote(msg.item, msg.text, msg.ms);
+      break;
+    case 'jukebox':
+      if (msg.item) log(`${msg.name} played a congratulatory song.`, 'c-mega');
+      break;
+    case 'rocks':
+      rocksView = msg;
+      refreshWindows('special');
+      break;
     case 'broadcast':
       log('Notice: ' + msg.text);
       announce(msg.text);
@@ -1642,8 +1666,14 @@ function run(b: Binding) {
       return openWindow(b.k, true);
     case 'skill':
       return send({ type: 'cast', id: b.id });
-    case 'item':
+    case 'item': {
+      // Cash items that need a choice open their window, from the first stack.
+      if (specialKind(b.id)) {
+        const index = stats?.items.findIndex((i) => i.id === b.id && i.slot > 0) ?? -1;
+        return index < 0 ? log('None left.') : useItem(index);
+      }
       return send({ type: 'use', id: b.id });
+    }
   }
 }
 // The minimap folds away and remembers it.
@@ -2355,6 +2385,227 @@ function playerMenu(id: number, x: number, y: number) {
     ),
   );
 }
+// ---- Cash items that need more than a click: megaphones, weather, the
+// Teleport Rock and AP reset each open a small window; sacks of mesos and the
+// congratulatory song work at once. ----
+type SpecialKind = 'megaphone' | 'world' | 'weather' | 'rock' | 'reset' | 'instant';
+function specialKind(id: number): SpecialKind | undefined {
+  if (id === 2080000 || id === 2081000) return 'megaphone';
+  if (id === 2082000) return 'world';
+  if (id >= 2090000 && id <= 2090008) return 'weather';
+  if (id === 2170000) return 'rock';
+  if (id === 2180000) return 'reset';
+  if (id === 2150000 || (id >= 2140000 && id <= 2140002)) return 'instant';
+  return undefined;
+}
+let specialItem: { index: number; id: number; kind: SpecialKind } | undefined;
+let rocksView: Extract<Message, { type: 'rocks' }> | undefined;
+/** Use an item: cash items that need a choice open their window first. */
+function useItem(index: number) {
+  const item = stats?.items[index];
+  if (!item || !item.usable) return;
+  const kind = specialKind(item.id);
+  if (!kind) return send({ type: 'item', index });
+  if (kind === 'instant') return send({ type: 'special', index });
+  specialItem = { index, id: item.id, kind };
+  if (kind === 'rock') send({ type: 'rock', op: 'list' });
+  if (desk.has('special')) desk.close('special');
+  signatures.set('special', signature('special'));
+  desk.show('special', { build: () => specialWindow(), at: [0.5, 0.3] });
+}
+function specialWindow() {
+  const sp = specialItem;
+  const item = sp && stats?.items[sp.index];
+  const w = frame('w-special', item?.name ?? 'Item');
+  if (!sp || !item || item.id !== sp.id) {
+    w.append(node('p', 'That item is gone.', 'hint'));
+    return w;
+  }
+  const head = node('div', '', 'sphead');
+  const icon = node('span', '', 'icon');
+  iconOf(item.id, icon);
+  // Cash items each take a stack of their own: count them all.
+  const left = (stats?.items ?? [])
+    .filter((i) => i.id === item.id && i.slot > 0)
+    .reduce((n, i) => n + i.quantity, 0);
+  head.append(icon, node('b', item.name), node('small', left > 1 ? `${left} left` : 'Last one'));
+  w.append(head);
+  const foot = node('footer');
+  const close = () => desk.close('special');
+  if (sp.kind === 'megaphone' || sp.kind === 'world' || sp.kind === 'weather') {
+    const form = node('form', '', 'spform');
+    const input = node('input');
+    input.maxLength = 60;
+    input.placeholder =
+      sp.kind === 'weather' ? 'A message to show with the weather' : 'What do you want to shout?';
+    input.setAttribute('aria-label', 'Message');
+    const count = node('small', '0 / 60', 'count');
+    const preview = node(
+      'div',
+      '',
+      'preview ' + (sp.kind === 'world' ? 'c-world' : sp.kind === 'weather' ? 'c-weather' : 'c-mega'),
+    );
+    const me = stats?.name ?? '';
+    const show = () => {
+      count.textContent = `${input.value.length} / 60`;
+      preview.textContent = (sp.kind === 'weather' ? '' : me + ' : ') + (input.value || '…');
+    };
+    input.oninput = show;
+    show();
+    form.append(
+      node(
+        'p',
+        sp.kind === 'world'
+          ? 'Everyone on every channel of this world sees your message.'
+          : sp.kind === 'weather'
+            ? 'Fills this map with weather for 30 seconds, with your message.'
+            : 'Everyone on this map sees your message.',
+      ),
+      input,
+      count,
+      preview,
+    );
+    let whisper: HTMLInputElement | undefined;
+    if (sp.kind === 'world') {
+      const lab = node('label', '', 'check');
+      whisper = node('input');
+      whisper.type = 'checkbox';
+      whisper.checked = true;
+      lab.append(whisper, node('span', 'Let people whisper back from the message'));
+      form.append(lab);
+    }
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      const text = input.value.trim();
+      if (!text) return input.focus();
+      send({ type: 'special', index: sp.index, text, ...(whisper && { whisper: whisper.checked }) });
+      close();
+    };
+    w.append(form);
+    foot.append(
+      clientButton('Send', () => form.requestSubmit(), 'orange'),
+      clientButton('Cancel', close, 'blue'),
+    );
+    setTimeout(() => input.focus());
+  } else if (sp.kind === 'rock') {
+    const r = rocksView;
+    const body = node('div', '', 'well rocks');
+    if (!r) body.append(node('p', 'Loading…', 'hint'));
+    else {
+      body.append(node('h3', `Saved maps · ${r.maps.length} of 5`));
+      if (!r.maps.length)
+        body.append(node('p', 'No maps saved yet. Save this one to come back to it.', 'hint'));
+      for (const m of r.maps) {
+        const row = node('div', '', 'rock');
+        row.append(
+          node('b', m.name),
+          clientButton(
+            'Go',
+            () => {
+              send({ type: 'special', index: sp.index, map: m.id });
+              close();
+            },
+            'orange',
+          ),
+          clientButton('Forget', () => send({ type: 'rock', op: 'forget', map: m.id }), 'blue'),
+        );
+        row.classList.toggle('here', m.id === r.here.id);
+        body.append(row);
+      }
+      const save = clientButton(
+        `Save ${r.here.name}`,
+        () => send({ type: 'rock', op: 'save' }),
+        'green',
+      );
+      save.disabled = !r.here.allowed || r.maps.length >= 5 || r.maps.some((m) => m.id === r.here.id);
+      save.title = !r.here.allowed
+        ? 'This map cannot be saved.'
+        : r.maps.length >= 5
+          ? 'Forget a map to make room.'
+          : '';
+      body.append(save);
+      body.append(node('h3', 'Go to a player'));
+      body.append(
+        nameForm('Name', 'Go', (name) => {
+          send({ type: 'special', index: sp.index, name });
+          close();
+        }),
+      );
+    }
+    w.append(body);
+    foot.append(
+      node('small', 'A trip uses one rock. Saving and forgetting are free.', 'hint'),
+      clientButton('Close', close, 'blue'),
+    );
+  } else if (sp.kind === 'reset') {
+    const s = stats!;
+    const keysAp = ['str', 'dex', 'int', 'luk'] as const;
+    const names = { str: 'STR', dex: 'DEX', int: 'INT', luk: 'LUK' };
+    const form = node('form', '', 'spform reset');
+    const pick = (label: string, start: (typeof keysAp)[number]) => {
+      const sel = node('select');
+      sel.setAttribute('aria-label', label);
+      for (const k of keysAp) {
+        const o = node('option', `${names[k]} · ${s[k]}`);
+        o.value = k;
+        o.selected = k === start;
+        sel.append(o);
+      }
+      const lab = node('label');
+      lab.append(node('span', label), sel);
+      form.append(lab);
+      return sel;
+    };
+    form.append(
+      node('p', 'Moves one ability point from one stat to another. A stat cannot go below 4.'),
+    );
+    const add = pick('Raise', 'dex'),
+      sub = pick('Lower', 'str');
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      if (add.value === sub.value) return log('Choose two different stats.');
+      send({
+        type: 'special',
+        index: sp.index,
+        add: add.value as (typeof keysAp)[number],
+        subtract: sub.value as (typeof keysAp)[number],
+      });
+      close();
+    };
+    w.append(form);
+    foot.append(
+      clientButton('Move a point', () => form.requestSubmit(), 'orange'),
+      clientButton('Cancel', close, 'blue'),
+    );
+  }
+  w.append(foot);
+  return w;
+}
+const weather = new Weather(el<HTMLCanvasElement>('weather'));
+function weatherNote(item: number, text: string, ms: number) {
+  const box = el('weather-note');
+  box.replaceChildren();
+  if (!text || ms <= 0) return void (box.hidden = true);
+  const icon = node('span', '', 'icon');
+  iconOf(item, icon);
+  box.append(icon, node('span', text));
+  box.hidden = false;
+  clearTimeout(weatherTimer);
+  weatherTimer = window.setTimeout(() => (box.hidden = true), ms);
+}
+let weatherTimer = 0;
+/** A world megaphone: the chat line, and a banner across the top for a few seconds. */
+function shout(text: string, channel?: number) {
+  const box = el('shout');
+  box.textContent = (channel ? `Ch. ${channel} · ` : '') + text;
+  box.hidden = false;
+  box.classList.remove('show');
+  void box.offsetWidth;
+  box.classList.add('show');
+  clearTimeout(shoutTimer);
+  shoutTimer = window.setTimeout(() => (box.hidden = true), 7000);
+}
+let shoutTimer = 0;
 // ---- Guild: the roster, the master's tools, the emblem designer and the board ----
 type GuildInfo = NonNullable<Community['guild']>;
 type Board = Extract<Message, { type: 'board' }>;

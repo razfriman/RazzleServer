@@ -113,6 +113,9 @@ export type Bonus = (typeof bonuses)[number];
 export type ItemInfo = Partial<Record<(typeof bonuses)[number], number>> & {
   MapleId: number;
   Meso?: number;
+  /** For weather items, the art under Map/MapHelper.img/weather and how it drifts. */
+  Weather?: string;
+  WeatherFloat?: number;
   SalePrice?: number;
   MaxPerStack?: number;
   UpgradesAvailable?: number;

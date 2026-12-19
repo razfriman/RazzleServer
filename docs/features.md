@@ -39,4 +39,4 @@ Use a disposable database. Avoid capturing credentials.
 - [ ] Accept and complete a quest. Check progress after signing back in and try a turn-in with a full inventory.
 - [ ] As an administrator, spawn monsters, give items, warp and change a rate; check other players see the rate notice.
 
-Parties, buddies, trades, player shops, the messenger, pets and the Cash Shop exist in the game logic, and some have chat commands, but the browser has no windows for them yet.
+Player shops, the messenger and pets exist in the game logic, and some have chat commands, but the browser has no windows for them yet.

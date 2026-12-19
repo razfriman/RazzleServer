@@ -135,6 +135,27 @@ export const command = z.discriminatedUnion('type', [
   z.object({ type: z.literal('dropMeso'), amount: z.int().min(10).max(50000) }),
   /** Use the first stack of an item from a hotkey, by item id. */
   z.object({ type: z.literal('use'), id }),
+  /**
+   * Use a cash item that needs more than a click, by its inventory index:
+   * megaphones and weather take a message, the Teleport Rock a saved map or a
+   * player's name, AP reset the stats to move a point between.
+   */
+  z.object({
+    type: z.literal('special'),
+    index: id,
+    text: z.string().trim().min(1).max(60).optional(),
+    whisper: z.boolean().optional(),
+    map: z.int().min(0).max(999999999).optional(),
+    name: z.string().trim().min(1).max(12).optional(),
+    add: z.enum(['str', 'dex', 'int', 'luk']).optional(),
+    subtract: z.enum(['str', 'dex', 'int', 'luk']).optional(),
+  }),
+  /** The Teleport Rock's saved maps: list them, save this map or forget one. */
+  z.object({
+    type: z.literal('rock'),
+    op: z.enum(['list', 'save', 'forget']),
+    map: z.int().min(0).optional(),
+  }),
   z.object({
     type: z.literal('admin'),
     op: z.enum(adminOps),
@@ -431,6 +452,18 @@ export type Event =
   | ({ type: 'settings' } & SettingsView)
   /** The world's scrolling ticker; empty clears it. */
   | { type: 'ticker'; text: string }
+  /** A megaphone line: to the map, or with world to every channel. */
+  | { type: 'megaphone'; text: string; world: boolean; channel?: number; whisper?: boolean }
+  /** Weather from a cash item over the map, for its duration in milliseconds. */
+  | { type: 'weather'; item: number; text: string; art: string; float: number; ms: number }
+  /** A congratulatory song someone played on the map. */
+  | { type: 'jukebox'; item: number; name: string }
+  /** The Teleport Rock's saved maps. */
+  | {
+      type: 'rocks';
+      maps: { id: number; name: string }[];
+      here: { id: number; name: string; allowed: boolean };
+    }
   /** The quest log, sent when it changes. Marks are keyed by NPC template. */
   | ({ type: 'quests' } & Journal)
   | { type: 'kicked' | 'broadcast'; text: string }

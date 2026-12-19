@@ -1,5 +1,5 @@
 import type { Player } from '../game/player.ts';
-import { point } from '../game/data.ts';
+import { point, specials } from '../game/data.ts';
 import { tab } from '../game/character.ts';
 import { experience } from '../game/experience.ts';
 import { In, Out } from '../protocol/opcodes.ts';
@@ -20,6 +20,8 @@ import { REACH } from '../game/reactors.ts';
 import { moderate, online } from '../game/moderation.ts';
 import { cashView, shopCommand } from '../game/shop.ts';
 import { expandCost, guildRules } from '../game/guilds.ts';
+/** Megaphones take a line of text; the last one reaches every channel. */
+const megaphones = new Set([2080000, 2081000, 2082000]);
 
 export { appearance, lookKey };
 /** How far away a clicked NPC can be: about a screen, as in the client. */
@@ -175,9 +177,56 @@ export class Adventure {
       case Out.Notice: {
         const kind = r.u8();
         if (kind === 5) this.notice(r.string(4096));
+        // Megaphones: kind 2 to the map, kind 3 to the whole world.
+        else if (kind === 2) this.send({ type: 'megaphone', text: r.string(4096), world: false });
+        else if (kind === 3) {
+          const text = r.string(4096),
+            channel = r.u8() + 1,
+            whisper = !!r.u8();
+          this.send({ type: 'megaphone', text, world: true, channel, whisper });
+        }
         // World notices from administrators.
         else if (kind === 0 || kind === 1) this.send({ type: 'broadcast', text: r.string(4096) });
         else if (kind === 4) this.send({ type: 'ticker', text: r.u8() ? r.string(4096) : '' });
+        break;
+      }
+      case Out.WeatherEffect: {
+        // Item 0, with no message, ends the weather.
+        const stop = !!r.u8(),
+          item = r.i32(),
+          text = item && r.remaining ? r.string(4096) : '',
+          info = data.items.get(item);
+        if (stop || !info?.Weather)
+          this.send({ type: 'weather', item, text: '', art: '', float: 0, ms: 0 });
+        else
+          this.send({
+            type: 'weather',
+            item,
+            text,
+            art: info.Weather,
+            float: info.WeatherFloat ?? 0,
+            ms: Math.max(0, field.weatherUntil - this.p.channel.now()),
+          });
+        break;
+      }
+      case Out.JukeboxEffect: {
+        // Item 0 ends the song.
+        const item = r.i32();
+        this.send({ type: 'jukebox', item, name: item && r.remaining ? r.string(4096) : '' });
+        break;
+      }
+      case Out.TeleportRock: {
+        const code = r.u8();
+        if (code === 2 || code === 3) this.rocks();
+        else
+          this.notice(
+            {
+              6: 'That player is not online, or is somewhere the rock cannot reach.',
+              8: 'The rock cannot take you there.',
+              9: 'You cannot use the rock here.',
+              10: 'This map cannot be saved: it may be full, already saved or out of reach.',
+            }[code] ?? 'The rock did not work.',
+          );
         break;
       }
       case Out.NpcScriptChat: {
@@ -933,6 +982,41 @@ export class Adventure {
       skill: id || undefined,
     });
   }
+  /** Cash items that take a message, a destination or a choice, through the client's handler. */
+  private special(msg: Extract<Command, { type: 'special' }>) {
+    const { c } = this.p,
+      item = c.items[msg.index];
+    if (!item || item.slot <= 0 || !specials.has(item.id)) return;
+    const w = new Writer().i16(item.slot).i32(item.id),
+      id = item.id;
+    if (id === 2170000) {
+      if (msg.map !== undefined) w.u8(0).i32(msg.map);
+      else if (msg.name) w.u8(1).string(msg.name);
+      else return this.notice('Choose a saved map or a player.');
+    } else if (id === 2180000) {
+      if (!msg.add || !msg.subtract) return this.notice('Choose a stat to raise and one to lower.');
+      w.i32(statBits[msg.add]).i32(statBits[msg.subtract]);
+    } else if (megaphones.has(id) || (id >= 2090000 && id <= 2090008)) {
+      if (!msg.text) return this.notice('Write a message first.');
+      const left = this.p.mutedUntil - Date.now();
+      if (left > 0) return this.notice(`You are muted for ${Math.ceil(left / 60000)} more minutes.`);
+      w.string(msg.text);
+      if (id === 2082000) w.u8(msg.whisper ? 1 : 0);
+    }
+    this.packet(In.UseCashItem, w);
+    this.statsDirty = true;
+  }
+  /** The Teleport Rock's saved maps, and whether this one can be saved. */
+  private rocks() {
+    const { c, data } = this.p;
+    const name = (id: number) => data.names.Maps[id] ?? 'Map ' + id;
+    const limit = data.maps.get(c.map)?.FieldLimit ?? 0;
+    this.send({
+      type: 'rocks',
+      maps: c.rocks.map((id) => ({ id, name: name(id) })),
+      here: { id: c.map, name: name(c.map), allowed: !(limit & 0x40) && !this.p.instance },
+    });
+  }
   private use(index: number) {
     const { c, data } = this.p,
       item = c.items[index];
@@ -1021,6 +1105,13 @@ export class Adventure {
         if (i < 0) return this.notice(`No ${p.data.names.Items[msg.id] ?? 'items'} left.`);
         return this.use(i);
       }
+      case 'special':
+        return this.special(msg);
+      case 'rock':
+        if (msg.op === 'list') return this.rocks();
+        if (msg.op === 'save') return this.packet(In.TeleportRockUse, new Writer().u8(1));
+        if (msg.map !== undefined) this.packet(In.TeleportRockUse, new Writer().u8(0).i32(msg.map));
+        return;
       case 'admin':
         this.tools.handle(msg);
         this.statsDirty = true;

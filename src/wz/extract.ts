@@ -357,6 +357,12 @@ function item(id: number, node: Props): Json {
     IsArrowForCrossbow: (kind === 206 && id >= 2061000) || undefined,
     IsTownScroll: kind === 203 || undefined,
   };
+  // Weather items name the art that falls over the map and how it drifts.
+  const weather = text(info, 'path')?.match(/MapHelper\.img\/weather\/(\w+)$/)?.[1];
+  if (weather) {
+    out.Weather = weather;
+    out.WeatherFloat = num(info, 'floatType') || undefined;
+  }
   for (const [from, to] of consumeStats) out[to] = num(spec, from) ?? undefined;
   if (out.CMoveTo === undefined && kind === 203) out.CMoveTo = num(spec, 'moveTo');
   // The ailments a potion cures, as the server's bit flags.
