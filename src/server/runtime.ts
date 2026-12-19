@@ -10,6 +10,7 @@ import { loadLoot } from '../game/loot.ts';
 import { Store, type Account } from './store.ts';
 import { Session } from './session.ts';
 import { ProtocolError } from '../protocol/packet.ts';
+import { ClientAssets } from '../wz/assets.ts';
 
 export type Endpoint = { role: 'login' | 'shop' | 'channel'; port: number; channel?: Channel };
 interface Ticket {
@@ -29,6 +30,8 @@ export class Runtime {
   readonly endpoints: Endpoint[];
   readonly channels: Channel[] = [];
   readonly shop: Endpoint;
+  /** Art, sound and climbable terrain from the original client archive, when present. */
+  readonly client?: ClientAssets;
   private readonly servers: Server[] = [];
   private readonly sessions = new Set<Session>();
   private readonly tasks = new Set<Promise<void>>();
@@ -55,6 +58,11 @@ export class Runtime {
       }
     }
     this.store = new Store(config.Database);
+    try {
+      this.client = ClientAssets.open(config.ClientArchive);
+    } catch (e) {
+      console.warn('Ignoring client archive', config.ClientArchive, (e as Error).message);
+    }
   }
   destination(world: number, index: number) {
     return this.endpoints.find((e) => e.channel?.world.Id === world && e.channel.index === index);
@@ -169,5 +177,6 @@ export class Runtime {
     for (const s of this.sessions) s.stop();
     await Promise.all([...closing, ...this.tasks]);
     this.store.close();
+    this.client?.close();
   }
 }

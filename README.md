@@ -26,7 +26,7 @@ pnpm install --frozen-lockfile
 pnpm start
 ```
 
-The default configuration listens on loopback. Login uses TCP 8484, Tespia channels use 7575–7577, and the shop uses 8787. Supply your own compatible v40b client. The server uses the checked-in data cache and needs no WZ files, reference projects or external database.
+The default configuration listens on loopback. Login uses TCP 8484, Tespia channels use 7575–7577, and the shop uses 8787. Supply your own compatible v40b client. The server uses the checked-in data cache and needs no WZ files, reference projects or external database. For the browser client, place your v40b `Data.wz` at `Data/WZ/Data.wz` to play with the client's own art, music, sound effects and ladders. See the [browser guide](docs/browser.md#original-client-art-and-sound).
 
 1. Connect to `127.0.0.1:8484`. For a new account, submit the same username and password twice on the same connection. The first attempt returns the unknown-account response. Use a unique test password.
 2. Choose Tespia, select a channel and create a character. Account names accept 3–16 letters, digits or underscores. Character names accept 4–12 letters or digits.
@@ -76,6 +76,7 @@ Edit [Data/appsettings.json](Data/appsettings.json) or set `RAZZLE_CONFIG` to a 
 | EnableMultiLeveling | Allow a single award to cross more than one level. |
 | PingTimeout, MaxConnections | Pong deadline in seconds and total socket limit, including pending transfers. |
 | CacheFolder, Database | Paths to the cache directory and SQLite file. Use `:memory:` for disposable saves. |
+| ClientArchive | Optional path to the v40b client's `Data.wz`, default `Data/WZ/Data.wz`. Overridden by `RAZZLE_WZ`. Supplies browser art, sound, ladders and ropes. |
 
 Use a trusted network for playtesting. The legacy protocol relies on client movement and damage reports. The transfer request carries a character ID and is matched to a short-lived server record, source address and destination listener. Clients sharing an address cannot be distinguished by address alone.
 

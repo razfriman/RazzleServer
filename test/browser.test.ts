@@ -14,14 +14,20 @@ import { Client } from './client.ts';
 test('movement lands on sloped footholds, jumps through platforms and drops down', () => {
   const m = new Motion(
     [
-      { x: 0, y: 0, x2: 200, y2: 0, id: 1 },
+      { x: 0, y: 80, x2: 200, y2: 80, id: 1 },
       { x: 0, y: 120, x2: 200, y2: 220, id: 2 },
     ],
     { x: 40, y: 100 },
   );
   assert.equal(m.y, 140);
+  // A client jump rises about 77 pixels: enough to pass through a platform 60 above.
   m.jump(false);
-  for (let i = 0; i < 40; i++) m.step(1 / 30);
+  let peak = m.y;
+  for (let i = 0; i < 40; i++) {
+    m.step(1 / 30);
+    peak = Math.min(peak, m.y);
+  }
+  assert.ok(Math.abs(140 - peak - 77) < 4, String(140 - peak));
   assert.equal(m.floor, 1);
   m.jump(true);
   for (let i = 0; i < 24; i++) m.step(1 / 30);
@@ -119,18 +125,30 @@ test(
   },
 );
 
-test('a runner can follow the training ground stairs to the east portal', () => {
-  const m = new Motion(
-    [
-      { x: 0, x2: 90, y: 395, y2: 395, id: 1 },
-      { x: 90, x2: 180, y: 335, y2: 335, id: 2 },
-      { x: 90, x2: 180, y: -205, y2: -205, id: 3 },
-      { x: 180, x2: 270, y: 275, y2: 275, id: 4 },
-    ],
-    { x: 0, y: 395 },
-  );
+test('stair risers are walls: walking stops, jumping climbs each step to the top', () => {
+  const lines = [
+    { x: 0, x2: 90, y: 395, y2: 395, id: 1 },
+    { x: 90, x2: 180, y: 335, y2: 335, id: 2 },
+    { x: 90, x2: 180, y: -205, y2: -205, id: 3 },
+    { x: 180, x2: 270, y: 275, y2: 275, id: 4 },
+  ];
+  const risers = [
+    { x: 90, y1: 335, y2: 395 },
+    { x: 180, y1: 275, y2: 335 },
+  ];
+  const m = new Motion(lines, { x: 0, y: 395 }, [], risers);
   m.dir = 1;
   for (let i = 0; i < 32; i++) m.step(1 / 30);
+  assert.equal(m.floor, 1);
+  assert.equal(Math.floor(m.x), 89);
+  for (let i = 0; i < 2 && (m.floor as number) !== 4; i++) {
+    m.jump(false);
+    for (let j = 0; j < 30; j++) m.step(1 / 30);
+  }
   assert.equal(m.floor, 4);
   assert.equal(m.y, 275);
+  // Walking back off the top falls down the steps.
+  m.dir = -1;
+  for (let i = 0; i < 90; i++) m.step(1 / 30);
+  assert.equal(m.floor, 1);
 });

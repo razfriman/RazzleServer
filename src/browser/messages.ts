@@ -1,4 +1,15 @@
 import { z } from 'zod';
+
+export const creationKeys = [
+  'Faces',
+  'Hairs',
+  'HairColors',
+  'Skins',
+  'Tops',
+  'Bottoms',
+  'Shoes',
+  'Weapons',
+] as const;
 const id = z.int().nonnegative().max(2147483647);
 export const command = z.discriminatedUnion('type', [
   z.object({
@@ -10,10 +21,15 @@ export const command = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('create'),
     name: z.string().regex(/^[a-z0-9]{4,12}$/i),
-    style: z.int().min(0).max(2),
+    style: z.int().min(0).max(2).default(0),
+    /** Indexes into the roster's creation options, in creation order. */
+    choice: z.array(z.int().min(0).max(31)).length(8).optional(),
+    /** Rolled STR, DEX, INT and LUK. The server checks they total 25. */
+    stats: z.tuple([z.int(), z.int(), z.int(), z.int()]).optional(),
   }),
   z.object({ type: z.literal('enter'), id, channel: z.int().min(0).max(49) }),
   z.object({ type: z.literal('walk'), dir: z.union([z.literal(-1), z.literal(0), z.literal(1)]) }),
+  z.object({ type: z.literal('climb'), dir: z.union([z.literal(-1), z.literal(0), z.literal(1)]) }),
   z.object({
     type: z.literal('action'),
     key: z.enum([
@@ -60,10 +76,21 @@ export interface Line {
   y2: number;
   id: number;
 }
+export interface Ladder {
+  id: number;
+  x: number;
+  y1: number;
+  y2: number;
+  rope: boolean;
+}
+export type Act = 'stand' | 'jump' | 'ladder' | 'rope' | 'prone' | 'dead';
 export interface Actor extends Point {
   id: number;
   name: string;
   style: number;
+  /** Look key for the client art: skin.face.hair.equips. */
+  look: string;
+  act: Act;
   left: boolean;
 }
 export interface MapView {
@@ -73,20 +100,23 @@ export interface MapView {
   name: string;
   channel: number;
   lines: Line[];
-  npcs: (Point & { name: string; id: number })[];
+  ladders: Ladder[];
+  npcs: (Point & { name: string; id: number; template: number; flip: boolean })[];
   portals: (Point & { name: string })[];
 }
 export interface Frame {
   type: 'frame';
   players: Actor[];
   mobs: (Point & { id: number; template: number; name: string; hp: number; max: number })[];
-  drops: (Point & { id: number; item: number })[];
+  /** A new drop carries the point it was released from, and mesos their amount. */
+  drops: (Point & { id: number; item: number; from?: Point; meso?: number })[];
 }
 export interface Stats {
   type: 'stats';
   name: string;
   level: number;
   job: number;
+  fame: number;
   meso: number;
   kills: number;
   exp: number;
@@ -111,11 +141,27 @@ export type Event =
   | { type: 'hello'; world: string; channels: number; register: boolean }
   | {
       type: 'roster';
-      characters: { id: number; name: string; level: number; style: number }[];
+      characters: {
+        id: number;
+        name: string;
+        level: number;
+        style: number;
+        look: string;
+        job: number;
+        fame: number;
+        stats: [number, number, number, number];
+      }[];
       create: boolean;
+      /** Look keys for the three starter styles. */
+      styles: string[];
+      /** Creation choices for the account's gender, keyed as in creation order. */
+      options: Record<(typeof creationKeys)[number], number[]>;
     }
   | { type: 'dialogue'; name: string; text: string; options: string[]; range?: [number, number] }
   | { type: 'shop'; offers: { name: string; price: number; index: number }[] }
-  | { type: 'strike'; id: number; at?: Point; damage?: number }
+  | { type: 'strike'; id: number; at?: Point; damage?: number; skill?: number }
+  /** A client sound effect such as "Game/Jump", from Sound/Game.img. */
+  | { type: 'sound'; name: string }
+  | { type: 'pickup'; id: number; by: number }
   | { type: 'chat'; name: string; text: string }
   | { type: 'error' | 'notice'; text: string };

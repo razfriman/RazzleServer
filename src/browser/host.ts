@@ -8,8 +8,9 @@ import type { Account } from '../server/store.ts';
 import { Reader, Writer } from '../protocol/packet.ts';
 import { createCharacter } from '../game/character.ts';
 import { Player } from '../game/player.ts';
-import { Adventure, appearance } from './adventure.ts';
-import { command, type Command, type Event } from './messages.ts';
+import { Adventure, appearance, lookKey } from './adventure.ts';
+import { command, creationKeys, type Command, type Event } from './messages.ts';
+import type { ClientAssets } from '../wz/assets.ts';
 
 class BrowserSession {
   private readonly runtime: Runtime;
@@ -77,13 +78,42 @@ class BrowserSession {
     this.list();
   }
   private list() {
-    const characters = this.runtime.store
-      .list(this.account!.id, this.world.Id)
-      .map((c) => ({ id: c.id, name: c.name, level: c.level, style: appearance(c) }));
+    const characters = this.runtime.store.list(this.account!.id, this.world.Id).map((c) => ({
+      id: c.id,
+      name: c.name,
+      level: c.level,
+      style: appearance(c),
+      look: lookKey(c),
+      job: c.job,
+      fame: c.fame,
+      stats: [c.str, c.dex, c.int, c.luk] as [number, number, number, number],
+    }));
+    const options = (key: string) =>
+      this.runtime.data.creation[
+        `${this.account!.gender ? 'Female' : 'Male'}${key}` as keyof typeof this.runtime.data.creation
+      ] as number[];
+    // The same choices the create command makes: style picks the hair and top.
+    const styles = [0, 1, 2].map((style) =>
+      lookKey({
+        skin: options('Skins')[0]!,
+        face: options('Faces')[0]!,
+        hair: options('Hairs')[style]! + options('HairColors')[0]!,
+        items: ['Tops', 'Bottoms', 'Shoes', 'Weapons'].map((key, i) => ({
+          id: options(key)[key === 'Tops' ? style : 0]!,
+          slot: [-5, -6, -7, -11][i]!,
+          quantity: 1,
+        })),
+      }),
+    );
     this.send({
       type: 'roster',
       characters,
       create: this.world.EnableCharacterCreation && characters.length < 3,
+      styles,
+      options: Object.fromEntries(creationKeys.map((key) => [key, options(key)])) as Record<
+        (typeof creationKeys)[number],
+        number[]
+      >,
     });
   }
   private route(msg: Command) {
@@ -106,21 +136,18 @@ class BrowserSession {
     const account = this.account;
     if (msg.type === 'create' && this.world.EnableCharacterCreation) {
       const w = new Writer().string(msg.name);
-      for (const key of [
-        'Faces',
-        'Hairs',
-        'HairColors',
-        'Skins',
-        'Tops',
-        'Bottoms',
-        'Shoes',
-        'Weapons',
-      ] as const) {
+      for (const [i, key] of creationKeys.entries()) {
         const options = data.creation[`${account.gender ? 'Female' : 'Male'}${key}`];
-        w.i32(options[key === 'Hairs' || key === 'Tops' ? msg.style : 0]!);
+        const pick = msg.choice?.[i] ?? (key === 'Hairs' || key === 'Tops' ? msg.style : 0);
+        const id = options[pick];
+        if (id === undefined) return this.error('That look is unavailable.');
+        w.i32(id);
       }
+      const [str, dex, int, luk] = msg.stats ?? [7, 6, 6, 6];
+      if (![str, dex, int, luk].every((n) => n >= 4 && n <= 13))
+        return this.error('Those stats are unavailable.');
       const c = createCharacter(
-        new Reader(w.u8(7).u8(6).u8(6).u8(6).build()),
+        new Reader(w.u8(str).u8(dex).u8(int).u8(luk).build()),
         data,
         account.id,
         account.gender,
@@ -153,7 +180,7 @@ class BrowserSession {
       },
     });
     this.player = player;
-    this.game = new Adventure(player, this.send);
+    this.game = new Adventure(player, this.send, this.runtime.client);
     player.join();
     this.game.snapshot();
   }
@@ -183,6 +210,55 @@ class BrowserSession {
   }
 }
 
+// Answer /wz/ requests from the client archive. Paths are validated and only
+// canvases, sounds and derived JSON are served, never raw archive bytes.
+function clientAsset(client: ClientAssets | undefined, url: string) {
+  const json = (value: unknown) =>
+    value === undefined
+      ? undefined
+      : { type: 'application/json', body: Buffer.from(JSON.stringify(value)) };
+  if (url === '/wz/status') return json({ available: !!client });
+  if (!client) return;
+  let path: string;
+  try {
+    path = decodeURIComponent(url.slice(4));
+  } catch {
+    return;
+  }
+  if (!/^[\w .\-/]+$/.test(path) || path.includes('..')) return;
+  let m: RegExpMatchArray | null;
+  if (path === 'login.json') return json(client.login());
+  if ((m = path.match(/^map\/(\d{1,9})\.json$/))) return json(client.map(Number(m[1])));
+  if ((m = path.match(/^(mob|npc)\/(\d{1,7})\.json$/)))
+    return json(client.life(m[1] as 'mob' | 'npc', Number(m[2])));
+  if ((m = path.match(/^icon\/(\d{1,8})\.json$/))) return json(client.icon(Number(m[1])));
+  if ((m = path.match(/^look\/(\d{1,2})\.(\d{5})\.(\d{5})((?:\.\d{7}){0,16})\.json$/)))
+    return json(
+      client.look(
+        Number(m[1]),
+        Number(m[2]),
+        Number(m[3]),
+        m[4]!.split('.').filter(Boolean).map(Number),
+      ),
+    );
+  if (
+    (m = path.match(
+      /^sound\/((?:Bgm\w*|Game|UI|Weapon|Mob|Skill|Item|Field|Object|Pet|Summon|Reactor|MiniGame)\/[\w /]+)\.mp3$/,
+    ))
+  ) {
+    const body = client.sound(m[1]!);
+    return body && { type: body.toString('latin1', 0, 4) === 'RIFF' ? 'audio/wav' : 'audio/mpeg', body };
+  }
+  if ((m = path.match(/^frames\/(.+\.img\/.+)\.json$/))) {
+    const frames = client.frames(m[1]!);
+    return frames.length ? json(frames) : undefined;
+  }
+  if ((m = path.match(/^png\/(.+\.img\/.+)$/))) {
+    const body = client.png(m[1]!);
+    return body && { type: 'image/png', body };
+  }
+}
+
 // Serve a fixed manifest. No access to configuration, reference archives or saves.
 export async function startBrowser(runtime: Runtime, port = 3000) {
   const assets = new Map<string, { type: string; path: string; body?: Buffer }>();
@@ -200,10 +276,33 @@ export async function startBrowser(runtime: Runtime, port = 3000) {
   add('/valley.png', 'web/valley.png', 'image/png');
   add('/logo.png', 'docs/brand/razzle-logo.png', 'image/png');
   add('/icon.png', 'docs/brand/razzle-icon.png', 'image/png');
-  for (const name of ['main', 'scene', 'sprites', 'sound'])
+  for (const name of ['main', 'scene', 'sprites', 'sound', 'art', 'lobby'])
     add('/' + name + '.js', 'dist/client/' + name + '.js', 'text/javascript');
+  const security = {
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy':
+      "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
+  };
   const http = createServer((req, res) => {
-    const asset = assets.get(req.url ?? '');
+    const url = req.url ?? '';
+    if (req.method === 'GET' && url.startsWith('/wz/')) {
+      let found: { type: string; body: Buffer } | undefined;
+      try {
+        found = clientAsset(runtime.client, url);
+      } catch (e) {
+        console.error('Client asset failed', url, e);
+        return res.writeHead(500).end();
+      }
+      if (!found) return res.writeHead(404).end();
+      res.writeHead(200, {
+        'Content-Type': found.type,
+        // Derived JSON follows server changes. Canvas and sound bytes are stable.
+        'Cache-Control': found.type === 'application/json' ? 'no-cache' : 'private, max-age=3600',
+        ...security,
+      });
+      return res.end(found.body);
+    }
+    const asset = assets.get(url);
     if (req.method !== 'GET' || !asset) return res.writeHead(404).end();
     try {
       asset.body ??= readFileSync(asset.path);
@@ -211,12 +310,7 @@ export async function startBrowser(runtime: Runtime, port = 3000) {
       res.writeHead(503).end('Missing browser assets. Run pnpm build.');
       return;
     }
-    res.writeHead(200, {
-      'Content-Type': asset.type,
-      'X-Content-Type-Options': 'nosniff',
-      'Content-Security-Policy':
-        "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
-    });
+    res.writeHead(200, { 'Content-Type': asset.type, ...security });
     res.end(asset.body);
   });
   const ws = new WebSocketServer({ noServer: true, maxPayload: 2048, perMessageDeflate: false });

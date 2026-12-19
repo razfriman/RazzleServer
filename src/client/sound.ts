@@ -1,7 +1,16 @@
+import * as art from './art.ts';
+
 let ctx: AudioContext | undefined;
 let enabled = false;
+const bgm = new Audio();
+bgm.loop = true;
+bgm.volume = 0.35;
+let track: string | undefined;
+const url = (name: string) => '/wz/sound/' + name.split('/').map(encodeURIComponent).join('/') + '.mp3';
+
+// Synthesized tones stand in only when no client archive is installed.
 export function tone(frequency: number, duration = 0.09, delay = 0) {
-  if (!enabled || !ctx) return;
+  if (!enabled || !ctx || art.available) return;
   const t = ctx.currentTime + delay,
     osc = ctx.createOscillator(),
     gain = ctx.createGain();
@@ -14,11 +23,54 @@ export function tone(frequency: number, duration = 0.09, delay = 0) {
   osc.start(t);
   osc.stop(t + duration);
 }
+
+// Decoded effects keyed by name. A missing sound resolves to null once.
+const buffers = new Map<string, Promise<AudioBuffer | null>>();
+let effects: GainNode | undefined;
+/** Play a client sound effect such as "Weapon/swordL/Attack" or "Game/PickUpItem". */
+export function sfx(name: string | undefined) {
+  if (!name || !enabled || !ctx || !art.available) return;
+  const audio = ctx;
+  let buffer = buffers.get(name);
+  if (!buffer) {
+    buffer = fetch(url(name))
+      .then((r) => (r.ok ? r.arrayBuffer() : null))
+      .then((b) => (b ? audio.decodeAudioData(b) : null))
+      .catch(() => null);
+    buffers.set(name, buffer);
+  }
+  void buffer.then((b) => {
+    if (!b || !enabled) return;
+    if (!effects) {
+      effects = audio.createGain();
+      effects.gain.value = 0.6;
+      effects.connect(audio.destination);
+    }
+    const source = audio.createBufferSource();
+    source.buffer = b;
+    source.connect(effects);
+    source.start();
+  });
+}
+
+function sync() {
+  const src = enabled && track && art.available ? url(track) : '';
+  if (!src) return bgm.pause();
+  if (!bgm.src.endsWith(src)) bgm.src = src;
+  void bgm.play().catch(() => undefined);
+}
+/** Play the field's background music from the client, such as "Bgm00/FloralLife". */
+export function music(name: string | undefined) {
+  track = name;
+  sync();
+}
 export function toggle() {
   ctx ??= new AudioContext();
   void ctx.resume();
   enabled = !enabled;
+  sfx('UI/BtMouseClick');
   tone(660, 0.22);
   tone(990, 0.28, 0.1);
+  sync();
   return enabled;
 }

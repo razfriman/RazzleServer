@@ -1,0 +1,520 @@
+// Turn the client archive into renderer-friendly scenes, animations and images.
+// Every sprite names the canonical canvas path that the HTTP layer serves as PNG.
+import { existsSync } from 'node:fs';
+import {
+  Archive,
+  isCanvas,
+  isProps,
+  isSound,
+  isVector,
+  pixels,
+  type Canvas,
+  type Props,
+  type Value,
+} from './archive.ts';
+import { png } from './png.ts';
+
+export interface Sprite {
+  src: string;
+  /** Top-left corner relative to the anchor, i.e. the negated origin. */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  delay?: number;
+  a0?: number;
+  a1?: number;
+}
+export interface Back {
+  frames: Sprite[];
+  x: number;
+  y: number;
+  rx: number;
+  ry: number;
+  cx: number;
+  cy: number;
+  type: number;
+  alpha: number;
+  flip: boolean;
+  front: boolean;
+}
+export interface Piece {
+  frames: Sprite[];
+  x: number;
+  y: number;
+  flip: boolean;
+}
+export interface Ladder {
+  id: number;
+  x: number;
+  /** Top and bottom of the climbable span. */
+  y1: number;
+  y2: number;
+  rope: boolean;
+}
+export interface MapScene {
+  id: number;
+  bgm?: string;
+  bounds: { left: number; right: number; top: number; bottom: number };
+  backs: Back[];
+  layers: Piece[][];
+  portals: { x: number; y: number; name: string }[];
+  portal: Sprite[];
+  ladders: Ladder[];
+}
+export interface LookFrame {
+  delay: number;
+  parts: Sprite[];
+}
+export interface Look {
+  stand: string;
+  walk: string;
+  attack: string;
+  /** Weapon sound group in Sound/Weapon.img, such as "swordL". */
+  sfx?: string;
+  actions: Record<string, LookFrame[]>;
+}
+
+const num = (p: Props | undefined, k: string, fallback = 0) => {
+  const v = p?.get(k);
+  return typeof v === 'number'
+    ? v
+    : typeof v === 'string' && v.trim() !== ''
+      ? Number(v) || fallback
+      : fallback;
+};
+const str = (p: Props | undefined, k: string) => {
+  const v = p?.get(k);
+  return typeof v === 'string' ? v : typeof v === 'number' ? String(v) : undefined;
+};
+const props = (v: Value | undefined) => (isCanvas(v) ? v.children : isProps(v) ? v : undefined);
+const pad = (n: number, width: number) => String(n).padStart(width, '0');
+const numeric = (p: Props) =>
+  [...p.keys()].filter((k) => /^\d+$/.test(k)).sort((a, b) => Number(a) - Number(b));
+
+export const mapPath = (id: number) => `Map/Map/Map${Math.floor(id / 100000000)}/${pad(id, 9)}.img`;
+
+const equipDirs: Record<number, string> = {
+  100: 'Cap',
+  101: 'Accessory',
+  102: 'Accessory',
+  103: 'Accessory',
+  104: 'Coat',
+  105: 'Longcoat',
+  106: 'Pants',
+  107: 'Shoes',
+  108: 'Glove',
+  109: 'Shield',
+  110: 'Cape',
+  111: 'Ring',
+  180: 'PetEquip',
+};
+export function equipPath(id: number) {
+  const kind = Math.floor(id / 10000);
+  const dir = kind >= 130 && kind < 170 ? 'Weapon' : equipDirs[kind];
+  return dir && `Character/${dir}/${pad(id, 8)}.img`;
+}
+
+// Actions composed for each look. Missing actions are skipped.
+const lookActions = [
+  'stand1',
+  'stand2',
+  'walk1',
+  'walk2',
+  'jump',
+  'alert',
+  'prone',
+  'ladder',
+  'rope',
+  'sit',
+  'dead',
+  'swingO1',
+  'swingO2',
+  'swingT1',
+  'swingP1',
+  'stabO1',
+  'stabT1',
+  'shoot1',
+  'shoot2',
+];
+function attackFor(weapon: number) {
+  const kind = Math.floor(weapon / 10000);
+  if (kind === 133) return 'stabO1';
+  if (kind >= 140 && kind <= 142) return 'swingT1';
+  if (kind === 143) return 'stabT1';
+  if (kind === 144) return 'swingP1';
+  if (kind === 145) return 'shoot1';
+  if (kind === 146) return 'shoot2';
+  return 'swingO1';
+}
+
+export class ClientAssets {
+  readonly archive: Archive;
+  private readonly pngs = new Map<string, Buffer>();
+  private pngBytes = 0;
+  private readonly memo = new Map<string, unknown>();
+  private zmap?: Map<string, number>;
+  private smap?: Map<string, string>;
+
+  constructor(archive: Archive) {
+    this.archive = archive;
+  }
+  /** Open the client archive at path, or return undefined when it is absent. */
+  static open(path: string | undefined) {
+    if (!path || !existsSync(path)) return;
+    return new ClientAssets(new Archive(path));
+  }
+  close() {
+    this.archive.close();
+  }
+  private cached<T>(key: string, make: () => T): T {
+    if (this.memo.has(key)) return this.memo.get(key) as T;
+    const value = make();
+    this.memo.set(key, value);
+    if (this.memo.size > 2000) this.memo.delete(this.memo.keys().next().value!);
+    return value;
+  }
+
+  sprite(path: string): Sprite | undefined {
+    const hit = this.archive.find(path);
+    if (!hit || !isCanvas(hit.value)) return;
+    const c = hit.value;
+    const origin = c.children.get('origin');
+    const o = isVector(origin) ? origin : { x: 0, y: 0 };
+    const s: Sprite = { src: hit.path, x: -o.x, y: -o.y, w: c.width, h: c.height };
+    const delay = c.children.get('delay');
+    if (typeof delay === 'number') s.delay = delay;
+    if (c.children.has('a0')) s.a0 = num(c.children, 'a0', 255);
+    if (c.children.has('a1')) s.a1 = num(c.children, 'a1', 255);
+    return s;
+  }
+  /** Numbered frames below a node, or the node itself when it is a canvas. */
+  frames(path: string): Sprite[] {
+    const hit = this.archive.find(path);
+    if (!hit) return [];
+    if (isCanvas(hit.value)) return [this.sprite(hit.path)!];
+    if (!isProps(hit.value)) return [];
+    return numeric(hit.value)
+      .map((k) => this.sprite(hit.path + '/' + k))
+      .filter((s): s is Sprite => !!s);
+  }
+
+  /** PNG bytes for a canvas path. Only canvases are served. */
+  png(path: string): Buffer | undefined {
+    const hit = this.pngs.get(path);
+    if (hit) return hit;
+    const found = this.archive.find(path);
+    if (!found || !isCanvas(found.value)) return;
+    const c: Canvas = found.value;
+    const body = png(c.width, c.height, pixels(c));
+    this.pngs.set(path, body);
+    this.pngBytes += body.length;
+    for (const [k, v] of this.pngs) {
+      if (this.pngBytes < 96 << 20) break;
+      this.pngs.delete(k);
+      this.pngBytes -= v.length;
+    }
+    return body;
+  }
+  /** Audio bytes for a sound such as "Bgm00/FloralLife" or "Weapon/swordL/Attack". */
+  sound(name: string): Buffer | undefined {
+    const [file, ...rest] = name.split('/');
+    if (!file || !rest.length) return;
+    const path = `Sound/${file}.img/${rest.join('/')}`;
+    // A few skills spell their cast sound in lower case.
+    const v =
+      this.archive.get(path) ??
+      (path.endsWith('/Use') ? this.archive.get(path.slice(0, -3) + 'use') : undefined);
+    return isSound(v) ? v.data : undefined;
+  }
+
+  ladders(id: number): Ladder[] {
+    return this.cached('ladders/' + id, () => {
+      const list = props(this.archive.get(mapPath(id) + '/ladderRope'));
+      const out: Ladder[] = [];
+      if (list)
+        for (const [k, v] of list) {
+          const l = props(v);
+          if (!l) continue;
+          const y1 = num(l, 'y1'),
+            y2 = num(l, 'y2');
+          out.push({
+            id: Number(k),
+            x: num(l, 'x'),
+            y1: Math.min(y1, y2),
+            y2: Math.max(y1, y2),
+            rope: num(l, 'l') === 0,
+          });
+        }
+      return out;
+    });
+  }
+
+  map(id: number): MapScene | undefined {
+    return this.scene('map/' + id, mapPath(id), id);
+  }
+
+  /** The login screens' field, UI/MapLogin.img, which stacks the title, world, roster and creation stages. */
+  login(): MapScene | undefined {
+    return this.scene('login', 'UI/MapLogin.img', 0);
+  }
+
+  private scene(key: string, path: string, id: number): MapScene | undefined {
+    return this.cached(key, () => {
+      const img = this.archive.image(path);
+      if (!img) return;
+      const info = props(img.get('info'));
+      const backs: Back[] = [];
+      for (const v of props(img.get('back'))?.values() ?? []) {
+        const b = props(v);
+        const bS = str(b, 'bS');
+        if (!b || !bS) continue;
+        const ani = num(b, 'ani') === 1;
+        const frames = this.frames(`Map/Back/${bS}.img/${ani ? 'ani' : 'back'}/${num(b, 'no')}`);
+        if (!frames.length) continue;
+        backs.push({
+          frames,
+          x: num(b, 'x'),
+          y: num(b, 'y'),
+          rx: num(b, 'rx'),
+          ry: num(b, 'ry'),
+          cx: num(b, 'cx'),
+          cy: num(b, 'cy'),
+          type: num(b, 'type'),
+          alpha: num(b, 'a', 255),
+          flip: num(b, 'f') === 1,
+          front: num(b, 'front') === 1,
+        });
+      }
+      const layers: Piece[][] = [];
+      for (let layer = 0; layer < 8; layer++) {
+        const node = props(img.get(String(layer)));
+        const pieces: { z: number; order: number; piece: Piece }[] = [];
+        const tS = str(props(node?.get('info')), 'tS');
+        let order = 0;
+        for (const v of props(node?.get('obj'))?.values() ?? []) {
+          const o = props(v);
+          if (!o) continue;
+          const frames = this.frames(
+            `Map/Obj/${str(o, 'oS')}.img/${str(o, 'l0')}/${str(o, 'l1')}/${str(o, 'l2')}`,
+          );
+          if (frames.length)
+            pieces.push({
+              z: num(o, 'z'),
+              order: order++,
+              piece: { frames, x: num(o, 'x'), y: num(o, 'y'), flip: num(o, 'f') === 1 },
+            });
+        }
+        const tiles: typeof pieces = [];
+        for (const v of props(node?.get('tile'))?.values() ?? []) {
+          const t = props(v);
+          if (!t || !tS) continue;
+          const path = `Map/Tile/${tS}.img/${str(t, 'u')}/${num(t, 'no')}`;
+          const sprite = this.sprite(path);
+          if (!sprite) continue;
+          const z = num(props(this.archive.get(path)), 'z');
+          tiles.push({
+            z: z * 1000 + num(t, 'zM'),
+            order: order++,
+            piece: { frames: [sprite], x: num(t, 'x'), y: num(t, 'y'), flip: false },
+          });
+        }
+        const sort = (a: (typeof pieces)[number], b: (typeof pieces)[number]) =>
+          a.z - b.z || a.order - b.order;
+        layers.push([...pieces.sort(sort), ...tiles.sort(sort)].map((p) => p.piece));
+      }
+      // Bounds come from the field's view range when set, otherwise from its footholds.
+      let left = Infinity,
+        right = -Infinity,
+        top = Infinity,
+        bottom = -Infinity;
+      for (const l of props(img.get('foothold'))?.values() ?? [])
+        for (const g of props(l)?.values() ?? [])
+          for (const f of props(g)?.values() ?? []) {
+            const p = props(f);
+            for (const [x, y] of [
+              [num(p, 'x1'), num(p, 'y1')],
+              [num(p, 'x2'), num(p, 'y2')],
+            ] as const) {
+              left = Math.min(left, x);
+              right = Math.max(right, x);
+              top = Math.min(top, y);
+              bottom = Math.max(bottom, y);
+            }
+          }
+      if (!Number.isFinite(left)) [left, right, top, bottom] = [-400, 400, -300, 300];
+      const bounds = info?.has('VRLeft')
+        ? {
+            left: num(info, 'VRLeft'),
+            right: num(info, 'VRRight'),
+            top: num(info, 'VRTop'),
+            bottom: num(info, 'VRBottom'),
+          }
+        : { left: left - 20, right: right + 20, top: top - 360, bottom: bottom + 110 };
+      const portals: MapScene['portals'] = [];
+      for (const v of props(img.get('portal'))?.values() ?? []) {
+        const p = props(v);
+        if (num(p, 'pt') === 2)
+          portals.push({ x: num(p, 'x'), y: num(p, 'y'), name: str(p, 'pn') ?? '' });
+      }
+      return {
+        id,
+        bgm: str(info, 'bgm'),
+        bounds,
+        backs,
+        layers,
+        portals,
+        portal: this.frames('Map/MapHelper.img/portal/game/pv'),
+        ladders: id ? this.ladders(id) : [],
+      };
+    });
+  }
+
+  /** Animations for a monster or NPC template, following template links. */
+  life(kind: 'mob' | 'npc', id: number): Record<string, Sprite[]> | undefined {
+    return this.cached(`${kind}/${id}`, () => {
+      const dir = kind === 'mob' ? 'Mob' : 'Npc';
+      let path = `${dir}/${pad(id, 7)}.img`;
+      let img = this.archive.image(path);
+      const link = str(props(img?.get('info')), 'link');
+      if (img && link) {
+        path = `${dir}/${pad(Number(link), 7)}.img`;
+        img = this.archive.image(path) ?? img;
+      }
+      if (!img) return;
+      const out: Record<string, Sprite[]> = {};
+      for (const action of img.keys()) {
+        if (action === 'info') continue;
+        const frames = this.frames(path + '/' + action);
+        if (frames.length) out[action] = frames;
+      }
+      return Object.keys(out).length ? out : undefined;
+    });
+  }
+
+  /** Inventory icon for an item, or the animated coin for mesos (id 0). */
+  icon(id: number): Sprite[] {
+    return this.cached('icon/' + id, () => {
+      // Mesos: 0 or 9000000-9000003 for the coin, gold, bundle and bag tiers.
+      if (id === 0 || (id >= 9000000 && id <= 9000003))
+        return this.frames(`Item/Special/0900.img/${pad(id || 9000000, 8)}/iconRaw`);
+      const t = Math.floor(id / 1000000);
+      let path: string | undefined;
+      if (t === 1) path = equipPath(id) && `${equipPath(id)}/info/icon`;
+      else if (t === 5 && id < 5010000) path = `Item/Pet/${pad(id, 7)}.img/info/icon`;
+      else {
+        const dir = ({ 2: 'Consume', 3: 'Install', 4: 'Etc', 5: 'Cash' } as Record<number, string>)[t];
+        if (dir) path = `Item/${dir}/${pad(Math.floor(id / 10000), 4)}.img/${pad(id, 8)}/info/icon`;
+      }
+      return path ? this.frames(path) : [];
+    });
+  }
+
+  private layers() {
+    if (!this.zmap) {
+      this.zmap = new Map([...(this.archive.image('zmap.img')?.keys() ?? [])].map((k, i) => [k, i]));
+      this.smap = new Map(
+        [...(this.archive.image('smap.img') ?? [])].map(([k, v]) => [k, typeof v === 'string' ? v : '']),
+      );
+    }
+    return { zmap: this.zmap, smap: this.smap! };
+  }
+
+  /** Compose a character from skin, face, hair and equipped item IDs. */
+  look(skin: number, face: number, hair: number, equips: number[]): Look | undefined {
+    const key = ['look', skin, face, hair, ...equips].join('/');
+    return this.cached(key, () => {
+      const body = `Character/${pad(2000 + skin, 8)}.img`;
+      if (!this.archive.has(body)) return;
+      const head = `Character/${pad(12000 + skin, 8)}.img`;
+      const faceImg = `Character/Face/${pad(face, 8)}.img`;
+      const hairImg = `Character/Hair/${pad(hair, 8)}.img`;
+      const items = equips.map((id) => ({ id, path: equipPath(id) })).filter((e) => e.path);
+      const weapon = equips.find((id) => Math.floor(id / 10000) >= 130 && Math.floor(id / 10000) < 170);
+      const weaponInfo = weapon ? props(this.archive.get(`${equipPath(weapon)}/info`)) : undefined;
+      const cap = equips.find((id) => Math.floor(id / 10000) === 100);
+      const covered = cap ? (str(props(this.archive.get(`${equipPath(cap)}/info`)), 'vslot') ?? '') : '';
+      const { zmap, smap } = this.layers();
+      const hidden = (z: string, source: string) => {
+        if (source !== hairImg || !covered) return false;
+        const slots = smap.get(z) ?? '';
+        for (let i = 0; i < slots.length; i += 2)
+          if (covered.includes(slots.slice(i, i + 2))) return true;
+        return false;
+      };
+      const actions: Record<string, LookFrame[]> = {};
+      for (const action of lookActions) {
+        const node = props(this.archive.get(`${body}/${action}`));
+        if (!node) continue;
+        const frames: LookFrame[] = [];
+        for (const f of numeric(node)) {
+          const meta = props(node.get(f));
+          const sources = [body, head, hairImg, ...items.map((e) => e.path!)];
+          type Layer = {
+            sprite: Sprite;
+            name: string;
+            z: string;
+            map: Map<string, { x: number; y: number }>;
+          };
+          const layers: Layer[] = [];
+          const collect = (base: string, frame: string | undefined, source: string) => {
+            const at = frame === undefined ? base : `${base}/${frame}`;
+            const hit = this.archive.find(at);
+            const parts = props(hit?.value);
+            if (!hit || !parts) return false;
+            for (const name of parts.keys()) {
+              const found = this.archive.find(`${hit.path}/${name}`);
+              if (!found || !isCanvas(found.value)) continue;
+              const z = str(found.value.children, 'z') ?? name;
+              if (hidden(z, source)) continue;
+              const map = new Map<string, { x: number; y: number }>();
+              for (const [k, v] of props(found.value.children.get('map')) ?? [])
+                if (isVector(v)) map.set(k, v);
+              layers.push({ sprite: this.sprite(found.path)!, name, z, map });
+            }
+            return true;
+          };
+          for (const source of sources)
+            if (!collect(`${source}/${action}`, f, source)) collect(`${source}/${action}`, '0', source);
+          if (num(meta, 'face', 1) !== 0) collect(`${faceImg}/default`, undefined, faceImg);
+          // Anchor every layer to a named point already placed, starting from the body.
+          const anchors = new Map<string, { x: number; y: number }>();
+          const placed: Sprite[] = [];
+          const order: number[] = [];
+          let pending = layers.slice();
+          const start = pending.findIndex((l) => l.name === 'body');
+          const place = (l: Layer, ox: number, oy: number) => {
+            for (const [k, v] of l.map)
+              if (!anchors.has(k)) anchors.set(k, { x: ox + v.x, y: oy + v.y });
+            placed.push({ ...l.sprite, x: ox + l.sprite.x, y: oy + l.sprite.y });
+            order.push(zmap.get(l.z) ?? zmap.get('body') ?? 0);
+          };
+          if (start >= 0) place(pending.splice(start, 1)[0]!, 0, 0);
+          for (let progress = true; progress && pending.length;) {
+            progress = false;
+            pending = pending.filter((l) => {
+              for (const [k, v] of l.map) {
+                const a = anchors.get(k);
+                if (!a) continue;
+                place(l, a.x - v.x, a.y - v.y);
+                progress = true;
+                return false;
+              }
+              return true;
+            });
+          }
+          const parts = placed
+            .map((s, i) => ({ s, z: order[i]! }))
+            .sort((a, b) => b.z - a.z)
+            .map((p) => p.s);
+          frames.push({ delay: Math.abs(num(meta, 'delay', 200)) || 200, parts });
+        }
+        if (frames.length) actions[action] = frames;
+      }
+      const stand = num(weaponInfo, 'stand', 1) === 2 && actions.stand2 ? 'stand2' : 'stand1';
+      const walk = num(weaponInfo, 'walk', 1) === 2 && actions.walk2 ? 'walk2' : 'walk1';
+      const attack = weapon && actions[attackFor(weapon)] ? attackFor(weapon) : 'swingO1';
+      return { stand, walk, attack, sfx: str(weaponInfo, 'sfx'), actions };
+    });
+  }
+}

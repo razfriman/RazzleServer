@@ -26,6 +26,145 @@
         </button>
         <button id="register" class="link" hidden>Create account</button>
       </div>
+      <canvas id="lobby" aria-hidden="true"></canvas>
+      <div id="stage">
+        <form class="step" data-for="title" id="board" autocomplete="on">
+          <input
+            id="login-id"
+            class="field"
+            maxlength="16"
+            aria-label="Login ID"
+            autocomplete="username"
+            autocapitalize="none"
+            spellcheck="false"
+            required
+            pattern="[A-Za-z0-9_]{3,16}"
+            title="3–16 letters, numbers or underscores"
+          />
+          <input
+            id="login-pw"
+            class="field"
+            type="password"
+            maxlength="64"
+            aria-label="Password"
+            autocomplete="current-password"
+            required
+          />
+          <button
+            id="bt-login"
+            class="art"
+            data-art="UI/Login.img/Title/BtLogin"
+            aria-label="Log in"
+          ></button>
+          <label id="save-id"
+            ><input type="checkbox" id="save-id-box" /><span
+              class="art"
+              data-art="UI/Login.img/Title/BtLoginIDSave"
+              aria-hidden="true"
+            ></span
+            ><i></i> <span class="sr">Save login ID</span></label
+          >
+          <button
+            id="bt-register"
+            type="button"
+            class="art"
+            data-art="UI/Login.img/Title/BtNew"
+            aria-label="Register"
+            hidden
+          ></button>
+          <button id="bt-guest" type="button" class="wood">Play as guest</button>
+        </form>
+        <div class="step" data-for="world" id="worlds">
+          <button id="world-tag" type="button" class="tag" aria-pressed="true"></button>
+          <div id="channels" role="group" aria-label="Channels"></div>
+          <button
+            id="bt-goworld"
+            type="button"
+            class="art"
+            data-art="UI/Login.img/WorldSelect/BtGoworld"
+            aria-label="Go to the selected world"
+          ></button>
+        </div>
+        <div class="step" data-for="roster" id="roster">
+          <div id="standees"></div>
+          <button
+            id="bt-select"
+            type="button"
+            class="art"
+            data-art="UI/Login.img/CharSelect/BtSelect"
+            aria-label="Select a character"
+          ></button>
+          <button
+            id="bt-new"
+            type="button"
+            class="art"
+            data-art="UI/Login.img/CharSelect/BtNew"
+            aria-label="Create a character"
+          ></button>
+          <button
+            id="bt-delete"
+            type="button"
+            class="art"
+            data-art="UI/Login.img/CharSelect/BtDelete"
+            aria-label="Delete a character"
+            disabled
+          ></button>
+          <div id="char-info" aria-live="polite">
+            <span data-k="job"></span><span data-k="level"></span><span data-k="fame"></span>
+            <span data-k="str"></span><span data-k="int"></span><span data-k="dex"></span>
+            <span data-k="luk"></span><span data-k="world"></span>
+          </div>
+        </div>
+        <form class="step" data-for="create" id="newchar" autocomplete="off">
+          <input
+            id="char-name"
+            class="field"
+            maxlength="12"
+            placeholder="4–12 letters or numbers"
+            aria-label="Name of character"
+            autocapitalize="none"
+            spellcheck="false"
+            required
+            pattern="[A-Za-z0-9]{4,12}"
+            title="4–12 letters or numbers"
+          />
+          <output id="roll" aria-label="Rolled stats"
+            ><span></span><span></span><span></span><span></span
+          ></output>
+          <button id="bt-dice" type="button" aria-label="Roll stats"></button>
+          <div id="avatar-sel"></div>
+          <button
+            id="bt-yes"
+            class="art"
+            data-art="UI/Login.img/NewChar/BtYes"
+            aria-label="Create"
+          ></button>
+          <button
+            id="bt-no"
+            type="button"
+            class="art"
+            data-art="UI/Login.img/NewChar/BtNo"
+            aria-label="Cancel"
+          ></button>
+        </form>
+      </div>
+      <img id="step-label" alt="" hidden />
+      <div id="corner">
+        <button
+          id="bt-start"
+          type="button"
+          class="art"
+          data-art="UI/Login.img/Common/BtStart"
+          aria-label="To the beginning"
+        ></button>
+        <button
+          id="bt-wselect"
+          type="button"
+          class="art"
+          data-art="UI/Login.img/Common/BtWselect"
+          aria-label="Choose another world"
+        ></button>
+      </div>
       <aside id="status"><i></i><span id="server">Connecting…</span></aside>
       <small>RAZZLESERVER &nbsp; / &nbsp; v40b</small>
     </main>
@@ -60,6 +199,58 @@
           <button id="bag">Bag<kbd>I</kbd></button>
           <button id="stats">Stats<kbd>C</kbd></button>
           <button id="options">Menu<kbd>Esc</kbd></button>
+        </div>
+      </div>
+      <div id="statusbar">
+        <div id="quickslot" role="group" aria-label="Quick slots"></div>
+        <div id="sb-left">
+          <div id="sb-chatline"><span id="sb-target" aria-hidden="true">All</span></div>
+          <div id="sb-level" aria-label="Level"></div>
+          <div id="sb-name"><b></b><small></small></div>
+          <div id="sb-gauges">
+            <div class="gauge" data-k="hp"><i></i><span></span></div>
+            <div class="gauge" data-k="mp"><i></i><span></span></div>
+            <div class="gauge" data-k="exp"><i></i><span></span></div>
+          </div>
+        </div>
+        <div id="sb-right">
+          <button
+            id="sb-key"
+            type="button"
+            class="art"
+            data-art="UI/StatusBar.img/BtKey"
+            aria-label="Key setting"
+          ></button>
+          <button
+            id="sb-quick"
+            type="button"
+            class="art"
+            data-art="UI/StatusBar.img/BtQuick"
+            aria-label="Quick slot"
+            aria-pressed="true"
+          ></button>
+          <button
+            id="sb-shop"
+            type="button"
+            class="art"
+            data-art="UI/StatusBar.img/BtShop"
+            aria-label="Cash shop"
+            disabled
+          ></button>
+          <button
+            id="sb-menu"
+            type="button"
+            class="art"
+            data-art="UI/StatusBar.img/BtMenu"
+            aria-label="Menu"
+          ></button>
+          <button
+            id="sb-short"
+            type="button"
+            class="art"
+            data-art="UI/StatusBar.img/BtShort"
+            aria-label="Shortcuts"
+          ></button>
         </div>
       </div>
       <div id="touch">

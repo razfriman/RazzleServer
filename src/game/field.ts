@@ -31,7 +31,10 @@ interface Drop {
   oid: number;
   owner: number;
   source: number;
+  /** Where the drop rests, on the foothold below where it was released. */
   position: Point;
+  /** Where it was released: the monster or player it came from. */
+  origin: Point;
   item: number;
   amount: number;
   created: number;
@@ -73,7 +76,8 @@ function dropPacket(d: Drop, existing = false) {
     .u8(d.owner ? 0 : 2)
     .point(d.position)
     .i32(d.source);
-  if (!existing) w.point(d.position).i16(0);
+  // The client flies a new drop in an arc from its origin to its resting place.
+  if (!existing) w.point(d.origin).i16(0);
   if (d.item) w.i64(permanent);
   return w.u8(0);
 }
@@ -219,13 +223,35 @@ export class Field {
     if (this.info.SpawnPoints.includes(m.spawn))
       this.waiting.set(m.spawn, this.channel.now() + (m.spawn.RespawnTime || 7) * 1000);
   }
-  drop(owner: number, source: number, position: Point, item: number, amount: number, instance?: Item) {
+  // Like the client, rest a drop on the first foothold at or below 50 units
+  // above the release point, keeping the point when none lies beneath it.
+  ground(at: Point): Point {
+    let best: number | undefined;
+    for (const { Line } of this.info.Footholds) {
+      const a = point(Line.Start),
+        b = point(Line.End);
+      if (a.x === b.x || at.x < Math.min(a.x, b.x) || at.x > Math.max(a.x, b.x)) continue;
+      const y = Math.round(a.y + ((b.y - a.y) * (at.x - a.x)) / (b.x - a.x));
+      if (y >= at.y - 50 && (best === undefined || y < best)) best = y;
+    }
+    return { x: at.x, y: best ?? at.y };
+  }
+  drop(
+    owner: number,
+    source: number,
+    position: Point,
+    item: number,
+    amount: number,
+    instance?: Item,
+    origin: Point = position,
+  ) {
     if (this.drops.size >= 200 || amount <= 0) return false;
     const d = {
       oid: this.next++,
       owner,
       source,
-      position,
+      position: this.ground(position),
+      origin,
       item,
       amount,
       instance,

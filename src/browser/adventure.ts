@@ -7,11 +7,37 @@ import { statBits } from '../protocol/character.ts';
 import { Reader, Writer } from '../protocol/packet.ts';
 import type { Outgoing } from '../protocol/transport.ts';
 import { canLearn } from '../game/jobs.ts';
-import { Motion, terrain, landing } from './physics.ts';
-import type { Command, Event, MapView, Point, Frame } from './messages.ts';
+import { Motion, terrain, landing, walls } from './physics.ts';
+import { equipped } from '../game/equipment.ts';
+import type { Act, Command, Event, MapView, Point, Frame } from './messages.ts';
+import type { ClientAssets } from '../wz/assets.ts';
 
 export function appearance(c: Character) {
   return [30020, 31040].includes(c.hair) ? 1 : [30000, 31050].includes(c.hair) ? 2 : 0;
+}
+/** Identify the worn look for client art. Cash items cover the matching slot. */
+export function lookKey(c: Pick<Character, 'skin' | 'face' | 'hair' | 'items'>) {
+  const worn = new Map<number, number>();
+  for (const i of c.items) if (i.slot < 0 && i.slot > -100) worn.set(i.slot, i.id);
+  for (const i of c.items) if (i.slot <= -100) worn.set(i.slot + 100, i.id);
+  const ids = [...worn.values()].filter((id) => tab(id) === 1).sort((a, b) => a - b);
+  return [c.skin, c.face, c.hair, ...ids.slice(0, 16)].join('.');
+}
+// Climbing and prone stances follow the later client numbering. Browser
+// renderers infer walking from motion, so native stances also display.
+const stances = { ladder: 14, rope: 16, prone: 10, jump: 6 } as const;
+function act(stance: number, alive: boolean): Act {
+  if (!alive) return 'dead';
+  const s = stance & ~1;
+  return s === stances.ladder
+    ? 'ladder'
+    : s === stances.rope
+      ? 'rope'
+      : s === stances.prone
+        ? 'prone'
+        : s === stances.jump
+          ? 'jump'
+          : 'stand';
 }
 function nearest<T>(list: Iterable<T>, at: Point, position: (t: T) => Point, range: number) {
   let result: T | undefined;
@@ -38,9 +64,11 @@ export class Adventure {
   private job = -1;
   private readonly p: Player;
   private readonly send: (event: Event, encoded?: string) => void;
-  constructor(player: Player, send: (event: Event, encoded?: string) => void) {
+  private readonly client?: ClientAssets;
+  constructor(player: Player, send: (event: Event, encoded?: string) => void, client?: ClientAssets) {
     this.p = player;
     this.send = send;
+    this.client = client;
   }
   private notice(text: string) {
     this.send({ type: 'notice', text });
@@ -56,7 +84,9 @@ export class Adventure {
     this.statsDirty = true;
     this.lastFrame = '';
     const lines = terrain(field.info);
-    this.motion = new Motion(lines, body.position);
+    // Ladders and ropes exist only in the client archive, not in the data cache.
+    const ladders = this.client?.ladders(c.map) ?? [];
+    this.motion = new Motion(lines, body.position, ladders, walls(field.info));
     this.map = {
       type: 'field',
       id: c.map,
@@ -64,9 +94,12 @@ export class Adventure {
       channel: channel.index + 1,
       self: c.id,
       lines,
+      ladders,
       npcs: Array.from(field.npcs, ([id, n]) => ({
         ...point(n.Position),
         id,
+        template: n.MapleId,
+        flip: !n.FacesLeft,
         name: n.MapleId === 9900000 ? 'KIN · Guide' : (data.names.Npcs[n.MapleId] ?? 'Villager'),
       })),
       portals: field.info.Portals.filter(
@@ -141,6 +174,12 @@ export class Adventure {
         this.p.closeInteraction();
         this.notice('Storage requires the desktop client.');
         break;
+      case Out.DropLeaveField: {
+        const mode = r.u8(),
+          id = r.i32();
+        if (mode === 2) this.send({ type: 'pickup', id, by: r.i32() });
+        break;
+      }
       case Out.TransferFieldReqIgnored:
         this.notice('This passage is closed.');
         break;
@@ -154,7 +193,25 @@ export class Adventure {
   }
   private stats() {
     const { c, data } = this.p;
-    const { name, level, job, meso, kills, exp, hp, maxHp, mp, maxMp, ap, sp, str, dex, int, luk } = c;
+    const {
+      name,
+      level,
+      job,
+      fame,
+      meso,
+      kills,
+      exp,
+      hp,
+      maxHp,
+      mp,
+      maxMp,
+      ap,
+      sp,
+      str,
+      dex,
+      int,
+      luk,
+    } = c;
     if (this.job !== job) {
       this.job = job;
       this.skillIds.length = 0;
@@ -176,6 +233,7 @@ export class Adventure {
       name,
       level,
       job,
+      fame,
       meso,
       kills,
       exp,
@@ -213,6 +271,8 @@ export class Adventure {
           id: c.id,
           name: c.name,
           style: appearance(c),
+          look: lookKey(c),
+          act: act(b.stance, c.hp > 0),
           left: !!(b.stance & 1),
         });
     for (const m of field.mobs.values())
@@ -227,8 +287,16 @@ export class Adventure {
           max: m.info.MaxHealth,
         });
       }
+    const now = this.p.channel.now();
     for (const d of field.drops.values())
-      if (visible(d.position)) frame.drops.push({ ...d.position, id: d.oid, item: d.item });
+      if (visible(d.position))
+        frame.drops.push({
+          ...d.position,
+          id: d.oid,
+          item: d.item,
+          ...(now - d.created < 1500 && { from: d.origin }),
+          ...(!d.item && { meso: d.amount }),
+        });
     const value = JSON.stringify(frame);
     if (value !== this.lastFrame) {
       this.send(frame, value);
@@ -277,9 +345,16 @@ export class Adventure {
       m.dir = 0;
       return;
     }
+    // Equipment raises speed and jump within the client's caps.
+    m.speed = Math.min(140, Math.max(100, 100 + equipped(p, 'Speed')));
+    m.jumpPower = Math.min(123, Math.max(100, 100 + equipped(p, 'Jump')));
     m.step(1 / 30);
     const pos = { x: Math.round(m.x), y: Math.round(m.y) },
-      stance = (m.left ? 1 : 0) + (m.floor ? (m.dir ? 0 : 2) : 6);
+      stance = m.climb
+        ? m.climb.rope
+          ? stances.rope
+          : stances.ladder
+        : (m.left ? 1 : 0) + (m.floor ? (m.dir ? 0 : m.vdir > 0 ? stances.prone : 2) : stances.jump);
     if (
       pos.x !== p.body.position.x ||
       pos.y !== p.body.position.y ||
@@ -318,7 +393,7 @@ export class Adventure {
   }
   private strike(id = 0) {
     const { field, body, c, data } = this.p;
-    if (!this.p.ready('browserSwing', 360)) return;
+    if (this.motion.climb || !this.p.ready('browserSwing', 360)) return;
     const weapon = c.items.find((i) => i.slot === -11);
     if (!weapon) return this.notice('Equip a weapon in your bag.');
     const skill = id ? data.skills.get(id)?.[c.skills[id] ?? 0] : undefined;
@@ -375,6 +450,7 @@ export class Adventure {
       id: c.id,
       at: mob?.position,
       damage: mob ? before - mob.hp : undefined,
+      skill: id || undefined,
     });
   }
   private use(index: number) {
@@ -408,6 +484,10 @@ export class Adventure {
       case 'walk':
         this.motion.dir = msg.dir;
         return;
+      case 'climb':
+        this.motion.vdir = msg.dir;
+        this.motion.grab();
+        return;
       case 'npc':
         if (
           this.map.npcs.some(
@@ -428,7 +508,10 @@ export class Adventure {
         if (!level || !canLearn(c, msg.id)) return;
         const skill = p.data.skills.get(msg.id)?.[level];
         if (skill?.Damage || skill?.MagicAttack) return this.strike(msg.id);
-        return this.packet(In.SkillUse, new Writer().i32(msg.id).u8(level));
+        const mp = c.mp;
+        this.packet(In.SkillUse, new Writer().i32(msg.id).u8(level));
+        if (c.mp !== mp) this.send({ type: 'sound', name: `Skill/${msg.id}/Use` });
+        return;
       }
       case 'stat':
         return this.packet(In.DistributeAp, new Writer().i32(statBits[msg.key]));
@@ -476,13 +559,19 @@ export class Adventure {
         this.strike();
         break;
       case 'jump':
-      case 'drop':
+      case 'drop': {
+        const before = this.motion.vy;
         this.motion.jump(msg.key === 'drop');
+        if (this.motion.vy < before) this.send({ type: 'sound', name: 'Game/Jump' });
         break;
+      }
       case 'portal': {
         const t = nearest(this.map.portals, body.position, (v) => v, 100);
-        if (t) this.packet(In.ChangeField, new Writer().u8(this.seq).i32(-1).string(t.name));
-        else this.notice('Stand beside a glowing portal.');
+        if (t) {
+          const map = c.map;
+          this.packet(In.ChangeField, new Writer().u8(this.seq).i32(-1).string(t.name));
+          if (c.map !== map) this.send({ type: 'sound', name: 'Game/Portal' });
+        } else if (!this.motion.climb) this.notice('Stand beside a glowing portal.');
         break;
       }
       case 'town':
@@ -499,7 +588,7 @@ export class Adventure {
         break;
       }
       case 'loot': {
-        const d = nearest(p.field.drops.values(), body.position, (x) => x.position, 155);
+        const d = nearest(p.field.drops.values(), body.position, (x) => x.position, 60);
         if (d) this.packet(In.DropPickup, new Writer().point(body.position).i32(d.oid));
         break;
       }

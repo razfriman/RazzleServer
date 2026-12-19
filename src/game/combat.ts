@@ -63,9 +63,18 @@ function defeat(finalHit: Player, m: Mob) {
     channel.random,
   );
   for (const [index, d] of drops.entries()) {
-    const offset = (index % 2 === 0 ? 1 : -1) * Math.ceil(index / 2) * 20;
+    // The client spreads drops 25 units apart, alternating right and left.
+    const offset = (index % 2 === 0 ? 1 : -1) * Math.ceil(index / 2) * 25;
     const position = { x: Math.max(-32768, Math.min(32767, m.position.x + offset)), y: m.position.y };
-    field.drop(owner.c.id, m.oid, position, d.item, d.quantity, rollEquipment(owner, d.item));
+    field.drop(
+      owner.c.id,
+      m.oid,
+      position,
+      d.item,
+      d.quantity,
+      rollEquipment(owner, d.item),
+      m.position,
+    );
   }
 }
 

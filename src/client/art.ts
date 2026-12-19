@@ -1,0 +1,180 @@
+// Load art from the original client through the /wz/ routes. Everything is
+// optional: until an asset arrives, or when no client archive is installed,
+// callers fall back to the built-in pixel sprites.
+import type { Look, MapScene, Sprite } from '../wz/assets.ts';
+export type { Look, MapScene, Sprite };
+type Pen = CanvasRenderingContext2D;
+
+export let available = false;
+export async function probe() {
+  try {
+    const r = await fetch('/wz/status');
+    available = r.ok && !!(await r.json()).available;
+  } catch {
+    available = false;
+  }
+  return available;
+}
+
+const images = new Map<string, HTMLImageElement>();
+const path = (src: string) => src.split('/').map(encodeURIComponent).join('/');
+export function image(src: string) {
+  let img = images.get(src);
+  if (!img) {
+    img = new Image();
+    img.decoding = 'async';
+    img.src = '/wz/png/' + path(src);
+    images.set(src, img);
+  }
+  return img.complete && img.naturalWidth ? img : undefined;
+}
+
+// JSON documents keyed by URL: undefined while loading, null when missing.
+const docs = new Map<string, unknown>();
+const pending = new Map<string, Promise<unknown>>();
+export function load<T>(url: string): T | undefined {
+  if (!available) return;
+  if (docs.has(url)) return (docs.get(url) ?? undefined) as T | undefined;
+  docs.set(url, undefined);
+  pending.set(
+    url,
+    fetch(url)
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null)
+      .then((v) => {
+        docs.set(url, v);
+        return v;
+      }),
+  );
+  return;
+}
+/** Wait for a document to load; undefined when it is missing. */
+export async function ready<T>(url: string): Promise<T | undefined> {
+  load(url);
+  return ((await pending.get(url)) ?? undefined) as T | undefined;
+}
+export const scene = (id: number) => load<MapScene>(`/wz/map/${id}.json`);
+export const login = () => load<MapScene>('/wz/login.json');
+/** The frames of any animation or canvas, such as "UI/Login.img/CharSelect/effect/0". */
+export const frames = (src: string) => load<Sprite[]>(`/wz/frames/${path(src)}.json`);
+export const life = (kind: 'mob' | 'npc', id: number) =>
+  load<Record<string, Sprite[]>>(`/wz/${kind}/${id}.json`);
+export const icon = (id: number) => load<Sprite[]>(`/wz/icon/${id}.json`);
+export const look = (key: string) => load<Look>(`/wz/look/${key}.json`);
+
+/** Pick the frame of a looping animation at time t, in milliseconds. */
+export function frameAt<T extends { delay?: number }>(frames: T[], t: number, loop = true) {
+  const delay = (f: T) => Math.max(30, f.delay ?? 100);
+  const total = frames.reduce((n, f) => n + delay(f), 0);
+  let at = loop ? ((t % total) + total) % total : Math.min(t, total - 1);
+  for (const f of frames) {
+    if (at < delay(f)) return { frame: f, progress: at / delay(f) };
+    at -= delay(f);
+  }
+  return { frame: frames.at(-1)!, progress: 1 };
+}
+/** Draw a sprite with its origin at (x, y), mirrored when flip is set. A seam
+ * overlap hides hairline gaps between tiles at fractional zoom levels. */
+export function draw(c: Pen, s: Sprite, x: number, y: number, flip = false, alpha = 1, seam = 0) {
+  const img = image(s.src);
+  if (!img) return false;
+  if (alpha <= 0) return true;
+  c.globalAlpha = alpha;
+  if (flip) {
+    c.save();
+    c.translate(Math.round(x), Math.round(y));
+    c.scale(-1, 1);
+    c.drawImage(img, s.x, s.y, s.w + seam, s.h + seam);
+    c.restore();
+  } else c.drawImage(img, Math.round(x + s.x), Math.round(y + s.y), s.w + seam, s.h + seam);
+  c.globalAlpha = 1;
+  return true;
+}
+/** Draw a field's backgrounds. Parallax and tiling follow the original client:
+ * rx and ry set how far a layer moves with the camera, types 4 to 7 drift on
+ * their own. */
+export function backs(
+  c: Pen,
+  s: MapScene,
+  front: boolean,
+  t: number,
+  w: number,
+  h: number,
+  cx: number,
+  cy: number,
+  ox: number,
+  oy: number,
+) {
+  for (const b of s.backs) {
+    if (b.front !== front) continue;
+    const first = b.frames[0]!;
+    const cw = b.cx || first.w,
+      ch = b.cy || first.h;
+    const hmove = b.type === 4 || b.type === 6,
+      vmove = b.type === 5 || b.type === 7;
+    const htile = [1, 3, 4, 6, 7].includes(b.type) && cw > 0,
+      vtile = [2, 3, 5, 6, 7].includes(b.type) && ch > 0;
+    let x = hmove ? b.x + ox + (b.rx * t) / 200 : b.x + (b.rx * cx) / 100 + (ox + cx);
+    let y = vmove ? b.y + oy + (b.ry * t) / 200 : b.y + (b.ry * cy) / 100 + (oy + cy);
+    if (htile) x = (((x % cw) + cw) % cw) - cw;
+    if (vtile) y = (((y % ch) + ch) % ch) - ch;
+    const nx = htile ? Math.ceil(w / cw) + 2 : 1,
+      ny = vtile ? Math.ceil(h / ch) + 2 : 1;
+    for (let i = 0; i < nx; i++)
+      for (let j = 0; j < ny; j++)
+        animate(c, b.frames, t, x + i * cw, y + j * ch, b.flip, b.alpha / 255, 0.6);
+    // Mirror a static backdrop as wide as the original screen across both edges.
+  }
+}
+/** Draw an animation frame, blending its a0 to a1 alpha ramp. */
+export function animate(
+  c: Pen,
+  frames: Sprite[],
+  t: number,
+  x: number,
+  y: number,
+  flip = false,
+  alpha = 1,
+  seam = 0,
+) {
+  if (!frames.length) return false;
+  const { frame, progress } = frameAt(frames, t);
+  const a =
+    frame.a0 !== undefined ? (frame.a0 + ((frame.a1 ?? frame.a0) - frame.a0) * progress) / 255 : 1;
+  return draw(c, frame, x, y, flip, a * alpha, seam);
+}
+
+/** Character actions in the order a renderer should try them. */
+export function lookFrame(l: Look, action: string, t: number, loop = true) {
+  const frames = l.actions[action] ?? l.actions[l.stand] ?? l.actions.stand1;
+  return frames?.length ? frameAt(frames, t, loop).frame : undefined;
+}
+const warmed = new WeakSet<Look>();
+/** Draw a composed character, using its standing pose while an action loads.
+ * Returns false until a complete frame can be drawn. */
+export function drawLook(
+  c: Pen,
+  l: Look,
+  action: string,
+  t: number,
+  x: number,
+  y: number,
+  right: boolean,
+  loop = true,
+) {
+  if (!warmed.has(l)) {
+    warmed.add(l);
+    for (const frames of Object.values(l.actions))
+      for (const f of frames) for (const p of f.parts) image(p.src);
+  }
+  for (const [name, time] of [
+    [action, t],
+    [l.stand, 0],
+  ] as const) {
+    const frame = lookFrame(l, name, time, loop);
+    if (!frame || !frame.parts.map((p) => image(p.src)).every(Boolean)) continue;
+    for (const p of frame.parts) draw(c, p, x, y, right);
+    return true;
+  }
+  return false;
+}

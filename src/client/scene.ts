@@ -1,5 +1,9 @@
 import type { Frame, MapView, Point } from '../browser/messages.ts';
 import { hero, monster, treasure } from './sprites.ts';
+import * as art from './art.ts';
+import { music, sfx } from './sound.ts';
+const mobSound = (template: number, kind: 'Damage' | 'Die') =>
+  `Mob/${String(template).padStart(7, '0')}/${kind}`;
 type Pen = CanvasRenderingContext2D;
 function label(c: Pen, text: string, x: number, y: number, fg = '#fff', bg = '#152538dc') {
   c.font = '900 14px Nunito, sans-serif';
@@ -11,6 +15,16 @@ function label(c: Pen, text: string, x: number, y: number, fg = '#fff', bg = '#1
   c.fill();
   c.fillStyle = fg;
   c.fillText(text, x, y);
+}
+// The original client's small square name tag below a character.
+function tag(c: Pen, text: string, x: number, y: number, fg = '#fff') {
+  c.font = '700 12px Nunito, sans-serif';
+  c.textAlign = 'center';
+  const width = Math.ceil(c.measureText(text).width) + 8;
+  c.fillStyle = '#000000a8';
+  c.fillRect(Math.round(x - width / 2), y, width, 16);
+  c.fillStyle = fg;
+  c.fillText(text, x, y + 12);
 }
 function shadow(c: Pen, x: number, y: number) {
   c.fillStyle = '#232b3544';
@@ -59,6 +73,17 @@ function ledge(c: Pen, x: number, y: number, x2: number, y2: number, id: number)
   }
   c.restore();
 }
+// Drops take this long to fly out of a monster and rise this high above the line.
+const dropFlight = 600,
+  dropArc = 60;
+interface MobState {
+  x: number;
+  y: number;
+  right: boolean;
+  hp: number;
+  hit: number;
+  template: number;
+}
 export class Scene {
   private canvas: HTMLCanvasElement;
   private ctx: Pen;
@@ -67,9 +92,15 @@ export class Scene {
   private frame?: Frame;
   private positions = new Map<number, Point>();
   private swings = new Map<number, number>();
+  private mobs = new Map<number, MobState>();
+  private drops = new Map<number, { start: number; from?: Point }>();
+  private taken: (Frame['drops'][number] & { by: number; start: number })[] = [];
+  private dying: (MobState & { start: number })[] = [];
   private pops: { text: string; at: Point; start: number; color: string }[] = [];
   private camera?: Point;
   private last = 0;
+  private opened = 0;
+  private tune?: number;
   private transform = { ox: 0, oy: 0, zoom: 1 };
   npcAt(x: number, y: number) {
     const { ox, oy, zoom } = this.transform;
@@ -88,8 +119,14 @@ export class Scene {
     this.camera = undefined;
     this.positions.clear();
     this.swings.clear();
+    this.mobs.clear();
+    this.drops.clear();
+    this.taken = [];
+    this.dying = [];
     this.pops = [];
+    this.opened = performance.now();
     this.backdrop.src = field.id < 100000000 ? '/valley.png' : '/woods.png';
+    this.tune = undefined;
     if (!this.active) {
       this.active = true;
       requestAnimationFrame(this.render);
@@ -98,17 +135,89 @@ export class Scene {
   stop() {
     this.active = false;
     this.field = undefined;
+    music(undefined);
   }
   update(frame: Frame) {
+    const now = performance.now();
     this.frame = frame;
     for (const id of this.positions.keys())
       if (!frame.players.some((p) => p.id === id)) {
         this.positions.delete(id);
         this.swings.delete(id);
       }
+    const present = new Set<number>();
+    let dropped = false;
+    for (const d of frame.drops) {
+      present.add(d.id);
+      if (!this.drops.has(d.id)) {
+        this.drops.set(d.id, { start: now, from: d.from });
+        dropped ||= !!d.from;
+      }
+    }
+    if (dropped) sfx('Game/DropItem');
+    for (const id of this.drops.keys()) if (!present.has(id)) this.drops.delete(id);
+    const seen = new Set<number>();
+    for (const m of frame.mobs) {
+      seen.add(m.id);
+      const prev = this.mobs.get(m.id);
+      if (!prev) {
+        this.mobs.set(m.id, { x: m.x, y: m.y, right: false, hp: m.hp, hit: -1e9, template: m.template });
+        continue;
+      }
+      if (m.x !== prev.x) prev.right = m.x > prev.x;
+      if (m.hp < prev.hp) {
+        prev.hit = now;
+        sfx(mobSound(m.template, 'Damage'));
+      }
+      prev.x = m.x;
+      prev.y = m.y;
+      prev.hp = m.hp;
+    }
+    for (const [id, m] of this.mobs)
+      if (!seen.has(id)) {
+        // A monster that was hurt before it vanished was defeated.
+        if (now - m.hit < 3000) {
+          this.dying.push({ ...m, start: now });
+          sfx(mobSound(m.template, 'Die'));
+        }
+        this.mobs.delete(id);
+      }
   }
-  strike(id: number) {
+  pickup(id: number, by: number) {
+    const d = this.frame?.drops.find((x) => x.id === id);
+    if (d) this.taken.push({ ...d, by, start: performance.now() });
+  }
+  // Draw a drop's icon centred over its feet, optionally spinning and fading.
+  private item(c: Pen, d: Frame['drops'][number], x: number, y: number, t: number, spin = 0, alpha = 1) {
+    const id =
+      d.meso === undefined
+        ? d.item
+        : 9000000 + (d.meso < 50 ? 0 : d.meso < 100 ? 1 : d.meso < 1000 ? 2 : 3);
+    const frames = art.icon(id);
+    if (frames?.length) {
+      const f = frames[0]!;
+      c.save();
+      c.translate(Math.round(x), Math.round(y - f.h / 2));
+      if (spin) c.rotate(spin);
+      // Icons anchor at their lower left. Centre them on the rotation point.
+      const ok = art.animate(c, frames, t, -f.x - f.w / 2, -f.y - f.h / 2, false, alpha);
+      c.restore();
+      if (ok) return;
+    }
+    c.save();
+    c.globalAlpha = alpha;
+    c.translate(x, y - 5);
+    c.rotate(spin);
+    c.scale(2.5, 2.5);
+    treasure(c, d.item);
+    c.restore();
+  }
+  // Play the skill's cast sound, or the swing of the attacker's weapon.
+  strike(id: number, skill?: number) {
     this.swings.set(id, performance.now());
+    const p = this.frame?.players.find((x) => x.id === id);
+    const weapon = p && art.look(p.look)?.sfx;
+    sfx(skill ? `Skill/${skill}/Use` : weapon ? `Weapon/${weapon}/Attack` : undefined);
   }
   pop(text: string, color = '#ffe473', at?: Point) {
     const pos = at ?? this.positions.get(this.field?.self ?? -1);
@@ -136,50 +245,95 @@ export class Scene {
     this.last = now;
     const me = frame.players.find((p) => p.id === field.self);
     if (!me) return;
+    const s = art.scene(field.id);
+    if (s && this.tune !== field.id) {
+      this.tune = field.id;
+      music(s.bgm);
+    }
+    const anchor = innerHeight < 510 ? 0.47 : 0.59;
     const center = (this.camera ??= { x: me.x, y: me.y });
     center.x += (me.x - center.x) * (1 - Math.exp(-dt / 90));
     center.y += (me.y - center.y) * (1 - Math.exp(-dt / 210));
+    if (s) {
+      // Keep the view inside the field like the original client.
+      const { left, right, top, bottom } = s.bounds;
+      center.x =
+        right - left < w
+          ? (left + right) / 2
+          : Math.min(right - w / 2, Math.max(left + w / 2, center.x));
+      center.y =
+        bottom - top < h
+          ? (top + bottom) / 2
+          : Math.min(bottom - h * (1 - anchor), Math.max(top + h * anchor, center.y));
+    }
     const ox = Math.round(w / 2 - center.x),
-      oy = Math.round(h * (innerHeight < 510 ? 0.47 : 0.59) - center.y);
+      oy = Math.round(h * anchor - center.y);
     this.transform = { ox, oy, zoom: scale / dpr };
     c.setTransform(scale, 0, 0, scale, 0, 0);
-    c.fillStyle = '#87d6e7';
+    c.imageSmoothingEnabled = false;
+    c.fillStyle = s ? '#000' : '#87d6e7';
     c.fillRect(0, 0, w, h);
-    const bg = this.backdrop;
-    if (bg.complete && bg.naturalWidth) {
-      const zoom = Math.max(w / bg.naturalWidth, h / bg.naturalHeight) * 1.18;
-      const bw = bg.naturalWidth * zoom,
-        bh = bg.naturalHeight * zoom;
-      c.drawImage(
-        bg,
-        (w - bw) * (0.5 + 0.45 * Math.tanh(center.x / 2200)),
-        (h - bh) * (0.5 + 0.4 * Math.tanh(center.y / 1000)),
-        bw,
-        bh,
-      );
+    if (s) art.backs(c, s, false, now - this.opened, w, h, center.x, center.y, ox, oy);
+    else {
+      const bg = this.backdrop;
+      if (bg.complete && bg.naturalWidth) {
+        const zoom = Math.max(w / bg.naturalWidth, h / bg.naturalHeight) * 1.18;
+        const bw = bg.naturalWidth * zoom,
+          bh = bg.naturalHeight * zoom;
+        c.drawImage(
+          bg,
+          (w - bw) * (0.5 + 0.45 * Math.tanh(center.x / 2200)),
+          (h - bh) * (0.5 + 0.4 * Math.tanh(center.y / 1000)),
+          bw,
+          bh,
+        );
+      }
     }
     c.translate(ox, oy);
-    for (const line of field.lines) {
-      if (line.x + ox > w || line.x2 + ox < 0 || line.y + oy > h + 140 || line.y + oy < -140) continue;
-      ledge(c, line.x, line.y, line.x2, line.y2, line.id);
-    }
-    for (const { x, y, name } of field.portals) {
-      c.save();
-      c.translate(x, y - 29);
-      for (let i = 0; i < 3; i++) {
-        c.beginPath();
-        c.ellipse(0, 0, 16 + i * 5 + Math.sin(now / 280), 33 + i * 4, 0, 0, Math.PI * 2);
-        c.fillStyle = '#58eaff55';
-        c.fill();
-        c.strokeStyle = i === 1 ? 'white' : '#1960d8';
-        c.lineWidth = 2;
-        c.stroke();
+    const t = now - this.opened;
+    const onScreen = (x: number, y: number, m = 300) =>
+      x + ox > -m && x + ox < w + m && y + oy > -m && y + oy < h + m;
+    if (s) {
+      for (const layer of s.layers)
+        for (const p of layer)
+          if (onScreen(p.x, p.y, 700)) art.animate(c, p.frames, t, p.x, p.y, p.flip, 1, 0.6);
+    } else
+      for (const line of field.lines) {
+        if (line.x + ox > w || line.x2 + ox < 0 || line.y + oy > h + 140 || line.y + oy < -140) continue;
+        ledge(c, line.x, line.y, line.x2, line.y2, line.id);
       }
-      label(c, '↑ ' + name, 0, -52);
-      c.restore();
-    }
+    if (s)
+      for (const p of s.portals) {
+        if (!art.animate(c, s.portal, t, p.x, p.y)) continue;
+        if (Math.hypot(p.x - me.x, p.y - me.y) < 90) label(c, '↑', p.x, p.y - 100, '#633719', '#ffe17b');
+      }
+    else
+      for (const { x, y, name } of field.portals) {
+        c.save();
+        c.translate(x, y - 29);
+        for (let i = 0; i < 3; i++) {
+          c.beginPath();
+          c.ellipse(0, 0, 16 + i * 5 + Math.sin(now / 280), 33 + i * 4, 0, 0, Math.PI * 2);
+          c.fillStyle = '#58eaff55';
+          c.fill();
+          c.strokeStyle = i === 1 ? 'white' : '#1960d8';
+          c.lineWidth = 2;
+          c.stroke();
+        }
+        label(c, '↑ ' + name, 0, -52);
+        c.restore();
+      }
     for (const n of field.npcs) {
       if (n.x + ox < -80 || n.x + ox > w + 80 || n.y + oy < -40 || n.y + oy > h + 130) continue;
+      const anim = art.life('npc', n.template);
+      const frames = anim?.stand ?? (anim && Object.values(anim)[0]);
+      if (frames && art.animate(c, frames, t + n.id * 97, n.x, n.y, n.flip)) {
+        tag(c, n.name, n.x, n.y + 4, '#ffdd76');
+        const top = Math.min(...frames.map((f) => f.y));
+        if (Math.hypot(me.x - n.x, me.y - n.y) < 480)
+          label(c, 'E', n.x, n.y + top - 12 + Math.sin(now / 220) * 3, '#633719', '#ffe17b');
+        continue;
+      }
       shadow(c, n.x, n.y);
       c.save();
       c.translate(n.x, n.y + Math.sin(now / 420));
@@ -189,48 +343,113 @@ export class Scene {
       label(c, n.name, n.x, n.y + 17, '#ffdd76');
       label(c, 'E', n.x, n.y - 93 + Math.sin(now / 220) * 3, '#633719', '#ffe17b');
     }
+    this.dying = this.dying.filter((d) => now - d.start < 900);
+    for (const d of this.dying) {
+      const frames = art.life('mob', d.template)?.die1;
+      if (frames)
+        art.animate(
+          c,
+          frames,
+          Math.min(now - d.start, 899),
+          d.x,
+          d.y,
+          d.right,
+          1 - (now - d.start) / 1200,
+        );
+    }
     for (const m of frame.mobs) {
       if (m.x + ox < -70 || m.x + ox > w + 70 || m.y + oy < -40 || m.y + oy > h + 70) continue;
-      shadow(c, m.x, m.y);
-      c.save();
-      c.translate(m.x, m.y + 2 * Math.sin(now / 260 + m.id));
-      c.scale(me.x < m.x ? -2.6 : 2.6, 2.6);
-      monster(c, m.template);
-      c.restore();
+      const state = this.mobs.get(m.id);
+      const anim = art.life('mob', m.template);
+      let top = -48,
+        drawn = false;
+      if (anim && state) {
+        const hurt = now - state.hit < 450 && anim.hit1;
+        const frames = hurt || anim.move || anim.fly || anim.stand || Object.values(anim)[0]!;
+        drawn = art.animate(c, frames, hurt ? now - state.hit : t + m.id * 131, m.x, m.y, state.right);
+        if (drawn) top = Math.min(...frames.map((f) => f.y)) - 8;
+      }
+      if (!drawn) {
+        shadow(c, m.x, m.y);
+        c.save();
+        c.translate(m.x, m.y + 2 * Math.sin(now / 260 + m.id));
+        c.scale(me.x < m.x ? -2.6 : 2.6, 2.6);
+        monster(c, m.template);
+        c.restore();
+      }
       if (m.hp < m.max || Math.hypot(me.x - m.x, me.y - m.y) < 130) {
-        label(c, m.name, m.x, m.y - 48);
+        label(c, m.name, m.x, m.y + top);
         c.fillStyle = '#492535';
-        c.fillRect(m.x - 22, m.y - 42, 44, 5);
+        c.fillRect(m.x - 22, m.y + top + 6, 44, 5);
         c.fillStyle = '#94dc50';
-        c.fillRect(m.x - 21, m.y - 41, (42 * m.hp) / m.max, 3);
+        c.fillRect(m.x - 21, m.y + top + 7, (42 * m.hp) / m.max, 3);
       }
     }
     for (const d of frame.drops) {
-      c.save();
-      c.translate(d.x, d.y - 5 + 3 * Math.sin(now / 205 + d.id));
-      c.scale(2.5, 2.5);
-      treasure(c, d.item);
-      c.restore();
+      const state = this.drops.get(d.id);
+      // New drops fly out of their source in a spinning arc, then hover.
+      const flight = state?.from ? (now - state.start) / dropFlight : 1;
+      if (flight < 1) {
+        const from = state!.from!;
+        const x = from.x + (d.x - from.x) * flight;
+        const y = from.y + (d.y - from.y) * flight - 4 * dropArc * flight * (1 - flight);
+        this.item(c, d, x, y, t, flight * 4 * Math.PI);
+      } else this.item(c, d, d.x, d.y + 2.5 * Math.sin(now / 320 + d.id) - 3, t);
+    }
+    // Picked-up items rise toward the player who took them and fade out.
+    this.taken = this.taken.filter((d) => now - d.start < 380);
+    for (const d of this.taken) {
+      const k = (now - d.start) / 380;
+      const to = this.positions.get(d.by) ?? d;
+      this.item(c, d, d.x + (to.x - d.x) * k * k, d.y + (to.y - 30 - d.y) * k * k, t, 0, 1 - k);
     }
     for (const p of frame.players) {
       const prev = this.positions.get(p.id) ?? { x: p.x, y: p.y };
       const moving = Math.abs(p.x - prev.x) > 1;
+      const climbing = Math.abs(p.y - prev.y) > 1;
       const a = 1 - Math.exp(-dt / 38);
       prev.x += (p.x - prev.x) * a;
       prev.y += (p.y - prev.y) * a;
       this.positions.set(p.id, prev);
       const x = Math.round(prev.x),
         y = Math.round(prev.y);
+      const swing = (now - (this.swings.get(p.id) ?? -1000)) / 255;
+      const attacking = swing >= 0 && swing < 1;
+      const look = art.look(p.look);
+      if (look) {
+        const action =
+          p.act === 'dead'
+            ? 'dead'
+            : attacking
+              ? look.attack
+              : p.act === 'ladder' || p.act === 'rope'
+                ? p.act
+                : p.act === 'jump'
+                  ? 'jump'
+                  : p.act === 'prone'
+                    ? 'prone'
+                    : moving
+                      ? look.walk
+                      : look.stand;
+        // Climbing animates only while moving. Attacks play once from the swing.
+        const time = attacking
+          ? (now - this.swings.get(p.id)!) * 1.4
+          : (p.act === 'ladder' || p.act === 'rope') && !climbing
+            ? 0
+            : now + p.id * 53;
+        if (art.drawLook(c, look, action, time, x, y, !p.left, !attacking)) {
+          tag(c, p.name, x, y + 4, p.id === me.id ? '#fff' : '#94f3ff');
+          continue;
+        }
+      }
       shadow(c, x, y);
-      const t = (now - (this.swings.get(p.id) ?? -1000)) / 255;
-      const attacking = t >= 0 && t < 1;
       c.save();
       c.translate(x, y + (moving ? 0 : Math.sin(now / 360) * 1.4));
       if (attacking) {
         c.save();
         c.scale(p.left ? -1 : 1, 1);
         c.beginPath();
-        c.arc(4, -25, 69, -1.4, t * 2.6 - 1.4);
+        c.arc(4, -25, 69, -1.4, swing * 2.6 - 1.4);
         c.lineWidth = 10;
         c.strokeStyle = '#ffec8bd9';
         c.stroke();
@@ -240,9 +459,14 @@ export class Scene {
         c.restore();
       }
       c.scale(2.6, 2.6);
-      hero(c, p.style, p.left, moving ? Math.round(Math.sin(now / 68) * 2) : 0, attacking ? t : 0);
+      hero(c, p.style, p.left, moving ? Math.round(Math.sin(now / 68) * 2) : 0, attacking ? swing : 0);
       c.restore();
       label(c, p.name, x, y + 18, p.id === me.id ? '#fff' : '#94f3ff');
+    }
+    if (s) {
+      c.translate(-ox, -oy);
+      art.backs(c, s, true, now - this.opened, w, h, center.x, center.y, ox, oy);
+      c.translate(ox, oy);
     }
     this.pops = this.pops.filter((v) => now - v.start < 900);
     for (const pop of this.pops) {

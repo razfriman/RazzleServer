@@ -11,6 +11,7 @@ export const settings = z
     ChannelPort: port.default(7575),
     ShopPort: port.default(8787),
     CacheFolder: z.string().default('Data/DataCache'),
+    ClientArchive: z.string().default('Data/WZ/Data.wz'),
     Database: z.string().min(1).default('Data/DB/razzle.sqlite'),
     DefaultMapId: z.int().nonnegative().default(180000000),
     PingTimeout: z.int().min(10).max(600).default(30),
@@ -54,5 +55,6 @@ export function loadConfig(path = process.env.RAZZLE_CONFIG ?? 'Data/appsettings
     ...input,
     Bind: process.env.RAZZLE_BIND ?? input.Bind,
     Advertise: process.env.RAZZLE_ADVERTISE ?? input.Advertise,
+    ClientArchive: process.env.RAZZLE_WZ ?? input.ClientArchive,
   });
 }

@@ -1,6 +1,10 @@
 # RazzleServer in the browser
 
-From the repository root with Node 24 and pnpm, run `pnpm install --frozen-lockfile` and `pnpm play`. Open [the local game](http://127.0.0.1:3000). The launcher compiles the TypeScript client and starts a game runtime with a loopback HTTP and WebSocket listener. The browser needs no plug-ins or WZ files.
+From the repository root with Node 24 and pnpm, run `pnpm install --frozen-lockfile` and `pnpm play`. Open [the local game](http://127.0.0.1:3000). The launcher compiles the TypeScript client and starts a game runtime with a loopback HTTP and WebSocket listener. The browser needs no plug-ins.
+
+## Original client art and sound
+
+Place the v40b client's `Data.wz` at `Data/WZ/Data.wz`, or set `ClientArchive` in the settings or `RAZZLE_WZ`. A symbolic link works. Git ignores the folder, so the client files stay on your machine. With the archive present the browser shows the client's maps, parallax backgrounds, monsters, NPCs, portals, item icons and characters composed from their skin, face, hair and equipment. It plays the field's music and the client's effects for weapon swings, skills, monster hits and deaths, drops, pickups, jumps, portals and level ups. The server also reads ladders and ropes from the archive so characters can climb. Without the archive the browser falls back to built-in pixel art and simple tones, and climbing is unavailable.
 
 ![Razzle at level 3 in the first snail hunting ground](browser-gameplay.jpg)
 
@@ -18,7 +22,7 @@ From the repository root with Node 24 and pnpm, run `pnpm install --frozen-lockf
 | --- | --- |
 | Move | ← / → or A / D |
 | Jump or drop through a platform | Space or ↓ + Space |
-| Use portal | ↑ or W |
+| Use portal or climb a ladder or rope | ↑ or W, ↓ or S to climb down |
 | Talk | E or select an NPC |
 | Attack / pick up | X or Ctrl / Z |
 | Red Potion / inventory | H / I |
@@ -37,7 +41,7 @@ Touch controls appear on smaller screens and touch devices. The speaker button t
 
 ## Implementation and coverage
 
-[Canvas renderer](../src/client/scene.ts) and [pixel sprites](../src/client/sprites.ts) use original art. The scenery and character appearances are simplified across maps. The browser does not read WZ art, reproduce individual equipment skins, or provide every desktop interface. Storage, private shops, trading, party management, pets and cash shop screens are outside the current browser UI. Some skills and special maps need additional client mechanics.
+The [archive reader](../src/wz/archive.ts) parses the unencrypted v40 PKG1 format and decodes canvases to PNG. [Client assets](../src/wz/assets.ts) turn fields, life, icons and looks into JSON that the [renderer](../src/client/scene.ts) draws through [art loading](../src/client/art.ts). The browser routes under `/wz/` serve only canvases, sounds and derived JSON. Movement uses the client's constants: 125 pixels a second walking, a 555 pixels a second jump under 2000 pixels a second squared of gravity, vertical footholds as walls, and equipment speed and jump bonuses. Drops fly from the monster in an arc to the foothold below, spaced 25 units apart, and picked-up items fly to the player. The browser does not provide every desktop interface. Storage, private shops, trading, party management, pets and cash shop screens are outside the current browser UI. Some skills and special maps need additional client mechanics.
 
 [Browser sessions](../src/browser/host.ts) validate [commands](../src/browser/messages.ts) and claim accounts through the same runtime as TCP. [Gameplay](../src/browser/adventure.ts) routes actions through the existing player handlers. The server simulates movement at 30 Hz against cached footholds, sends static terrain on field entry and sends changed nearby entities up to 15 times per second. The browser interpolates positions between updates.
 
