@@ -116,12 +116,32 @@ test(
     assert(i >= 0);
     send({ type: 'reply', answer: i });
     assert.equal((await read('field')).id, 40000);
-    send({ type: 'walk', dir: 1 });
-    while ((await read('frame')).players.find((p) => p.id === id)!.x < 385) {}
-    send({ type: 'walk', dir: 0 });
-    send({ type: 'action', key: 'attack' });
-    const attack = await read('strike');
-    assert(attack.damage && attack.damage > 0);
+    // Monsters roam their platform, so walk to the nearest one on your level,
+    // face it and swing until a blow lands.
+    let damage = 0;
+    for (const end = Date.now() + 15000; !damage && Date.now() < end;) {
+      const frame = await read('frame');
+      const me = frame.players.find((p) => p.id === id)!;
+      const mob = frame.mobs
+        .filter((m) => Math.abs(m.y - me.y) < 60)
+        .sort((a, b) => Math.abs(a.x - me.x) - Math.abs(b.x - me.x))[0];
+      // None on this ledge yet: keep walking right to drop to the monsters.
+      if (!mob) {
+        send({ type: 'walk', dir: 1 });
+        continue;
+      }
+      const dir = mob.x < me.x ? -1 : 1;
+      if (Math.abs(mob.x - me.x) > 50) {
+        send({ type: 'walk', dir });
+        continue;
+      }
+      // A tap toward the monster turns to face it.
+      send({ type: 'walk', dir });
+      send({ type: 'walk', dir: 0 });
+      send({ type: 'action', key: 'attack' });
+      damage = (await read('strike')).damage ?? 0;
+    }
+    assert(damage > 0);
     send({ type: 'roster' });
     await read('roster');
     const saved = runtime.store.list(1, 0)[0]!;
