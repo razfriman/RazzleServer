@@ -124,6 +124,8 @@ const icons = {
   settings:
     '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  assets:
+    '<rect x="3" y="3" width="18" height="18" rx="2.5"/><circle cx="9" cy="9" r="2"/><path d="m21 15-4.5-4.5L6 21"/>',
 };
 
 // ---- Formatting ----
@@ -219,6 +221,11 @@ const sections = [
     label: 'Settings',
     blurb: 'Rates, the ticker and server rules. Changes apply at once.',
   },
+  {
+    id: 'assets',
+    label: 'Assets',
+    blurb: "Every image and sound from the client, and which ones we've redrawn.",
+  },
 ] as const;
 type Section = (typeof sections)[number]['id'];
 let refresh = 0;
@@ -281,6 +288,7 @@ function searchBox(placeholder: string, value: string, onInput: (v: string) => v
 
 // ---- Views ----
 const views: Record<Section, (view: HTMLElement) => Promise<void>> = {
+  assets: (view) => assetsView(view),
   async overview(view) {
     const render = async () => {
       const o = await api<Overview>('/overview');
@@ -1301,6 +1309,577 @@ async function openAccount(id: number) {
   };
   try {
     render(await api<Detail>(`/accounts/${id}`));
+    if (!drawer.open) drawer.showModal();
+  } catch (e) {
+    if (e instanceof Unauthorized) return signedOut();
+    toast((e as Error).message, true);
+  }
+}
+
+// ---- Assets ----
+interface AssetTotals {
+  total: number;
+  replaced: number;
+  active: number;
+  keptOld: number;
+  seen: number;
+  seenReplaced: number;
+}
+interface AssetSummary {
+  folder: string;
+  writable: boolean;
+  scanned: number;
+  files: number;
+  strays: string[];
+  totals: AssetTotals;
+  categories: (AssetTotals & { id: string; label: string; images: number; sounds: number })[];
+}
+interface Decision {
+  use?: 'new' | 'old';
+  note?: string;
+  by?: string;
+  updated?: number;
+}
+interface GroupRow {
+  id: string;
+  label: string;
+  category: string;
+  count: number;
+  replaced: number;
+  active: number;
+  keptOld: number;
+  seen: number;
+  seenMissing: number;
+  hits: number;
+  notes: number;
+  decision: Decision;
+  preview: { path: string; kind: 'image' | 'sound'; w: number; h: number };
+}
+interface AssetRow {
+  path: string;
+  kind: 'image' | 'sound';
+  w: number;
+  h: number;
+  replaced: boolean;
+  active: boolean;
+  keptOld: boolean;
+  seen: boolean;
+  hits: number;
+  decision: Decision;
+  replacement?: {
+    ext: string;
+    bytes: number;
+    width?: number;
+    height?: number;
+    modified: number;
+    scale?: number;
+  };
+}
+const assetFilters = [
+  ['', 'All assets'],
+  ['missing', 'Still needs art'],
+  ['seen-missing', 'Seen by players, needs art'],
+  ['replaced', 'Has a replacement'],
+  ['kept', 'Kept original'],
+  ['seen', 'Seen by players'],
+  ['unseen', 'Never seen'],
+  ['noted', 'Has notes'],
+] as const;
+const assetState = { category: '', filter: '', q: '', sort: 'name', offset: 0 };
+const fileUrl = (side: 'original' | 'replacement', path: string, bust = 0) =>
+  `/admin/api/assets/file/${side}/${path.split('/').map(encodeURIComponent).join('/')}${bust ? '?v=' + bust : ''}`;
+/** Pixel art scaled by whole steps to fill a box, so originals stay crisp and both sides match. */
+function fitStyle(w: number, h: number, boxW: number, boxH: number) {
+  if (!w || !h) return '';
+  const k = Math.min(boxW / w, boxH / h, 6);
+  const step = k >= 1 ? Math.floor(k) : k;
+  return `width:${Math.round(w * step)}px;height:${Math.round(h * step)}px`;
+}
+const pct = (n: number, of: number) => (of ? Math.round((n / of) * 1000) / 10 : 0);
+/** A bar showing how much of something is redrawn, with what players have seen beneath it. */
+function meter(done: number, of: number, label = true) {
+  const p = pct(done, of);
+  return h(
+    'div',
+    { class: 'meter', title: `${number.format(done)} of ${number.format(of)}` },
+    h('span', { class: 'meter-bar' }, h('i', { style: `width:${Math.min(100, p)}%` })),
+    label && h('b', null, done && p < 0.1 ? '<0.1%' : p + '%'),
+  );
+}
+function exportLink(params: Record<string, string>, text = 'Download work list') {
+  const q = new URLSearchParams(Object.entries(params).filter(([, v]) => v));
+  return h(
+    'a',
+    { class: 'btn small', href: '/admin/api/assets/export?' + q, download: 'razzle-assets.json' },
+    text,
+  );
+}
+/** Choose which art a group or asset uses: inherit, ours, or the original. */
+function decisionPicker(
+  current: Decision['use'],
+  inherit: string,
+  pick: (use: Decision['use'] | null) => void,
+) {
+  const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Which art to use' });
+  for (const [use, label] of [
+    [null, inherit],
+    ['new', 'Use ours'],
+    ['old', 'Keep original'],
+  ] as const) {
+    const b = h('button', { type: 'button', onclick: () => pick(use) }, label);
+    b.setAttribute('aria-pressed', String((current ?? null) === use));
+    seg.append(b);
+  }
+  return seg;
+}
+async function assetsView(view: HTMLElement) {
+  const summary = await api<AssetSummary>('/assets');
+  const t = summary.totals;
+  const tile = (label: string, value: string, sub: string, cls = '') =>
+    h(
+      'div',
+      { class: 'tile ' + cls },
+      h('small', null, label),
+      h('b', null, value),
+      h('span', { class: 'tile-sub' }, sub),
+    );
+  const groups = h('div', { class: 'asset-grid' });
+  const pager = h('div');
+  const category = h(
+    'select',
+    { 'aria-label': 'Category' },
+    h('option', { value: '' }, 'Every category'),
+    ...summary.categories.map((c) => h('option', { value: c.id }, c.label)),
+  );
+  category.value = assetState.category;
+  const filter = h(
+    'select',
+    { 'aria-label': 'Show' },
+    ...assetFilters.map(([v, l]) => h('option', { value: v }, l)),
+  );
+  filter.value = assetState.filter;
+  const sort = h(
+    'select',
+    { 'aria-label': 'Sort' },
+    h('option', { value: 'name' }, 'Archive order'),
+    h('option', { value: 'seen' }, 'Most seen first'),
+  );
+  sort.value = assetState.sort;
+  const loadGroups = async () => {
+    const q = new URLSearchParams({
+      category: assetState.category,
+      filter: assetState.filter,
+      q: assetState.q,
+      sort: assetState.sort,
+      offset: String(assetState.offset),
+      limit: '48',
+    });
+    const page = await api<{ total: number; rows: GroupRow[] }>('/assets/groups?' + q);
+    fill(
+      groups,
+      ...page.rows.map((g) =>
+        h(
+          'button',
+          {
+            class: 'asset-card',
+            type: 'button',
+            onclick: () => openGroup(g.id, () => void loadGroups()),
+          },
+          h(
+            'span',
+            { class: 'thumb' },
+            g.preview.kind === 'image'
+              ? h('img', {
+                  src: fileUrl('original', g.preview.path),
+                  alt: '',
+                  loading: 'lazy',
+                  style: fitStyle(g.preview.w, g.preview.h, 170, 104),
+                })
+              : svg(
+                  '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
+                ),
+            g.active ? h('span', { class: 'flag ours' }, 'Ours') : null,
+          ),
+          h('span', { class: 'asset-name' }, g.label),
+          h('span', { class: 'sub mono' }, g.id),
+          meter(g.replaced, g.count),
+          h(
+            'span',
+            { class: 'asset-meta' },
+            `${g.replaced}/${g.count} redrawn`,
+            g.seen ? h('span', { class: 'badge online' }, 'Seen') : null,
+            g.decision.use === 'old' ? h('span', { class: 'badge muted-b' }, 'Original kept') : null,
+            g.notes ? h('span', { class: 'badge' }, 'Notes') : null,
+          ),
+        ),
+      ),
+    );
+    if (!page.rows.length) fill(groups, h('p', { class: 'empty' }, 'Nothing matches.'));
+    fill(
+      pager,
+      page.total > 48 &&
+        h(
+          'div',
+          { class: 'pager' },
+          `Showing ${assetState.offset + 1}–${Math.min(assetState.offset + 48, page.total)} of ${number.format(page.total)} groups`,
+          h(
+            'span',
+            null,
+            h(
+              'button',
+              {
+                class: 'btn small',
+                type: 'button',
+                disabled: assetState.offset === 0,
+                onclick: () => {
+                  assetState.offset = Math.max(0, assetState.offset - 48);
+                  void loadGroups();
+                },
+              },
+              'Previous',
+            ),
+            h(
+              'button',
+              {
+                class: 'btn small',
+                type: 'button',
+                disabled: assetState.offset + 48 >= page.total,
+                onclick: () => {
+                  assetState.offset += 48;
+                  void loadGroups();
+                },
+              },
+              'Next',
+            ),
+          ),
+        ),
+    );
+  };
+  const changed = () => {
+    assetState.category = category.value;
+    assetState.filter = filter.value;
+    assetState.sort = sort.value;
+    assetState.offset = 0;
+    void loadGroups();
+  };
+  category.onchange = filter.onchange = sort.onchange = changed;
+  $('top-tools').replaceChildren(
+    h(
+      'button',
+      {
+        class: 'btn small',
+        type: 'button',
+        onclick: () =>
+          act(
+            () => api<{ text: string }>('/assets/rescan', {}),
+            () => void show(),
+          ),
+      },
+      'Rescan folder',
+    ),
+    exportLink({ filter: 'seen-missing' }, 'Work list: seen, needs art'),
+  );
+  fill(
+    view,
+    h(
+      'div',
+      { class: 'tiles' },
+      tile('Client assets', number.format(t.total), `${summary.categories.length} categories`),
+      tile(
+        'Redrawn',
+        t.replaced && pct(t.replaced, t.total) < 0.1 ? '<0.1%' : pct(t.replaced, t.total) + '%',
+        `${number.format(t.replaced)} have a replacement`,
+        'accent',
+      ),
+      tile('Seen by players', number.format(t.seen), 'since tracking began'),
+      tile(
+        'Seen and redrawn',
+        pct(t.seenReplaced, t.seen) + '%',
+        `${number.format(t.seen - t.seenReplaced)} seen assets still original`,
+        t.seen > t.seenReplaced ? 'warn' : 'accent',
+      ),
+      tile('Original kept', number.format(t.keptOld), 'replacement exists, switched off'),
+    ),
+    h(
+      'p',
+      { class: 'folder-line' },
+      'Replacements are read from ',
+      h('code', null, summary.folder),
+      ` (${number.format(summary.files)} file${summary.files === 1 ? '' : 's'}, scanned ${ago(summary.scanned)}). `,
+      'Name each file after the asset path, such as ',
+      h('code', null, 'Mob/0100100.img/stand/0.png'),
+      '. PNG, WebP, AVIF and SVG images and MP3, OGG and WAV sounds are picked up; any resolution works.',
+      !summary.writable &&
+        h('b', { class: 'warn-text' }, ' The folder is read-only, so decisions last until restart.'),
+    ),
+    summary.strays.length > 0 &&
+      h(
+        'p',
+        { class: 'note' },
+        `${summary.strays.length} file${summary.strays.length === 1 ? '' : 's'} match no client asset, usually a typo in the name: `,
+        h('code', null, summary.strays.slice(0, 5).join(', ')),
+        summary.strays.length > 5 ? '…' : '',
+      ),
+    card(
+      'By category',
+      h(
+        'div',
+        { class: 'table-wrap' },
+        h(
+          'table',
+          null,
+          h(
+            'thead',
+            null,
+            h(
+              'tr',
+              null,
+              h('th', null, 'Category'),
+              h('th', { class: 'num' }, 'Assets'),
+              h('th', null, 'Redrawn'),
+              h('th', null, 'Seen by players, redrawn'),
+              h('th', null, ''),
+            ),
+          ),
+          h(
+            'tbody',
+            null,
+            ...summary.categories.map((c) =>
+              h(
+                'tr',
+                {
+                  class: 'clickable',
+                  tabindex: '0',
+                  onclick: () => {
+                    category.value = c.id;
+                    changed();
+                    groups.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  },
+                },
+                h('td', null, h('span', { class: 'name' }, c.label), h('span', { class: 'sub' }, c.id)),
+                h('td', { class: 'num' }, number.format(c.total)),
+                h('td', null, meter(c.replaced, c.total)),
+                h(
+                  'td',
+                  null,
+                  c.seen ? meter(c.seenReplaced, c.seen) : h('span', { class: 'sub' }, 'Not seen yet'),
+                ),
+                h('td', null, exportLink({ category: c.id, filter: 'missing' }, 'Work list')),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+    h(
+      'div',
+      { class: 'toolbar assets-toolbar' },
+      searchBox('Find by name or path, such as Snail or 0100100', assetState.q, (v) => {
+        assetState.q = v;
+        assetState.offset = 0;
+        void loadGroups();
+      }),
+      category,
+      filter,
+      sort,
+    ),
+    groups,
+    pager,
+  );
+  await loadGroups();
+}
+async function openGroup(id: string, changed: () => void) {
+  const drawer = $<HTMLDialogElement>('drawer');
+  const bust = Date.now();
+  let shown = 120;
+  const render = (g: GroupRow & { assets: AssetRow[] }) => {
+    const decide = (
+      target: 'asset' | 'group',
+      key: string,
+      use: Decision['use'] | null,
+      note?: string,
+    ) =>
+      act(
+        () =>
+          api<{ text: string }>('/assets/decide', {
+            target,
+            id: key,
+            use,
+            ...(note !== undefined && { note }),
+          }),
+        async () => {
+          render(await api('/assets/group?id=' + encodeURIComponent(id)));
+          changed();
+        },
+      );
+    const note = h('textarea', {
+      rows: '2',
+      maxlength: '500',
+      placeholder: 'Notes for whoever draws this group',
+    });
+    note.value = g.decision.note ?? '';
+    const tail = (path: string) => path.slice(g.id.length + 1) || path.split('/').pop()!;
+    const list = h('div', { class: 'asset-pairs' });
+    const draw = () =>
+      fill(
+        list,
+        ...g.assets.slice(0, shown).map((a) =>
+          h(
+            'div',
+            { class: 'pair' + (a.active ? ' is-ours' : '') },
+            h(
+              'div',
+              { class: 'pair-head' },
+              h('b', { class: 'mono' }, tail(a.path)),
+              a.seen && h('span', { class: 'badge online' }, a.hits + ' seen'),
+            ),
+            a.kind === 'image'
+              ? h(
+                  'div',
+                  { class: 'pair-art' },
+                  h(
+                    'figure',
+                    null,
+                    h(
+                      'span',
+                      { class: 'thumb' },
+                      h('img', {
+                        src: fileUrl('original', a.path),
+                        alt: 'Original',
+                        loading: 'lazy',
+                        style: fitStyle(a.w, a.h, 150, 124),
+                      }),
+                    ),
+                    h('figcaption', null, `Original · ${a.w}×${a.h}`),
+                  ),
+                  h(
+                    'figure',
+                    null,
+                    a.replacement
+                      ? h(
+                          'span',
+                          { class: 'thumb' },
+                          h('img', {
+                            src: fileUrl('replacement', a.path, bust),
+                            alt: 'Ours',
+                            loading: 'lazy',
+                            // Drawn in the original's box, as the game draws it.
+                            style: fitStyle(a.w, a.h, 150, 124),
+                          }),
+                        )
+                      : h('span', { class: 'thumb missing' }, 'Needs art'),
+                    h(
+                      'figcaption',
+                      null,
+                      a.replacement
+                        ? `Ours · ${a.replacement.ext.toUpperCase()}${a.replacement.width ? ` ${a.replacement.width}×${a.replacement.height}` : ''}${a.replacement.scale ? ` (${a.replacement.scale}×)` : ''}`
+                        : 'No replacement',
+                    ),
+                  ),
+                )
+              : h(
+                  'div',
+                  { class: 'pair-sound' },
+                  h('small', null, 'Original'),
+                  h('audio', { controls: true, preload: 'none', src: fileUrl('original', a.path) }),
+                  h('small', null, a.replacement ? 'Ours' : 'No replacement yet'),
+                  a.replacement &&
+                    h('audio', {
+                      controls: true,
+                      preload: 'none',
+                      src: fileUrl('replacement', a.path, bust),
+                    }),
+                ),
+            a.replaced &&
+              decisionPicker(a.decision.use, 'As group', (use) => decide('asset', a.path, use)),
+          ),
+        ),
+        g.assets.length > shown &&
+          h(
+            'button',
+            {
+              class: 'btn wide',
+              type: 'button',
+              onclick: () => {
+                shown += 240;
+                draw();
+              },
+            },
+            `Show ${Math.min(240, g.assets.length - shown)} more of ${g.assets.length}`,
+          ),
+      );
+    draw();
+    drawer.replaceChildren(
+      h(
+        'div',
+        { class: 'drawer-head' },
+        h('div', null, h('h2', { id: 'drawer-title' }, g.label), h('span', { class: 'sub mono' }, g.id)),
+        h(
+          'button',
+          { class: 'close', type: 'button', 'aria-label': 'Close', onclick: () => drawer.close() },
+          '×',
+        ),
+      ),
+      h(
+        'div',
+        { class: 'drawer-body' },
+        h(
+          'div',
+          { class: 'facts' },
+          h('div', null, h('small', null, 'Assets'), h('b', null, g.count)),
+          h(
+            'div',
+            null,
+            h('small', null, 'Redrawn'),
+            h('b', null, `${g.replaced} (${pct(g.replaced, g.count)}%)`),
+          ),
+          h(
+            'div',
+            null,
+            h('small', null, 'Seen by players'),
+            h('b', null, `${g.seen} · ${number.format(g.hits)} times`),
+          ),
+        ),
+        card(
+          'This group',
+          h(
+            'div',
+            { class: 'body stack' },
+            h(
+              'p',
+              { class: 'muted' },
+              'Use our art for every asset here that has a replacement, or keep the originals while the set is unfinished.',
+            ),
+            decisionPicker(g.decision.use, 'Default (ours)', (use) => decide('group', g.id, use)),
+            note,
+            h(
+              'div',
+              { class: 'row' },
+              h(
+                'button',
+                {
+                  class: 'btn small blue',
+                  type: 'button',
+                  onclick: () => decide('group', g.id, g.decision.use ?? null, note.value),
+                },
+                'Save note',
+              ),
+              exportLink({ group: g.id }, 'Download this group’s work list'),
+              g.decision.by &&
+                h(
+                  'span',
+                  { class: 'sub' },
+                  `Last change by ${g.decision.by}${g.decision.updated ? ', ' + ago(g.decision.updated) : ''}`,
+                ),
+            ),
+          ),
+        ),
+        list,
+      ),
+    );
+  };
+  try {
+    render(await api('/assets/group?id=' + encodeURIComponent(id)));
     if (!drawer.open) drawer.showModal();
   } catch (e) {
     if (e instanceof Unauthorized) return signedOut();

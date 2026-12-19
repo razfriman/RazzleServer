@@ -44,6 +44,23 @@ const settingChange = z.strictObject({
   value: z.union([z.number(), z.string(), z.boolean()]),
 });
 const broadcast = z.strictObject({ world: z.int(), text: z.string().trim().min(1).max(180) });
+const assetDecision = z.strictObject({
+  target: z.enum(['asset', 'group']),
+  id: z.string().min(1).max(300),
+  use: z.enum(['new', 'old']).nullable().optional(),
+  note: z.string().max(500).optional(),
+});
+/** Raw bytes rather than JSON: previews and the work-list download. */
+class Bytes {
+  readonly type: string;
+  readonly body: Buffer;
+  readonly name?: string;
+  constructor(type: string, body: Buffer, name?: string) {
+    this.type = type;
+    this.body = body;
+    this.name = name;
+  }
+}
 
 class Problem extends Error {
   readonly status: number;
@@ -67,7 +84,19 @@ export class Portal {
   handle(req: IncomingMessage, res: ServerResponse, url: URL) {
     if (!url.pathname.startsWith('/admin/api/')) return false;
     this.serve(req, url).then(
-      (body) => reply(res, 200, body),
+      (body) =>
+        body instanceof Bytes
+          ? res
+              .writeHead(200, {
+                'Content-Type': body.type,
+                'Cache-Control': 'private, no-cache',
+                'X-Content-Type-Options': 'nosniff',
+                // An SVG replacement is shown as an image, never run as a page.
+                'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+                ...(body.name && { 'Content-Disposition': `attachment; filename="${body.name}"` }),
+              })
+              .end(body.body)
+          : reply(res, 200, body),
       (e: unknown) => {
         if (e instanceof Problem) return reply(res, e.status, { error: e.message });
         console.error('Admin portal request failed', url.pathname, e);
@@ -146,6 +175,8 @@ export class Portal {
         };
       }
     }
+    if (route.startsWith('GET /assets') || route.startsWith('POST /assets'))
+      return this.assets(route, url, body, actor);
     if ((match = /^GET \/accounts\/(\d{1,9})$/.exec(route))) return this.accountDetail(Number(match[1]));
     if ((match = /^POST \/accounts\/(\d{1,9})$/.exec(route)))
       return this.accountChange(session, actor, Number(match[1]), parse(accountAction, body));
@@ -153,6 +184,73 @@ export class Portal {
       if (!store.resolve(Number(match[1]))) throw new Problem(404, 'No such report.');
       store.audit(actor, 'resolve', 'report #' + match[1]);
       return { ok: true, text: 'Report resolved.' };
+    }
+    throw new Problem(404, 'Not found.');
+  }
+
+  /** The asset tracker: what the client holds, what we have redrawn, and what is in use. */
+  private async assets(route: string, url: URL, body: unknown, actor: string) {
+    const library = this.runtime.art;
+    if (!library)
+      throw new Problem(404, 'No client archive is installed, so there are no assets to track.');
+    const q = (k: string) => url.searchParams.get(k) ?? undefined;
+    const filters = { category: q('category'), filter: q('filter'), q: q('q')?.slice(0, 80) };
+    let m: RegExpExecArray | null;
+    if (route === 'GET /assets') return library.summary();
+    if (route === 'GET /assets/groups')
+      return library.findGroups({
+        ...filters,
+        sort: q('sort'),
+        offset: Number(q('offset')) || 0,
+        limit: Number(q('limit')) || 40,
+      });
+    if (route === 'GET /assets/group') {
+      const group = await library.group(q('id') ?? '');
+      if (!group) throw new Problem(404, 'No such asset group.');
+      return group;
+    }
+    if (route === 'POST /assets/rescan') {
+      const files = library.rescan();
+      this.runtime.store.audit(actor, 'assets', `rescanned replacements: ${files} files`);
+      return { ok: true, text: `Found ${files} replacement file${files === 1 ? '' : 's'}.` };
+    }
+    if (route === 'POST /assets/decide') {
+      const d = parse(assetDecision, body);
+      const saved = library.decide(d.target, d.id, d.use ?? null, d.note, actor);
+      const what = d.use === 'new' ? 'use ours' : d.use === 'old' ? 'keep original' : 'inherit';
+      this.runtime.store.audit(
+        actor,
+        'assets',
+        `${d.id}: ${what}${d.note ? ' (' + d.note.slice(0, 60) + ')' : ''}`,
+      );
+      return {
+        ok: true,
+        text: saved
+          ? 'Saved.'
+          : 'Applied, but the manifest could not be written, so it lasts until restart.',
+      };
+    }
+    if (route === 'GET /assets/export') {
+      const list = await library.export({ ...filters, group: q('group') });
+      const body = Buffer.from(JSON.stringify({ exported: new Date().toISOString(), ...list }, null, 2));
+      return new Bytes('application/json', body, 'razzle-assets.json');
+    }
+    if ((m = /^GET \/assets\/file\/(original|replacement)\/(.+\.img\/.+)$/.exec(route))) {
+      let path: string;
+      try {
+        path = decodeURIComponent(m[2]!);
+      } catch {
+        throw new Problem(400, 'Bad path.');
+      }
+      if (m[1] === 'original') {
+        const found = library.original(path);
+        if (!found) throw new Problem(404, 'No such asset.');
+        return new Bytes(found.type, found.body);
+      }
+      const r = library.replacement(path);
+      const file = r && library.file(r);
+      if (!r || !file) throw new Problem(404, 'No replacement for this asset.');
+      return new Bytes(r.type, file);
     }
     throw new Problem(404, 'Not found.');
   }

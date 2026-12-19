@@ -519,7 +519,8 @@ const jobs: Record<number, string> = {
   500: 'GM',
   900: 'GM',
 };
-const pngPath = (src: string) => '/wz/png/' + src.split('/').map(encodeURIComponent).join('/');
+const pngPath = (src: string) =>
+  '/wz/png/' + src.split('/').map(encodeURIComponent).join('/') + art.artQuery();
 const stepLabels: Partial<Record<Step, [number, string]>> = {
   world: [1, 'Choose a world'],
   roster: [2, 'Choose a character'],
@@ -2405,6 +2406,11 @@ function swapWindow(s: Stats) {
 }
 
 // ---- Settings and the Cash Shop -------------------------------------------------
+const artHelp: Record<art.ArtMode, string> = {
+  original: "The client's own art and sound everywhere.",
+  new: 'Our redrawn art and sound wherever it exists, the original elsewhere.',
+  mark: 'Our art where it exists; art still waiting for a replacement is tinted pink.',
+};
 function settingsWindow() {
   const w = frame('w-settings', 'Settings');
   const v = volume();
@@ -2449,6 +2455,20 @@ function settingsWindow() {
     t.append(box, text);
     return t;
   };
+  const artModes = node('div', '', 'seg');
+  for (const [mode, label] of [
+    ['original', 'Original'],
+    ['new', 'New'],
+    ['mark', 'Mark gaps'],
+  ] as const) {
+    const b = button(label, () => {
+      art.setArtMode(mode);
+      // Item icons in open windows pick up the new art when redrawn.
+      refreshWindows(...desk.kinds());
+    });
+    b.setAttribute('aria-pressed', String(art.artMode() === mode));
+    artModes.append(b);
+  }
   const sizes = node('div', '', 'seg');
   for (const [n, label] of [
     [0.8, 'Small'],
@@ -2479,6 +2499,7 @@ function settingsWindow() {
       slider('Effects', 'effects'),
     ),
     group('Interface size', sizes),
+    group('Art', artModes, node('p', artHelp[art.artMode()], 'hint')),
     group(
       'Screen',
       switchRow(

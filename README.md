@@ -57,8 +57,19 @@ Open [the admin portal](http://127.0.0.1:3000/admin) and sign in with an adminis
 - **Reports**: open player reports, to look up and resolve.
 - **Audit log**: every administrator action from the game and the portal, searchable, newest first. Portal actions are logged as `<account> (portal)`, including each sign-in.
 - **Settings**: the [live settings](#live-settings) for each world, and an announcement box for a gold banner.
+- **Assets**: the [asset tracker](#replacement-art-and-sound).
 
 The portal answers only on the hosts the game itself does (this machine, or the names in `PublicHosts`), and only the portal's own pages can send it changes. Sessions use an HttpOnly, SameSite=Strict cookie and end after two hours without use, or at once if the account loses its administrator role or is banned. Eight failed sign-ins from one address lock it out for ten minutes. You cannot remove your own role or ban yourself. Set `EnableAdminPortal` to `false` to turn the portal off. Serve it over HTTPS, as with the game, before opening it to the internet.
+
+#### Replacement art and sound
+
+The plan is to replace the client's art and sound with our own, high-resolution or vector, a piece at a time. The asset tracker keeps count of all of it; nothing is converted automatically.
+
+- **Where replacements go:** put each file in `assets/replacements` (the `ReplacementFolder` setting) under the asset's path in the client archive: `Mob/0100100.img/stand/0.png` replaces the Snail's first standing frame, and `Sound/UI.img/BtMouseClick.mp3` replaces the click sound. Images can be PNG, WebP, AVIF or SVG at any resolution: the game draws them in the original's box, so a 4× PNG or an SVG just looks sharper. Sounds can be MP3, OGG or WAV. When a PNG and an SVG both exist, the SVG wins.
+- **Tracking:** the portal's **Assets** section lists all 185,000 or so images and sounds by category and by group (one monster, item, skill, hat or map object). For each it shows how much is redrawn, how much players have actually seen, and which files match no asset (usually a typo in the name). A group opens with each original beside its replacement.
+- **Switching:** a group, or a single asset, can be set to use ours or keep the original, for example while a set is half done. Those choices and notes for whoever draws the group are saved in `manifest.json` in the replacement folder, so they can be committed with the art. Use **Rescan folder** after adding files.
+- **Work lists:** **Download work list** saves JSON listing each asset's size, origin, frame timing, a link to the original image and the file name its replacement should have. Filter it to what still needs art, a category, a group, or the art players have seen but we haven't redrawn.
+- **In the game:** each player picks under Settings → Art: **Original** (the client's art), **New** (ours where it exists, the default) or **Mark gaps** (ours where it exists, and everything still waiting for a replacement tinted pink).
 
 ### Configuration
 
@@ -78,6 +89,7 @@ Edit [Data/appsettings.json](Data/appsettings.json) or set `RAZZLE_CONFIG` to a 
 | EnableAdminPortal | Serve the [admin portal](#admin-portal) at `/admin`. Defaults to `true`; only administrators can sign in. |
 | CacheFolder, Database | Paths to the cache directory and SQLite file. Use `:memory:` for disposable saves. |
 | ClientArchive | Optional path to the v40b client's `Data.wz`, default `Data/WZ/Data.wz`. Overridden by `RAZZLE_WZ`. Supplies art, sound, ladders and ropes. |
+| ReplacementFolder | Our own art and sound to use in place of the client's, default `assets/replacements`. See [replacement art and sound](#replacement-art-and-sound). |
 
 #### Live settings
 

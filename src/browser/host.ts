@@ -13,6 +13,7 @@ import { command, creationKeys, type Command, type Event } from './messages.ts';
 import type { ClientAssets } from '../wz/assets.ts';
 import { itemDetail } from './items.ts';
 import { Portal } from '../server/portal.ts';
+import { artModes, type ArtLibrary, type ArtMode } from '../server/art.ts';
 
 class BrowserSession {
   private readonly runtime: Runtime;
@@ -249,16 +250,21 @@ class BrowserSession {
 
 // Answer /wz/ requests from the client archive. Paths are validated and only
 // canvases, sounds and derived JSON are served, never raw archive bytes.
-function clientAsset(client: ClientAssets | undefined, url: string) {
+function clientAsset(client: ClientAssets | undefined, url: string, art?: ArtLibrary) {
   const json = (value: unknown) =>
     value === undefined
       ? undefined
       : { type: 'application/json', body: Buffer.from(JSON.stringify(value)) };
   if (url === '/wz/status') return json({ available: !!client });
   if (!client) return;
+  // ?art=new or ?art=mark picks our replacements over the client's own art.
+  const query = url.indexOf('?');
+  const mode = (new URLSearchParams(query < 0 ? '' : url.slice(query)).get('art') ??
+    'original') as ArtMode;
+  if (!artModes.includes(mode)) return;
   let path: string;
   try {
-    path = decodeURIComponent(url.slice(4));
+    path = decodeURIComponent(url.slice(4, query < 0 ? undefined : query));
   } catch {
     return;
   }
@@ -283,6 +289,11 @@ function clientAsset(client: ClientAssets | undefined, url: string) {
       /^sound\/((?:Bgm\w*|Game|UI|Weapon|Mob|Skill|Item|Field|Object|Pet|Summon|Reactor|MiniGame)\/[\w /]+)\.mp3$/,
     ))
   ) {
+    const [file, ...rest] = m[1]!.split('/');
+    const wz = `Sound/${file}.img/${rest.join('/')}`;
+    art?.seen(wz);
+    const ours = art?.sound(wz, mode);
+    if (ours) return ours;
     const body = client.sound(m[1]!);
     return body && { type: body.toString('latin1', 0, 4) === 'RIFF' ? 'audio/wav' : 'audio/mpeg', body };
   }
@@ -291,6 +302,9 @@ function clientAsset(client: ClientAssets | undefined, url: string) {
     return frames.length ? json(frames) : undefined;
   }
   if ((m = path.match(/^png\/(.+\.img\/.+)$/))) {
+    art?.seen(m[1]!);
+    const ours = art?.image(m[1]!, mode);
+    if (ours) return ours;
     const body = client.png(m[1]!);
     return body && { type: 'image/png', body };
   }
@@ -350,7 +364,7 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
     if (req.method === 'GET' && url.startsWith('/wz/')) {
       let found: { type: string; body: Buffer } | undefined;
       try {
-        found = clientAsset(runtime.client, url);
+        found = clientAsset(runtime.client, url, runtime.art);
       } catch (e) {
         console.error('Client asset failed', url, e);
         return res.writeHead(500).end();
@@ -358,8 +372,14 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
       if (!found) return res.writeHead(404).end();
       res.writeHead(200, {
         'Content-Type': found.type,
-        // Derived JSON follows server changes. Canvas and sound bytes are stable.
-        'Cache-Control': found.type === 'application/json' ? 'no-cache' : 'private, max-age=3600',
+        // Derived JSON follows server changes. Canvas and sound bytes are stable;
+        // replacements can be redrawn, so those are checked again often.
+        'Cache-Control':
+          found.type === 'application/json'
+            ? 'no-cache'
+            : url.includes('?art=')
+              ? 'private, max-age=60'
+              : 'private, max-age=3600',
         ...security,
       });
       return res.end(found.body);

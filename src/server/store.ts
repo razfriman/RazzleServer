@@ -122,6 +122,9 @@ export class Store {
     CREATE TABLE IF NOT EXISTS wallets(
      account INTEGER NOT NULL REFERENCES accounts(id), world INTEGER NOT NULL,state TEXT NOT NULL,PRIMARY KEY(account,world)
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS asset_seen(
+     path TEXT PRIMARY KEY, hits INTEGER NOT NULL, first INTEGER NOT NULL, last INTEGER NOT NULL
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS audit(
      id INTEGER PRIMARY KEY, at INTEGER NOT NULL, actor TEXT NOT NULL,
      action TEXT NOT NULL, detail TEXT NOT NULL
@@ -258,6 +261,26 @@ export class Store {
       reports: Number(row.reports),
       banned: Number(row.banned),
     };
+  }
+  /** Every client asset a player has been shown, with how often. */
+  assetsSeen() {
+    const out = new Map<string, number>();
+    for (const row of this.db.prepare('SELECT path,hits FROM asset_seen').all())
+      out.set(String(row.path), Number(row.hits));
+    return out;
+  }
+  recordAssetsSeen(batch: [path: string, hits: number][], now: number) {
+    const add = this.db.prepare(
+      'INSERT INTO asset_seen(path,hits,first,last) VALUES(?,?,?,?) ON CONFLICT(path) DO UPDATE SET hits=hits+excluded.hits,last=excluded.last',
+    );
+    this.db.exec('BEGIN');
+    try {
+      for (const [path, hits] of batch) add.run(path, hits, now, now);
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
   }
   setAdmin(account: number, admin: boolean) {
     return !!this.db.prepare('UPDATE accounts SET admin=? WHERE id=?').run(+admin, account).changes;

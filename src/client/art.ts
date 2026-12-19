@@ -16,6 +16,35 @@ export async function probe() {
   return available;
 }
 
+// Which art to draw: the client's own, our replacements where we have them,
+// or ours with the client's art that still lacks one washed in magenta.
+export type ArtMode = 'original' | 'new' | 'mark';
+let mode: ArtMode = (() => {
+  try {
+    const saved = localStorage.getItem('razzle.art');
+    return saved === 'original' || saved === 'mark' ? saved : 'new';
+  } catch {
+    return 'new';
+  }
+})();
+export const artMode = () => mode;
+const listeners = new Set<() => void>();
+/** Switch art and reload every image; listeners refresh sounds and the like. */
+export function setArtMode(next: ArtMode) {
+  if (next === mode) return;
+  mode = next;
+  try {
+    localStorage.setItem('razzle.art', next);
+  } catch {
+    // The choice lasts for this visit.
+  }
+  images.clear();
+  for (const f of listeners) f();
+}
+export const onArtMode = (f: () => void) => listeners.add(f);
+/** The query a /wz/ URL carries for the current art mode. */
+export const artQuery = () => (mode === 'original' ? '' : '?art=' + mode);
+
 // An image counts as ready once the browser has decoded it off the main
 // thread. Drawing one that is merely loaded decodes it there, mid-frame,
 // which stutters when new monsters or players come into view.
@@ -26,7 +55,7 @@ export function image(src: string) {
   if (!entry) {
     const img = new Image();
     const made = { img, ready: false };
-    img.src = '/wz/png/' + path(src);
+    img.src = '/wz/png/' + path(src) + artQuery();
     img.decode().then(
       () => (made.ready = true),
       () => (made.ready = img.complete && img.naturalWidth > 0),

@@ -7,6 +7,7 @@ import { loadLoot } from '../game/loot.ts';
 import { Store, type Account } from './store.ts';
 import { ClientAssets } from '../wz/assets.ts';
 import { LiveSettings } from './settings.ts';
+import { ArtLibrary } from './art.ts';
 
 // The game world: data, saves, channels and their clock. Players reach it
 // through the browser server in src/browser/host.ts.
@@ -20,6 +21,8 @@ export class Runtime {
   readonly settings: LiveSettings;
   /** Art, sound and climbable terrain from the original client archive, when present. */
   readonly client?: ClientAssets;
+  /** Replacements for the client's art and sound, and what players have seen. */
+  readonly art?: ArtLibrary;
   /** Which connection holds each signed-in account, so an account plays once at a time. */
   private readonly owners = new Map<number, symbol>();
   private timer?: NodeJS.Timeout;
@@ -43,6 +46,8 @@ export class Runtime {
     } catch (e) {
       console.warn('Ignoring client archive', config.ClientArchive, (e as Error).message);
     }
+    if (this.client)
+      this.art = new ArtLibrary(this.client.archive, config.ReplacementFolder, data, this.store);
     for (const channel of this.channels) channel.reactors = (map) => this.client?.reactors(map) ?? [];
   }
   channel(world: number, index: number) {
@@ -86,6 +91,7 @@ export class Runtime {
   close() {
     clearInterval(this.timer);
     this.metrics.stop();
+    this.art?.close();
     this.store.close();
     this.client?.close();
   }

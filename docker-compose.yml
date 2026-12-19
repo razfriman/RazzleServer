@@ -11,5 +11,7 @@ services:
       # The original client's Data.wz supplies art, sound and ladders. It is
       # not part of this repository; see the README.
       - ./Data/WZ:/srv/razzle/Data/WZ:ro
+      # Our own replacement art and sound, and the choices made in the portal.
+      - ./assets/replacements:/srv/razzle/assets/replacements
 volumes:
   saves:

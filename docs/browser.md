@@ -86,7 +86,7 @@ Administrators can also moderate from chat: `!kick <name>`, `!ban <name> [hours]
 
 **Cash Shop** on the status bar opens the shop. Buy points with mesos (1,000 mesos a point), then buy an item for yourself or gift it to another character by name. Purchases and gifts wait in your locker (up to 50 items) until you **Take** them into your inventory. Pets last 90 days.
 
-**Settings** (**O**, or Menu → Settings) turns sound on and off, sets the music and effects volumes, picks the interface size (Small, Normal, Large or Larger, on top of the size chosen for your screen) and shows or hides the minimap. The browser remembers each choice.
+**Settings** (**O**, or Menu → Settings) turns sound on and off, sets the music and effects volumes, picks the interface size (Small, Normal, Large or Larger, on top of the size chosen for your screen), picks the art (Original, New or Mark gaps; see [replacement art and sound](../README.md#replacement-art-and-sound)) and shows or hides the minimap. The browser remembers each choice.
 
 Touch controls appear on smaller screens and touch devices. Sound is on by default and starts with your first click or key press, as browsers require. The speaker button turns music and effects off, and the browser remembers the choice. Combat continues while menus are open.
 

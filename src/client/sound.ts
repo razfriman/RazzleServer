@@ -51,7 +51,16 @@ const bgm = new Audio();
 bgm.loop = true;
 bgm.volume = levels.music;
 let track: string | undefined;
-const url = (name: string) => '/wz/sound/' + name.split('/').map(encodeURIComponent).join('/') + '.mp3';
+// Sounds have no gap marking: in either replacement mode they use ours where we have them.
+const url = (name: string) =>
+  '/wz/sound/' +
+  name.split('/').map(encodeURIComponent).join('/') +
+  '.mp3' +
+  (art.artMode() === 'original' ? '' : '?art=new');
+art.onArtMode(() => {
+  buffers.clear();
+  sync();
+});
 
 // Synthesized tones stand in only when no client archive is installed.
 export function tone(frequency: number, duration = 0.09, delay = 0) {
