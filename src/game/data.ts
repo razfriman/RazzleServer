@@ -85,6 +85,8 @@ export type ItemInfo = Partial<Record<(typeof bonuses)[number], number>> & {
   SalePrice?: number;
   MaxPerStack?: number;
   UpgradesAvailable?: number;
+  IsArrowForBow?: boolean;
+  IsArrowForCrossbow?: boolean;
   IsWeapon?: boolean;
   IsCash?: boolean;
   IsRechargeable?: boolean;
@@ -148,7 +150,13 @@ export function loadData(folder: string) {
     skills: table<Record<number, Skill>>('Skills'),
     creation,
     forbidden: new Set(creation.ForbiddenNames.map((x) => x.toLowerCase())),
-    names: read<{ Items: Record<number, string>; Npcs: Record<number, string> }>('Strings'),
+    names: read<{
+      Items: Record<number, string>;
+      Npcs: Record<number, string>;
+      Maps: Record<number, string>;
+      Mobs: Record<number, string>;
+      Skills: Record<number, string>;
+    }>('Strings'),
   };
 }
 export type Data = ReturnType<typeof loadData>;

@@ -73,7 +73,9 @@ export class Channel {
   readonly index: number;
   readonly data: Data;
   readonly loot: LootTable;
-  constructor(world: World, index: number, data: Data, loot: LootTable) {
+  readonly random: () => number;
+  constructor(world: World, index: number, data: Data, loot: LootTable, random = Math.random) {
+    this.random = random;
     this.world = world;
     this.index = index;
     this.data = data;

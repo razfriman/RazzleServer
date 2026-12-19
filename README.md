@@ -4,9 +4,20 @@
 
 A TypeScript server targeting MapleStory v40b. Node.js 24 runs the source directly. Login, channels, the shop listener, NPC scripts and SQLite storage run in one process.
 
-**Compatibility status** — The automated suite connects over TCP and exercises a starter playthrough. A graphical v40b client has yet to be tested. See [feature coverage and the client test checklist](docs/features.md) before hosting a playtest.
+**Compatibility status** — The automated suite connects over TCP and exercises a starter playthrough. The original Windows v40b client remains unverified. See [feature coverage and the client test checklist](docs/features.md) before hosting a playtest.
 
-## Start locally
+## Play in the browser
+
+With Node.js 24 and pnpm installed, run the following from the repository root.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm play
+```
+
+Open [RazzleServer](http://127.0.0.1:3000), choose **Play now**, and create a character. Press **E** to meet KIN and choose **Travel → Training grounds**. The [browser guide](docs/browser.md) covers controls, guest saves, shared TCP play and current limitations.
+
+## Start the standalone TCP server
 
 Use Node.js 24 and pnpm 11.9.0. The repository pins pnpm in `package.json`. If pnpm is missing, run `corepack enable pnpm` first. From the repository root, run the following commands.
 

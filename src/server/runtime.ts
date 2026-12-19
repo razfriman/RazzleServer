@@ -29,7 +29,7 @@ export class Runtime {
   private readonly servers: Server[] = [];
   private readonly sessions = new Set<Session>();
   private readonly tasks = new Set<Promise<void>>();
-  private readonly owners = new Map<number, Session | Ticket>();
+  private readonly owners = new Map<number, Session | symbol | Ticket>();
   private readonly tickets = new Map<number, Ticket>();
   private timer?: NodeJS.Timeout;
   constructor(config: Config, data = loadData(config.CacheFolder)) {
@@ -55,12 +55,12 @@ export class Runtime {
   destination(world: number, index: number) {
     return this.endpoints.find((e) => e.channel?.world.Id === world && e.channel.index === index);
   }
-  claim(account: Account, s: Session) {
+  claim(account: Account, s: Session | symbol) {
     if (this.owners.has(account.id)) return false;
     this.owners.set(account.id, s);
     return true;
   }
-  release(account: Account, s: Session) {
+  release(account: Account, s: Session | symbol) {
     if (this.owners.get(account.id) === s) this.owners.delete(account.id);
   }
   transfer(s: Session, account: Account, character: Character, target: Endpoint, channel: Channel) {

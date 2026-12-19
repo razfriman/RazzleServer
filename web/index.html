@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#193752" />
+    <title>RazzleServer · Play</title>
+    <link rel="icon" href="/icon.png" />
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/main.js"></script>
+  </head>
+  <body>
+    <main id="home">
+      <div id="leaves"></div>
+      <div id="menu">
+        <img src="/logo.png" alt="RazzleServer" id="logo" draggable="false" />
+        <button id="play" class="gold" disabled>
+          <svg viewBox="0 0 24 24"><path d="M5 4Q5 1 8 3L21 11Q23 12 21 14L8 22Q5 23 5 20Z" /></svg>Play
+          now
+        </button>
+        <button id="signin" disabled>
+          <svg viewBox="0 0 24 24">
+            <circle cx="12" cy="7" r="5" />
+            <path d="M2 22V19C2 11 22 11 22 19V22Z" /></svg
+          >Sign in
+        </button>
+        <button id="register" class="link" hidden>Create account</button>
+      </div>
+      <aside id="status"><i></i><span id="server">Connecting…</span></aside>
+      <small>RAZZLESERVER &nbsp; / &nbsp; v40b</small>
+    </main>
+    <section id="game" hidden>
+      <canvas id="world" aria-label="Game field"></canvas>
+      <div id="where"><strong id="place"></strong><span id="channel"></span></div>
+      <div id="talkbox">
+        <div id="log" aria-live="polite"></div>
+        <form id="chat">
+          <input
+            id="message"
+            maxlength="180"
+            placeholder="Enter to chat"
+            autocomplete="off"
+            aria-label="Chat"
+          />
+        </form>
+      </div>
+      <div id="hud">
+        <div id="portrait"><canvas width="84" height="84" id="avatar"></canvas><b id="level"></b></div>
+        <div id="vitals">
+          <div><strong id="player"></strong><span id="cash"></span></div>
+          <div class="bar"><meter id="hp"></meter><label for="hp"></label></div>
+          <div class="bar"><meter id="mp"></meter><label for="mp"></label></div>
+          <div class="bar"><meter id="xp"></meter><label for="xp"></label></div>
+        </div>
+        <div id="shortcuts">
+          <button data-action="talk">Talk<kbd>E</kbd></button>
+          <button data-action="attack">Attack<kbd>X</kbd></button>
+          <button data-action="loot">Loot<kbd>Z</kbd></button>
+          <button data-action="potion">Potion<kbd>H</kbd></button>
+          <button id="bag">Bag<kbd>I</kbd></button>
+          <button id="stats">Stats<kbd>C</kbd></button>
+          <button id="options">Menu<kbd>Esc</kbd></button>
+        </div>
+      </div>
+      <div id="touch">
+        <button id="left" aria-label="Move left">◀</button
+        ><button id="right" aria-label="Move right">▶</button
+        ><button data-action="drop" aria-label="Drop through platform">▼</button
+        ><button data-action="portal">Gate</button><button data-action="jump">Jump</button>
+      </div>
+    </section>
+    <nav>
+      <button id="audio" title="Toggle sound" aria-label="Toggle sound" aria-pressed="false">
+        <svg viewBox="0 0 24 24">
+          <path d="M3 9H7L13 4V20L7 15H3Z" fill="currentColor" />
+          <path class="muted" d="M17 10L22 15M22 10L17 15" />
+          <path class="playing" d="M16 8Q20 12 16 16M19 5Q26 12 19 19" />
+        </svg>
+      </button>
+      <button id="help" title="How to play" aria-label="How to play">?</button>
+      <button id="fullscreen" title="Fullscreen" aria-label="Fullscreen">
+        <svg viewBox="0 0 24 24"><path d="M4 9V4H9M15 4H20V9M4 15V20H9M15 20H20V15" /></svg>
+      </button>
+    </nav>
+    <dialog>
+      <button id="close" aria-label="Close">×</button>
+      <h1></h1>
+      <div id="content"></div>
+    </dialog>
+    <div id="toast" role="status"></div>
+  </body>
+</html>
