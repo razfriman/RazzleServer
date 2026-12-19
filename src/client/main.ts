@@ -3231,6 +3231,11 @@ window.addEventListener('keyup', (e) => {
   movement();
 });
 window.addEventListener('blur', reset);
+// The game owns the right mouse button: the browser's own menu never opens, on
+// the field, the windows, the chat or the sign-in screens. It is caught before
+// anything else, so controls with their own right-click action (key caps clear
+// their binding) still get it.
+window.addEventListener('contextmenu', (e) => e.preventDefault(), { capture: true });
 // Held attack, pick-up and skill keys repeat, as in the client. Pick-up
 // repeats fastest, so walking over a floor of loot with it held takes it all.
 let repeatTick = 0;

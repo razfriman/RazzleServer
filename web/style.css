@@ -23,6 +23,8 @@ body {
   overflow: hidden;
   user-select: none;
   touch-action: manipulation;
+  /* No long-press callout on touch screens either. */
+  -webkit-touch-callout: none;
 }
 [hidden] {
   display: none !important;
