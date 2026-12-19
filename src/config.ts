@@ -22,6 +22,8 @@ export const settings = z
     EnableMultiLeveling: z.boolean().default(true),
     CommandIndicator: z.string().length(1).default('!'),
     MaxConnections: z.int().positive().default(1000),
+    // The web admin portal at /admin, for administrator accounts only.
+    EnableAdminPortal: z.boolean().default(true),
     Worlds: z
       .array(
         z.strictObject({

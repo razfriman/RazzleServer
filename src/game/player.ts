@@ -60,7 +60,8 @@ export class Player {
   readonly vault: Storage;
   readonly send: Dependencies['send'];
   readonly announce: (packet: Writer) => void;
-  readonly admin: boolean;
+  /** Whether this account is an administrator; the admin portal can change it while they play. */
+  admin: boolean;
   readonly store: Store;
   readonly lookup: Dependencies['lookup'];
   private readonly cooldown = new Map<string, number>();

@@ -12,6 +12,7 @@ import { Adventure, appearance, lookKey } from './adventure.ts';
 import { command, creationKeys, type Command, type Event } from './messages.ts';
 import type { ClientAssets } from '../wz/assets.ts';
 import { itemDetail } from './items.ts';
+import { Portal } from '../server/portal.ts';
 
 class BrowserSession {
   private readonly runtime: Runtime;
@@ -302,6 +303,12 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
     assets.set(route, { type, path });
   }
   add('/', 'web/index.html', 'text/html; charset=utf-8');
+  const portal = runtime.config.EnableAdminPortal ? new Portal(runtime) : undefined;
+  if (portal) {
+    add('/admin', 'web/admin.html', 'text/html; charset=utf-8');
+    add('/admin.css', 'web/admin.css', 'text/css');
+    add('/admin.js', 'dist/client/admin.js', 'text/javascript');
+  }
   add('/style.css', 'web/style.css', 'text/css');
   add('/woods.png', 'web/woods.png', 'image/png');
   add(
@@ -333,6 +340,13 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
   };
   const http = createServer((req, res) => {
     const url = req.url ?? '';
+    if (portal && url.startsWith('/admin')) {
+      // The portal answers only on this machine's own names (or listed proxy
+      // names), like the game connection, so other sites cannot reach it.
+      if (!allowedHost(req.headers.host ?? '')) return res.writeHead(403).end();
+      if (url === '/admin/') return res.writeHead(308, { Location: '/admin' }).end();
+      if (portal.handle(req, res, new URL(url, 'http://portal'))) return;
+    }
     if (req.method === 'GET' && url.startsWith('/wz/')) {
       let found: { type: string; body: Buffer } | undefined;
       try {

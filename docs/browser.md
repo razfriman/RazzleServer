@@ -78,6 +78,8 @@ Accounts with the admin flag (`pnpm account <name> male admin`, then sign in aga
 
 Press **Enter** in a search box to act on the selected or top result.
 
+The same moderation, the audit log, accounts and settings are also in the web [admin portal](../README.md#admin-portal) at `/admin`, which also lists accounts and their characters, changes who is an administrator and resets passwords.
+
 Administrators can also moderate from chat: `!kick <name>`, `!ban <name> [hours] [reason]` (no hours bans for good), `!unban <name>`, `!mute <name> [minutes]` (10 by default), `!unmute <name>`, `!goto <name>`, `!summon <name>` and `!notice <text>`. A banned account cannot sign in and sees the reason and when the ban ends; a muted one can still use commands but not chat. The audit log lives in the save database's `audit` table.
 
 ### Cash Shop and settings

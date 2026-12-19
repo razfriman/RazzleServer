@@ -25,6 +25,32 @@ export interface AuditEntry {
   action: string;
   detail: string;
 }
+/** An account as the admin portal lists it. */
+export interface AccountRow {
+  id: number;
+  name: string;
+  admin: number;
+  gender: number;
+  /** Ban end in epoch ms; 0 when not banned, Infinity for good. */
+  banned: number;
+  banReason: string;
+  muted: number;
+  /** When the account was made and last signed in, in epoch ms (0 if unknown). */
+  created: number;
+  seen: number;
+  characters: number;
+}
+/** A character's headline stats, for the admin portal. */
+export interface CharacterRow {
+  id: number;
+  world: number;
+  name: string;
+  level: number;
+  job: number;
+  map: number;
+  meso: number;
+  fame: number;
+}
 export interface ReportEntry {
   id: number;
   at: number;
@@ -54,7 +80,7 @@ export class Store {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
     this.db = new DatabaseSync(path);
     const version = Number(this.db.prepare('PRAGMA user_version').get()?.user_version);
-    if (version > 3) {
+    if (version > 4) {
       this.db.close();
       throw Error('Database schema is newer than this server');
     }
@@ -112,9 +138,12 @@ export class Store {
       ['accounts', 'ban_reason', "TEXT NOT NULL DEFAULT ''"],
       ['accounts', 'muted', 'INTEGER NOT NULL DEFAULT 0'],
       ['reports', 'resolved', 'INTEGER NOT NULL DEFAULT 0'],
+      // Version 4: when an account was made and last signed in, for the admin portal.
+      ['accounts', 'created', 'INTEGER NOT NULL DEFAULT 0'],
+      ['accounts', 'seen', 'INTEGER NOT NULL DEFAULT 0'],
     ] as const)
       if (!has(table, column)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
-    this.db.exec('PRAGMA user_version=3');
+    this.db.exec('PRAGMA user_version=4');
   }
   /** Record an administrator's action. */
   audit(actor: string, action: string, detail: string) {
@@ -123,9 +152,121 @@ export class Store {
       .run(Date.now(), actor, action, detail.slice(0, 300));
   }
   auditLog(limit = 60) {
+    return this.auditPage({ limit });
+  }
+  /** A page of the audit log, newest first: entries older than before, matching a search. */
+  auditPage({
+    limit = 60,
+    before = 0,
+    search = '',
+  }: {
+    limit?: number;
+    before?: number;
+    search?: string;
+  }) {
+    const like = '%' + search.replace(/[\\%_]/g, (c) => '\\' + c) + '%';
     return this.db
-      .prepare('SELECT id,at,actor,action,detail FROM audit ORDER BY id DESC LIMIT ?')
-      .all(limit) as unknown as AuditEntry[];
+      .prepare(
+        `SELECT id,at,actor,action,detail FROM audit
+         WHERE (?=0 OR id<?) AND (?='' OR actor LIKE ? ESCAPE '\\' OR action LIKE ? ESCAPE '\\' OR detail LIKE ? ESCAPE '\\')
+         ORDER BY id DESC LIMIT ?`,
+      )
+      .all(
+        before,
+        before,
+        search,
+        like,
+        like,
+        like,
+        Math.min(Math.max(limit, 1), 200),
+      ) as unknown as AuditEntry[];
+  }
+  /** Accounts whose name, or one of whose characters' names, contains the search. */
+  accounts({
+    search = '',
+    offset = 0,
+    limit = 50,
+  }: {
+    search?: string;
+    offset?: number;
+    limit?: number;
+  }) {
+    const like = '%' + search.replace(/[\\%_]/g, (c) => '\\' + c) + '%';
+    const where = `WHERE ?='' OR a.name LIKE ? ESCAPE '\\' OR a.id IN (SELECT account FROM characters WHERE name LIKE ? ESCAPE '\\')`;
+    const total = Number(
+      this.db.prepare(`SELECT count(*) AS n FROM accounts a ${where}`).get(search, like, like)?.n,
+    );
+    const rows = this.db
+      .prepare(
+        `SELECT a.id,a.name,a.admin,a.gender,a.banned,a.ban_reason AS banReason,a.muted,a.created,a.seen,
+         (SELECT count(*) FROM characters c WHERE c.account=a.id) AS characters
+         FROM accounts a ${where} ORDER BY a.id LIMIT ? OFFSET ?`,
+      )
+      .all(
+        search,
+        like,
+        like,
+        Math.min(Math.max(limit, 1), 200),
+        Math.max(offset, 0),
+      ) as unknown as AccountRow[];
+    for (const row of rows) row.banned = row.banned >= forever ? Infinity : row.banned;
+    return { total, rows };
+  }
+  account(id: number) {
+    const row = this.db
+      .prepare(
+        `SELECT a.id,a.name,a.admin,a.gender,a.banned,a.ban_reason AS banReason,a.muted,a.created,a.seen,
+         (SELECT count(*) FROM characters c WHERE c.account=a.id) AS characters
+         FROM accounts a WHERE a.id=?`,
+      )
+      .get(id) as AccountRow | undefined;
+    if (row) row.banned = row.banned >= forever ? Infinity : row.banned;
+    return row;
+  }
+  /** Every character on an account, in every world. */
+  characters(account: number): CharacterRow[] {
+    return this.db
+      .prepare('SELECT id,world,name,state FROM characters WHERE account=? ORDER BY world,id')
+      .all(account)
+      .map((row) => {
+        const c = JSON.parse(String(row.state)) as Character;
+        return {
+          id: Number(row.id),
+          world: Number(row.world),
+          name: String(row.name),
+          level: c.level,
+          job: c.job,
+          map: c.map,
+          meso: c.meso,
+          fame: c.fame,
+        };
+      });
+  }
+  /** How many accounts and characters there are, and how many accounts are administrators. */
+  counts() {
+    const row = this.db
+      .prepare(
+        `SELECT (SELECT count(*) FROM accounts) AS accounts, (SELECT count(*) FROM accounts WHERE admin<>0) AS admins,
+         (SELECT count(*) FROM characters) AS characters, (SELECT count(*) FROM reports WHERE resolved=0) AS reports,
+         (SELECT count(*) FROM accounts WHERE banned>?) AS banned`,
+      )
+      .get(Date.now()) as Record<string, number>;
+    return {
+      accounts: Number(row.accounts),
+      admins: Number(row.admins),
+      characters: Number(row.characters),
+      reports: Number(row.reports),
+      banned: Number(row.banned),
+    };
+  }
+  setAdmin(account: number, admin: boolean) {
+    return !!this.db.prepare('UPDATE accounts SET admin=? WHERE id=?').run(+admin, account).changes;
+  }
+  async setPassword(account: number, password: string) {
+    const salt = randomBytes(16);
+    const digest = await hash(password, salt);
+    return !!this.db.prepare('UPDATE accounts SET salt=?,digest=? WHERE id=?').run(salt, digest, account)
+      .changes;
   }
   /** The account behind a character name in a world. */
   owner(world: number, name: string) {
@@ -254,11 +395,15 @@ export class Store {
         if (!timingSafeEqual(digest, record.digest)) return 4;
         const { id, gender, admin, banned, muted } = record;
         if (banned > Date.now()) return 3;
+        this.db.prepare('UPDATE accounts SET seen=? WHERE id=?').run(Date.now(), id);
         return { id, name: record.name, gender, admin, muted };
       }
+      const now = Date.now();
       const result = this.db
-        .prepare('INSERT INTO accounts(name,salt,digest) VALUES(?,?,?) ON CONFLICT DO NOTHING')
-        .run(name, salt, digest);
+        .prepare(
+          'INSERT INTO accounts(name,salt,digest,created,seen) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING',
+        )
+        .run(name, salt, digest, now, now);
       if (!result.changes) return 7;
       return { id: Number(result.lastInsertRowid), name, gender: 0, admin: 0, muted: 0 };
     } finally {

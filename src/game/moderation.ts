@@ -34,7 +34,7 @@ export function online(p: Player) {
     }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
-const span = (minutes: number) =>
+export const span = (minutes: number) =>
   !minutes
     ? 'for good'
     : minutes % 1440 === 0

@@ -47,6 +47,19 @@ pnpm account myaccount male admin
 
 Administrators can use `!map 40000` and `!item 2000000 5`, and in the browser the Admin window (`` ` ``) to spawn monsters, give items, warp, edit their character and change [live settings](#live-settings). Disable `EnableAutoRegister` after provisioning accounts for a closed playtest.
 
+#### Admin portal
+
+Open [the admin portal](http://127.0.0.1:3000/admin) and sign in with an administrator's game account. Other accounts are refused. It has:
+
+- **Overview**: players online, account and character totals, open reports, bans, uptime and memory, each world's rates, ticker and channels, and the latest administrator actions.
+- **Players online**: everyone playing in every world, with level, job, map and channel. Mute, kick or open their account from here.
+- **Accounts**: search by account or character name. An account shows when it joined and last signed in, its characters with level, job, map and mesos, and its bans and mutes. From there you can make it an administrator or remove the role, kick, mute, ban for a time or for good with a reason, lift bans and mutes, and set a new password. Role changes apply at once, even to a player in the game.
+- **Reports**: open player reports, to look up and resolve.
+- **Audit log**: every administrator action from the game and the portal, searchable, newest first. Portal actions are logged as `<account> (portal)`, including each sign-in.
+- **Settings**: the [live settings](#live-settings) for each world, and an announcement box for a gold banner.
+
+The portal answers only on the hosts the game itself does (this machine, or the names in `PublicHosts`), and only the portal's own pages can send it changes. Sessions use an HttpOnly, SameSite=Strict cookie and end after two hours without use, or at once if the account loses its administrator role or is banned. Eight failed sign-ins from one address lock it out for ten minutes. You cannot remove your own role or ban yourself. Set `EnableAdminPortal` to `false` to turn the portal off. Serve it over HTTPS, as with the game, before opening it to the internet.
+
 ### Configuration
 
 Edit [Data/appsettings.json](Data/appsettings.json) or set `RAZZLE_CONFIG` to a different JSON file with the same structure. Paths are relative to the working directory. Startup validates the settings in [src/config.ts](src/config.ts).
@@ -62,6 +75,7 @@ Edit [Data/appsettings.json](Data/appsettings.json) or set `RAZZLE_CONFIG` to a 
 | DefaultMapId | Starting field. The supplied guide is on map 180000000. |
 | EnableMultiLeveling | Allow a single award to cross more than one level. |
 | MaxConnections | Most players connected at once. |
+| EnableAdminPortal | Serve the [admin portal](#admin-portal) at `/admin`. Defaults to `true`; only administrators can sign in. |
 | CacheFolder, Database | Paths to the cache directory and SQLite file. Use `:memory:` for disposable saves. |
 | ClientArchive | Optional path to the v40b client's `Data.wz`, default `Data/WZ/Data.wz`. Overridden by `RAZZLE_WZ`. Supplies art, sound, ladders and ropes. |
 
