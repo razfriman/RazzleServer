@@ -66,6 +66,8 @@ An item key uses the first stack of that item you carry, and its count turns gre
 
 Select an NPC on screen, or press **E** for the nearest one. The world's ticker message scrolls across the top of the screen. Conversations show the NPC's portrait, the client's coloured text and numbered choices. Shops open with the goods on the left and your items on the right: set a quantity to buy up to a stack at once, and sell from any inventory tab at the shop's price. Storage keepers open your storage the same way: store items for the keeper's fee, take them back, and move mesos in either direction.
 
+**Stalls** let players sell to each other in the Free Market rooms of Henesys, Perion, El Nath and Ludibrium. You need a store permit (200 points in the Cash Shop); its design sets the look of your stall's icon, and you keep it. Double-click the permit, name your stall, then put up to 16 goods up for sale, each in bundles (for example 3 bundles of 10 potions) at a price per bundle. **Open stall** puts a sign above you and keeps you in place. Other players click the sign to come in (three at a time), buy bundles and chat with you; you're told about each sale. The stall closes when you close it, leave, or sell everything. Stalls need room: keep away from doorways and other stalls.
+
 ### Admin tools
 
 Accounts with the admin flag (`pnpm account <name> male admin`, then sign in again) get an **Admin** window (**`** or Shortcut → Admin). Other players never see it, and the server refuses its commands from them.

@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { bagSize, tab, type Character, type Item } from './character.ts';
-import { specials, type Data, type ItemInfo } from './data.ts';
+import { permits, specials, type Data, type ItemInfo } from './data.ts';
 import { Writer } from '../protocol/packet.ts';
 import { Out } from '../protocol/opcodes.ts';
 import { itemData } from '../protocol/character.ts';
@@ -30,7 +30,11 @@ export function grant(
   const ref = data.items.get(id);
   if (
     !ref ||
-    (!canTrade(ref) && !specials.has(id) && !source?.serial && !(id >= 5000000 && id <= 5000002)) ||
+    (!canTrade(ref) &&
+      !specials.has(id) &&
+      !permits.includes(id) &&
+      !source?.serial &&
+      !(id >= 5000000 && id <= 5000002)) ||
     !Number.isInteger(quantity) ||
     quantity <= 0
   )

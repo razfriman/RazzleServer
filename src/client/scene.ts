@@ -28,6 +28,52 @@ function tag(c: Pen, text: string, x: number, y: number, fg = '#fff') {
   c.fillStyle = fg;
   c.fillText(text, x, y + 12);
 }
+/**
+ * A stall's sign above its owner: the permit's icon, the title and how many
+ * shoppers are inside. Returns the box it covers, for clicks.
+ */
+function stallSign(c: Pen, title: string, permit: number, inside: number, x: number, y: number) {
+  c.font = '800 13px Nunito, sans-serif';
+  c.textAlign = 'left';
+  const text = Math.ceil(c.measureText(title).width);
+  const icon = art.icon(permit)?.[0];
+  const iconW = Math.min(icon?.w ?? 22, 26);
+  const w = text + iconW + 52,
+    h = 30,
+    left = Math.round(x - w / 2),
+    top = Math.round(y - h);
+  const fill = c.createLinearGradient(0, top, 0, top + h);
+  fill.addColorStop(0, '#fffaf0');
+  fill.addColorStop(1, '#ffe7b3');
+  c.fillStyle = '#5b3a1a55';
+  c.beginPath();
+  c.roundRect(left + 1, top + 3, w, h, 9);
+  c.fill();
+  c.fillStyle = fill;
+  c.strokeStyle = '#d98b1c';
+  c.lineWidth = 2;
+  c.beginPath();
+  c.roundRect(left, top, w, h, 9);
+  c.fill();
+  c.stroke();
+  // The pointer from the sign down to its owner.
+  c.fillStyle = '#d98b1c';
+  c.beginPath();
+  c.moveTo(x - 6, top + h);
+  c.lineTo(x + 6, top + h);
+  c.lineTo(x, top + h + 7);
+  c.fill();
+  // Icons carry their own origin, so place the picture's box rather than its origin.
+  if (icon)
+    art.draw(c, icon, left + 8 - icon.x, top + Math.round((h - Math.min(icon.h, 26)) / 2) - icon.y);
+  const textX = left + 14 + iconW;
+  c.fillStyle = '#4a2a0c';
+  c.fillText(title, textX, top + 20);
+  c.font = '800 11px Nunito, sans-serif';
+  c.fillStyle = inside >= 3 ? '#c2410c' : '#8a5a1f';
+  c.fillText(`${inside}/3`, textX + text + 6, top + 20);
+  return { x: left, y: top, w, h };
+}
 /** A guild's name under a member's, with its emblem to the left as the client shows it. */
 function guildTag(c: Pen, g: NonNullable<Actor['guild']>, x: number, y: number) {
   const [name, shape, back, mark, colour] = g;
@@ -177,6 +223,8 @@ export class Scene {
   private positions = new Map<number, Point>();
   private swings = new Map<number, number>();
   private mobs = new Map<number, MobState>();
+  /** Where each stall's sign was drawn, by its owner, for clicks. */
+  private signs = new Map<number, { x: number; y: number; w: number; h: number }>();
   /** When each pet's or summon's current action began, to start its animation. */
   private acts = new Map<number, { act: string; since: number }>();
   private drops = new Map<number, { start: number; from?: Point }>();
@@ -195,6 +243,14 @@ export class Scene {
     return this.field?.npcs.find(
       (n) => Math.abs(x / zoom - ox - n.x) < 38 && Math.abs(y / zoom - oy - n.y + 45) < 61,
     )?.id;
+  }
+  /** The owner of the stall whose sign is under a screen point, if any. */
+  stallAt(x: number, y: number) {
+    const { ox, oy, zoom } = this.transform;
+    const wx = x / zoom - ox,
+      wy = y / zoom - oy;
+    for (const [owner, b] of this.signs)
+      if (wx >= b.x && wx <= b.x + b.w && wy >= b.y && wy <= b.y + b.h + 8) return owner;
   }
   /** The other player drawn under a screen point, if any. */
   playerAt(x: number, y: number) {
@@ -406,6 +462,10 @@ export class Scene {
   private companion(c: Pen, m: Companion, x: number, y: number, now: number) {
     const since = this.acts.get(m.id)?.since ?? 0;
     const t = now - since;
+    if (m.kind === 'stall') {
+      this.signs.set(Math.floor(m.id / 4), stallSign(c, m.name, m.template, Number(m.act), x, y - 92));
+      return;
+    }
     if (m.kind === 'door') {
       const frames = art.frames('Skill/231.img/skill/2311002/mDoor');
       if (frames?.length) art.animate(c, frames, now, x, y, false);
@@ -646,7 +706,8 @@ export class Scene {
       const to = this.positions.get(d.by) ?? d;
       this.item(c, d, d.x + (to.x - d.x) * k * k, d.y + (to.y - 30 - d.y) * k * k, t, 0, 1 - k);
     }
-    for (const v of view.companions) if (v.p.kind !== 'summon') this.companion(c, v.p, v.x, v.y, now);
+    for (const v of view.companions)
+      if (v.p.kind === 'pet' || v.p.kind === 'door') this.companion(c, v.p, v.x, v.y, now);
     for (const { p, x, y, vx, vy } of view.players) {
       const moving = Math.abs(vx) > 0.5;
       const climbing = Math.abs(vy) > 0.5;
@@ -708,7 +769,9 @@ export class Scene {
       art.backs(c, s, true, now - this.opened, w, h, center.x, center.y, ox, oy);
       c.translate(ox, oy);
     }
-    for (const v of view.companions) if (v.p.kind === 'summon') this.companion(c, v.p, v.x, v.y, now);
+    this.signs.clear();
+    for (const v of view.companions)
+      if (v.p.kind === 'summon' || v.p.kind === 'stall') this.companion(c, v.p, v.x, v.y, now);
     this.pops = this.pops.filter((v) => now - v.start < 900);
     for (const pop of this.pops) {
       const t = (now - pop.start) / 900;

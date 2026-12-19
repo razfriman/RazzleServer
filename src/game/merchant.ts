@@ -3,6 +3,7 @@ import { Out } from '../protocol/opcodes.ts';
 import { appearance, itemData, update } from '../protocol/character.ts';
 import { maxMeso, tab, type Item } from './character.ts';
 import { canTrade, find, grant, remove } from './inventory.ts';
+import { permits } from './data.ts';
 import type { Player } from './player.ts';
 
 interface Listing {
@@ -11,17 +12,77 @@ interface Listing {
   price: number;
 }
 const packet = (code: number) => new Writer(Out.PlayerInteraction).u8(code);
+export { permits };
+/** Stalls keep this far from each other and from portals. */
+const spacing = 130;
+/**
+ * Why a player may not open a stall here, or nothing when they may: stalls
+ * need a permit and a Free Market room, with room around them.
+ */
+export function stallRefusal(p: Player) {
+  if (!p.field.info.IsPersonalShop) return 'Stalls can only be set up in the Free Market rooms.';
+  if (!p.c.items.some((i) => permits.includes(i.id) && i.slot > 0))
+    return 'You need a store permit to open a stall.';
+  if (p.busy) return 'Finish what you are doing first.';
+  const at = p.body.position;
+  for (const other of p.field.stalls.values()) {
+    const o = other.owner.body.position;
+    if (Math.abs(o.x - at.x) < spacing && Math.abs(o.y - at.y) < 100)
+      return 'Too close to another stall. Move a little further away.';
+  }
+  // Spawn points are invisible, so only real doorways count.
+  for (const portal of p.field.info.Portals) {
+    if (portal.Label === 'sp' || !portal.Type) continue;
+    const x = portal.Position?.X ?? 0,
+      y = portal.Position?.Y ?? 0;
+    if (Math.abs(x - at.x) < spacing && Math.abs(y - at.y) < 100)
+      return 'Too close to a portal. Move a little further away.';
+  }
+}
 export class Merchant {
-  private owner: Player;
-  private description: string;
+  readonly owner: Player;
+  readonly description: string;
+  /** The permit the stall was opened with, for its look. */
+  readonly permit: number;
   private listings: Listing[] = [];
   private users = new Map<number, Player>();
   private open = false;
+  /** The latest lines said in the stall. */
+  private chat: string[] = [];
 
   constructor(owner: Player, description: string) {
     this.owner = owner;
     this.description = description;
+    this.permit = owner.c.items.find((i) => permits.includes(i.id) && i.slot > 0)?.id ?? permits[0]!;
     this.join(owner, 0);
+  }
+  /** Whether customers can come in. */
+  get opened() {
+    return this.open;
+  }
+  /** How many customers are inside. */
+  get visitors() {
+    return this.users.size - 1;
+  }
+  /** What one player in the stall sees: the goods, who is here and what was said. */
+  view(p: Player) {
+    const names = this.owner.data.names.Items;
+    return {
+      owner: this.owner.c.name,
+      title: this.description,
+      mine: p === this.owner,
+      open: this.open,
+      permit: this.permit,
+      listings: this.listings.map(({ item, bundles, price }) => ({
+        id: item.id,
+        name: names[item.id] ?? 'Item ' + item.id,
+        each: item.quantity,
+        bundles,
+        price,
+      })),
+      visitors: [...this.users].filter(([seat]) => seat > 0).map(([, u]) => u.c.name),
+      chat: this.chat,
+    };
   }
   private broadcast(w: Writer) {
     for (const p of this.users.values()) p.send(w);
@@ -133,18 +194,22 @@ export class Merchant {
     for (const w of changes) p.send(w);
     p.send(update(buyer, 'meso'));
     this.broadcast(this.content(packet(25)));
-    if (this.listings.every((l) => l.bundles === 0)) this.leave(this.owner);
+    const name = p.data.names.Items[item.id] ?? 'an item';
+    this.owner.notice(
+      `${p.c.name} bought ${quantity} × ${name} for ${cost.toLocaleString('en')} mesos.`,
+    );
+    if (this.listings.every((l) => l.bundles === 0)) {
+      this.owner.notice('Everything sold, so your stall has closed.');
+      this.leave(this.owner);
+    }
   }
   handle(p: Player, code: number, r: Reader) {
     if (code === 10) return this.leave(p);
     if (code === 6) {
       const seat = [...this.users].find(([, user]) => user === p)![0];
-      return this.broadcast(
-        packet(6)
-          .u8(8)
-          .u8(seat)
-          .string(p.c.name + ' : ' + r.string(150)),
-      );
+      const line = p.c.name + ' : ' + r.string(150);
+      this.chat = [...this.chat, line].slice(-20);
+      return this.broadcast(packet(6).u8(8).u8(seat).string(line));
     }
     if (p !== this.owner) {
       if (code === 23 && this.open) this.buy(p, r.u8(), r.i16());

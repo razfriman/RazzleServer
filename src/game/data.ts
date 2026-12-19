@@ -13,6 +13,8 @@ export const specials = new Set([
   2180000,
   ...Array.from({ length: 9 }, (_, i) => 2090000 + i),
 ]);
+/** Store permits: each opens a Free Market stall with its own look, and is kept. */
+export const permits = [4060000, 4060001, 4060002, 4060003, 4060004];
 interface Coordinates {
   X?: number;
   Y?: number;
@@ -43,6 +45,8 @@ export interface MapInfo {
   IsUnableToChangeChannel?: boolean;
   IsScrollDisable?: boolean;
   IsUnableToShop?: boolean;
+  /** Players may set up stalls here: the Free Market rooms. */
+  IsPersonalShop?: boolean;
   HasShip?: boolean;
   TimeLimit?: number;
   ForcedReturnMapId?: number;

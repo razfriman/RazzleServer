@@ -3,7 +3,7 @@ import { Out } from '../protocol/opcodes.ts';
 import { appearance, itemData, update } from '../protocol/character.ts';
 import { maxMeso, tab, type Item } from './character.ts';
 import { find, grant, remove } from './inventory.ts';
-import { Merchant } from './merchant.ts';
+import { Merchant, stallRefusal } from './merchant.ts';
 import type { Player } from './player.ts';
 
 const action = {
@@ -193,7 +193,10 @@ export function interact(p: Player, r: Reader) {
       return;
     }
     if (type === 4) {
-      new Merchant(p, r.string(80));
+      const title = r.string(80).trim();
+      const refusal = stallRefusal(p) ?? (title ? undefined : 'Give your stall a title.');
+      if (refusal) return p.notice(refusal);
+      new Merchant(p, title);
       return;
     }
   }

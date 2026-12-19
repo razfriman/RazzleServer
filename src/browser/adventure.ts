@@ -18,6 +18,7 @@ import { damageMob } from '../game/combat.ts';
 import type { Field } from '../game/field.ts';
 import { REACH } from '../game/reactors.ts';
 import { moderate, online } from '../game/moderation.ts';
+import { permits, stallRefusal } from '../game/merchant.ts';
 import { cashView, shopCommand } from '../game/shop.ts';
 import { expandCost, guildRules } from '../game/guilds.ts';
 /** Megaphones take a line of text; the last one reaches every channel. */
@@ -216,6 +217,11 @@ export class Adventure {
         this.send({ type: 'jukebox', item, name: item && r.remaining ? r.string(4096) : '' });
         break;
       }
+      case Out.PlayerInteraction:
+        // Trades and stalls show through the community view.
+        this.communityDirty = true;
+        this.statsDirty = true;
+        break;
       case Out.TeleportRock: {
         const code = r.u8();
         if (code === 2 || code === 3) this.rocks();
@@ -417,7 +423,7 @@ export class Adventure {
         ...(slots !== undefined && { slots }),
         ...(successes && { successes }),
         name: data.names.Items[id] ?? 'Item ' + id,
-        usable: tab(id) <= 2 || !!pet,
+        usable: tab(id) <= 2 || !!pet || permits.includes(id),
         ...(slot > 0 && data.items.get(id)?.SalePrice ? { price: data.items.get(id)!.SalePrice } : {}),
       })),
     });
@@ -455,6 +461,7 @@ export class Adventure {
     const group = social.party(p);
     const invite = social.invitation(p);
     const trade = p.trade?.view(p);
+    const stall = p.merchant?.view(p);
     const named = (o: NonNullable<typeof trade>['mine']) => ({
       ...o,
       items: o.items.map((i) => ({ ...i, name: data.names.Items[i.id] ?? 'Item ' + i.id })),
@@ -497,6 +504,7 @@ export class Adventure {
         .filter((q) => q !== p)
         .slice(0, 20)
         .map(member),
+      ...(stall && { stall }),
       ...(trade && {
         trade: {
           state: trade.state,
@@ -761,6 +769,60 @@ export class Adventure {
     if (op.id !== undefined)
       this.packet(In.Buddy, new Writer().u8(op.op === 'accept' ? 2 : 3).i32(op.id));
     // The other side's list refreshes on its next read.
+  }
+  private stall(op: Extract<Command, { type: 'stall' }>) {
+    const { p } = this;
+    const w = (code: number) => new Writer().u8(code);
+    const go = (x: Writer) => this.packet(In.PlayerInteraction, x);
+    const mine = p.merchant?.owner === p ? p.merchant : undefined;
+    switch (op.op) {
+      case 'open': {
+        if (p.merchant) return;
+        const refusal = stallRefusal(p);
+        if (refusal) return this.notice(refusal);
+        if (!op.text?.trim()) return this.notice('Give your stall a title.');
+        this.motion.dir = 0;
+        return go(w(0).u8(4).string(op.text.trim()));
+      }
+      case 'list': {
+        const item = op.index !== undefined ? p.c.items[op.index] : undefined;
+        if (!mine || mine.opened || !item || item.slot <= 0 || !op.price) return;
+        if (item.serial) return this.notice('Cash items cannot be sold in a stall.');
+        const each = Math.min(op.each ?? 1, item.quantity);
+        const bundles = Math.max(1, Math.min(op.bundles ?? 1, Math.floor(item.quantity / each)));
+        return go(w(22).u8(tab(item.id)).i16(item.slot).i16(bundles).i16(each).i32(op.price));
+      }
+      case 'unlist':
+        if (mine && !mine.opened && op.index !== undefined) go(w(27).i16(op.index));
+        return;
+      case 'start':
+        if (!mine || mine.opened) return;
+        if (!mine.view(p).listings.length) return this.notice('Put something up for sale first.');
+        go(w(30));
+        return this.notice('Your stall is open. Shoppers can click your sign to come in.');
+      case 'close':
+        if (p.merchant) go(w(10));
+        return;
+      case 'visit': {
+        const stall = op.id !== undefined ? p.field.stalls.get(op.id) : undefined;
+        if (!stall) return this.notice('That stall has closed.');
+        if (p.busy) return this.notice('Finish what you are doing first.');
+        go(w(4).i32(op.id!));
+        if (!p.merchant) this.notice('That stall is full. Try again shortly.');
+        return;
+      }
+      case 'buy': {
+        if (!p.merchant || mine || op.index === undefined) return;
+        const listing = p.merchant.view(p).listings[op.index];
+        if (!listing) return;
+        const n = Math.min(op.bundles ?? 1, listing.bundles);
+        if (p.c.meso < n * listing.price) return this.notice("You don't have enough mesos.");
+        return go(w(23).u8(op.index).i16(n));
+      }
+      case 'chat':
+        if (p.merchant && op.text) go(w(6).string(op.text));
+        return;
+    }
   }
   private trade(op: Extract<Command, { type: 'trade' }>) {
     const { p } = this;
@@ -1050,7 +1112,7 @@ export class Adventure {
       { c, body } = p;
     switch (msg.type) {
       case 'walk':
-        this.motion.dir = msg.dir;
+        this.motion.dir = p.merchant?.owner === p ? 0 : msg.dir;
         return;
       case 'climb':
         this.motion.vdir = msg.dir;
@@ -1172,6 +1234,11 @@ export class Adventure {
       case 'buddy':
         this.communityDirty = true;
         return this.buddy(msg);
+      case 'stall':
+        this.communityDirty = true;
+        this.stall(msg);
+        this.statsDirty = true;
+        return;
       case 'trade':
         this.communityDirty = true;
         this.trade(msg);
@@ -1237,6 +1304,7 @@ export class Adventure {
         break;
       case 'jump':
       case 'drop': {
+        if (p.merchant?.owner === p) break;
         const before = this.motion.vy;
         this.motion.jump(msg.key === 'drop');
         if (this.motion.vy < before) this.send({ type: 'sound', name: 'Game/Jump' });

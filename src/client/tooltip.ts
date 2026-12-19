@@ -131,6 +131,12 @@ function place(target: HTMLElement) {
   tip.style.translate = Math.round(x) + 'px ' + Math.round(y) + 'px';
 }
 
+/** A tooltip goes away with its item: when a window closes or redraws, no pointerleave comes. */
+function watch() {
+  if (tip.hidden) return;
+  if (!owner?.isConnected) return hideTip();
+  requestAnimationFrame(watch);
+}
 export function hideTip() {
   owner = undefined;
   tip.hidden = true;
@@ -150,6 +156,7 @@ export function attachTip(
       render(d, item, me(), icon);
       tip.hidden = false;
       place(target);
+      requestAnimationFrame(watch);
     });
   };
   const hide = () => {

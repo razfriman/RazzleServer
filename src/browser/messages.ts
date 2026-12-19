@@ -216,6 +216,20 @@ export const command = z.discriminatedUnion('type', [
     quantity: z.int().min(1).max(32767).optional(),
     amount: z.int().min(1).max(2147483647).optional(),
   }),
+  // Personal stalls in the Free Market: the seller sets up and opens one,
+  // shoppers visit, buy and chat.
+  z.object({
+    type: z.literal('stall'),
+    op: z.enum(['open', 'list', 'unlist', 'start', 'close', 'visit', 'buy', 'chat']),
+    text: z.string().min(1).max(80).optional(),
+    // Index into the stats item list, to list; into the stall's goods, to unlist or buy.
+    index: id.optional(),
+    // The owner's id, to visit.
+    id: id.optional(),
+    each: z.int().min(1).max(32767).optional(),
+    bundles: z.int().min(1).max(32767).optional(),
+    price: z.int().min(1).max(2147483647).optional(),
+  }),
   // Guilds and their bulletin board.
   z.object({
     type: z.literal('guild'),
@@ -313,12 +327,12 @@ export interface Frame {
 }
 export interface Companion extends Point {
   id: number;
-  kind: 'pet' | 'summon' | 'door';
-  /** The pet's item, the summoning skill, or 2311002 for a door. */
+  kind: 'pet' | 'summon' | 'door' | 'stall';
+  /** The pet's item, the summoning skill, 2311002 for a door, or a stall's permit. */
   template: number;
-  /** A pet's name. */
+  /** A pet's name, or a stall's title. */
   name: string;
-  /** The animation: a pet's or summon's action, or a door's "town" or "field". */
+  /** The animation: a pet's or summon's action, a door's "town" or "field", or a stall's number of customers. */
   act: string;
   left: boolean;
 }
@@ -338,8 +352,8 @@ export interface FrameWire {
   d: number[];
   /** Pets, summons and doors: id, x, y, act code, facing left (1) or right (0). Absent when none. */
   c?: [number, number, number, number, 0 | 1][];
-  /** New ones: kind (0 pet, 1 summon, 2 door), item or skill id, and a pet's name. */
-  ci?: Record<number, [0 | 1 | 2, number, string]>;
+  /** New ones: kind (0 pet, 1 summon, 2 door, 3 stall), item, skill or permit id, and a pet's name or stall's title. */
+  ci?: Record<number, [0 | 1 | 2 | 3, number, string]>;
   /** New or changed players: name, style, look. */
   /** Name, hair style, look key and, for a guild member, [guild name, emblem shape, back, mark, colour]. */
   pi?: Record<number, [string, number, string, GuildTag?]>;
@@ -528,6 +542,22 @@ export interface Community {
     mine: Offer;
     theirs?: Offer;
   };
+  /** The stall you run or are visiting. */
+  stall?: StallView;
+}
+export interface StallView {
+  owner: string;
+  title: string;
+  /** You run this stall. */
+  mine: boolean;
+  /** Customers can come in; before this the owner is still setting up. */
+  open: boolean;
+  /** The store permit, for the stall's look. */
+  permit: number;
+  /** Goods in bundles of each, at price a bundle; none left is sold out. */
+  listings: { id: number; name: string; each: number; bundles: number; price: number }[];
+  visitors: string[];
+  chat: string[];
 }
 export interface EmblemView {
   shape: number;

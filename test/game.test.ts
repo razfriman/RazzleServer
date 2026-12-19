@@ -188,10 +188,16 @@ test('player shops charge per bundle, limit stock and remove the stall on sellou
   const a = await add('Vendor'),
     b = await add('Customer');
   a.give(2000000, 6);
-  a.flush();
   b.money(300);
-  b.flush();
   const action = (code: number) => new Writer(In.PlayerInteraction).u8(code);
+  // Stalls need a store permit and a Free Market room.
+  handle(a, action(0).u8(4).string('Potions'));
+  assert.equal(a.field.stalls.size + +!!a.merchant, 0);
+  a.give(4060000, 1);
+  a.warp(100000111, { x: 100, y: -49 });
+  b.warp(100000111, { x: 160, y: -49 });
+  a.flush();
+  b.flush();
   handle(a, action(0).u8(4).string('Potions'));
   handle(a, action(22).u8(2).i16(1).i16(2).i16(3).i32(100));
   handle(a, action(30));

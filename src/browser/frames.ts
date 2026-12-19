@@ -127,6 +127,16 @@ export function fieldFrame(field: Field, data: Data, stamp: number): FieldFrame 
       row: `[${owner * 4 + 2},${at.x},${at.y},${at.town ? 1 : 0},0]`,
       info: JSON.stringify([2, 2311002, '']),
     });
+  for (const [owner, stall] of field.stalls) {
+    const { x, y } = stall.owner.body.position;
+    companions.push({
+      id: owner * 4 + 3,
+      x,
+      y,
+      row: `[${owner * 4 + 3},${x},${y},${stall.visitors},0]`,
+      info: JSON.stringify([3, stall.permit, stall.description]),
+    });
+  }
   const built = { stamp, players, mobs, drops, companions };
   cache.set(field, built);
   return built;

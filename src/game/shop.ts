@@ -23,6 +23,7 @@ export const catalog = new Map<number, { item: number; cost: number; days?: numb
   [5, { item: 5000000, cost: 100, days: 90 }],
   [6, { item: 5000001, cost: 100, days: 90 }],
   [7, { item: 5000002, cost: 100, days: 90 }],
+  [8, { item: 4060000, cost: 200 }],
 ]);
 const packet = (code: number) => new Writer(Out.CashShopOperation).u8(code);
 const failure = (code: number) => [packet(33).u8(code).i32(0)];

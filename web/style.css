@@ -5785,3 +5785,73 @@ svg.emblem {
   color: #59647a;
   font-weight: 700;
 }
+
+/* Stalls reuse the trade window's rows, tabs and footer. */
+.w.w-stall {
+  width: 540px;
+}
+.w-stall .cap {
+  display: grid;
+  gap: 1px;
+  justify-items: center;
+}
+.w-stall .cap small {
+  color: #6a7690;
+  font:
+    900 9px/1 Nunito,
+    system-ui,
+    sans-serif;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.w-stall .sthead {
+  display: grid;
+  gap: 2px;
+  margin: 0 2px 8px;
+}
+.w-stall .sthead small {
+  color: #6a7690;
+  font-weight: 700;
+}
+.w-stall .list.goods {
+  height: auto;
+  max-height: min(240px, calc((100vh - 420px) / var(--ui, 1)));
+  min-height: 60px;
+}
+.w-stall .trow .note {
+  display: grid;
+  justify-items: end;
+  gap: 1px;
+  margin-left: auto;
+  text-align: right;
+}
+.w-stall .trow .note small {
+  color: #6a7690;
+  font-weight: 800;
+}
+.w-stall .trow.sold {
+  opacity: 0.55;
+}
+.w-stall .trow input.price-in {
+  width: 84px;
+}
+.w-stall .talk {
+  display: grid;
+  align-content: start;
+  gap: 3px;
+  height: 92px;
+  margin-top: 8px;
+  padding: 6px 8px;
+  overflow-y: auto;
+}
+.w-stall .talk p {
+  margin: 0;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.w-stall .byname {
+  margin-top: 6px;
+}
+.w-stall footer .grow {
+  flex: 1;
+}

@@ -333,11 +333,13 @@ function signature(kind: string) {
     case 'quests':
       return JSON.stringify([questLog, questTab]);
     case 'friends': {
-      const { trade: _, ...rest } = crowd ?? {};
+      const { trade: _, stall: __, ...rest } = crowd ?? {};
       return JSON.stringify([rest, friendsTab]);
     }
     case 'trade':
       return JSON.stringify([crowd?.trade, s.items.filter((i) => i.slot > 0), s.meso, tradeTab]);
+    case 'stall':
+      return JSON.stringify([crowd?.stall, naming, s.items.filter((i) => i.slot > 0), s.meso, tradeTab]);
     case 'guild':
       return JSON.stringify([crowd?.guild, crowd?.founding, guildTab, noticeEditing, draft, ranking]);
     case 'board':
@@ -865,11 +867,13 @@ function describe(item: Item | undefined, label = '') {
         ? item.pet.out
           ? 'Double-click to send back'
           : 'Double-click to call'
-        : item.usable
-          ? tabOf(item) === 1
-            ? 'Double-click to equip'
-            : 'Double-click to use'
-          : '';
+        : isPermit(item.id)
+          ? 'Double-click to set up a stall'
+          : item.usable
+            ? tabOf(item) === 1
+              ? 'Double-click to equip'
+              : 'Double-click to use'
+            : '';
   const drop = item.slot > 0 && tabOf(item) !== 5 ? 'Drag out to drop' : '';
   const bound = boundKeys({ t: 'item', id: item.id });
   text.append(
@@ -1979,6 +1983,10 @@ let shopData: ShopMsg | undefined,
 desk.onClose = (kind) => {
   if ((kind === 'shop' || kind === 'storage') && !quietClose) action('cancel');
   if (kind === 'trade' && !quietClose && crowd?.trade) send({ type: 'trade', op: 'cancel' });
+  if (kind === 'stall') {
+    naming = false;
+    if (!quietClose && crowd?.stall) send({ type: 'stall', op: 'close' });
+  }
 };
 function openTrade(kind: 'shop' | 'storage') {
   closeTrade(kind);
@@ -2201,6 +2209,18 @@ function community(msg: Community) {
     desk.close('trade');
     quietClose = false;
   }
+  // The stall window follows the stall you run or visit.
+  if (msg.stall) {
+    naming = false;
+    if (!desk.has('stall')) {
+      signatures.set('stall', signature('stall'));
+      desk.show('stall', { build: () => stallWindow(stats!), at: [0.3, 0.22] });
+    }
+  } else if (desk.has('stall') && !naming) {
+    quietClose = true;
+    desk.close('stall');
+    quietClose = false;
+  }
   if (before?.party && !msg.party) log('You left the party.');
   if (!before?.party && msg.party && msg.party.members.length > 1) log('You joined a party.');
   // Leaving or losing the guild closes its board and forgets the emblem draft.
@@ -2258,10 +2278,10 @@ function invites() {
   box.hidden = !box.childElementCount;
 }
 /** A name box with a button, for inviting or adding someone by name. */
-function nameForm(label: string, go: string, act: (name: string) => void) {
+function nameForm(label: string, go: string, act: (name: string) => void, max = 12) {
   const f = node('form', '', 'byname');
   const input = node('input');
-  input.maxLength = 12;
+  input.maxLength = max;
   input.placeholder = label;
   input.setAttribute('aria-label', label);
   f.append(
@@ -2430,6 +2450,7 @@ let rocksView: Extract<Message, { type: 'rocks' }> | undefined;
 function useItem(index: number) {
   const item = stats?.items[index];
   if (!item || !item.usable) return;
+  if (isPermit(item.id)) return nameStall();
   const kind = specialKind(item.id);
   if (!kind) return send({ type: 'item', index });
   if (kind === 'instant') return send({ type: 'special', index });
@@ -3313,6 +3334,171 @@ function swapWindow(s: Stats) {
     clientButton('Cancel', () => send({ type: 'trade', op: 'cancel' }), 'blue'),
   );
   w.append(yours, foot);
+  return w;
+}
+
+// ---- Stalls ------------------------------------------------------------------------
+// A seller with a store permit sets up a stall in a Free Market room: names it,
+// puts goods up in bundles at a price, then opens it. Shoppers click the sign to
+// come in, buy and chat. The same window serves both.
+let naming = false;
+const isPermit = (id: number) => id >= 4060000 && id <= 4060004;
+function nameStall() {
+  if (crowd?.stall) return;
+  naming = true;
+  signatures.set('stall', signature('stall'));
+  if (desk.has('stall')) refreshWindows('stall');
+  else desk.show('stall', { build: () => stallWindow(stats!), at: [0.3, 0.22] });
+}
+function numberBox(label: string, max: number, value = 1) {
+  const n = node('input');
+  n.type = 'number';
+  n.min = '1';
+  n.max = String(max);
+  n.value = String(value);
+  n.setAttribute('aria-label', label);
+  n.title = label;
+  return n;
+}
+/** A number box with a short caption above it. */
+function captioned(caption: string, input: HTMLInputElement) {
+  const l = node('label', '', 'cap');
+  l.append(node('small', caption), input);
+  return l;
+}
+function stallWindow(s: Stats) {
+  const st = crowd?.stall;
+  if (!st) {
+    const w = frame('w-swap w-stall', 'Set up a stall');
+    w.append(
+      node(
+        'p',
+        'Shoppers see your title on a sign above you. You stay put while your stall is up.',
+        'hint',
+      ),
+      nameForm('Stall title', 'Set up', (text) => send({ type: 'stall', op: 'open', text }), 40),
+    );
+    return w;
+  }
+  const w = frame('w-swap w-stall', st.title);
+  const head = node('div', '', 'sthead');
+  head.append(
+    node('b', st.mine ? 'Your stall' : st.owner + "'s stall"),
+    node(
+      'small',
+      st.open
+        ? `${st.visitors.length}/3 shopping${st.visitors.length ? ': ' + st.visitors.join(', ') : ''}`
+        : 'Setting up · shoppers can come in once you open',
+    ),
+  );
+  w.append(head);
+  const goods = node('div', '', 'well list goods');
+  goods.dataset.scroll = 'stall-goods';
+  st.listings.forEach((l, index) => {
+    const sold = l.bundles === 0;
+    const note = node('span', '', 'note');
+    note.append(
+      node(
+        'small',
+        (l.each > 1 ? '× ' + l.each + ' · ' : '') + (sold ? 'Sold out' : l.bundles + ' left'),
+      ),
+      mesos(l.price),
+    );
+    const actions: HTMLElement[] = [];
+    if (st.mine && !st.open)
+      actions.push(clientButton('Remove', () => send({ type: 'stall', op: 'unlist', index }), 'blue'));
+    if (!st.mine && !sold) {
+      const n = numberBox('How many bundles', l.bundles);
+      const buy = clientButton('Buy', () =>
+        send({ type: 'stall', op: 'buy', index, bundles: Number(n.value) || 1 }),
+      );
+      buy.disabled = s.meso < l.price;
+      buy.title =
+        s.meso < l.price ? "You don't have enough mesos." : 'Buy for ' + l.price + ' mesos a bundle';
+      if (l.bundles > 1) actions.push(captioned('Bundles', n));
+      actions.push(buy);
+    }
+    const row = tradeRow(l.id, l.name, note, ...actions);
+    if (sold) row.classList.add('sold');
+    goods.append(row);
+  });
+  if (!st.listings.length)
+    goods.append(
+      node(
+        'p',
+        st.mine ? 'Nothing for sale yet. Add goods from your bag below.' : 'Nothing for sale.',
+        'hint',
+      ),
+    );
+  w.append(goods);
+  if (st.mine && !st.open) {
+    const bag = node('div', '', 'well list');
+    bag.dataset.scroll = 'stall-bag';
+    const listed = new Set(st.listings.map((l) => l.id));
+    for (const { item, index } of mine(s)) {
+      if (tabOf(item) === 5 || isPermit(item.id)) continue;
+      const each = numberBox('How many in each bundle', item.quantity);
+      const bundles = numberBox('How many bundles', item.quantity);
+      const price = numberBox('Price a bundle, in mesos', 2147483647, 1000);
+      price.classList.add('price-in');
+      const add = clientButton('Sell', () =>
+        send({
+          type: 'stall',
+          op: 'list',
+          index,
+          each: Number(each.value) || 1,
+          bundles: Number(bundles.value) || 1,
+          price: Number(price.value) || 1,
+        }),
+      );
+      add.disabled = st.listings.length >= 16 || (listed.has(item.id) && tabOf(item) === 1);
+      bag.append(
+        tradeRow(
+          item.id,
+          item.name,
+          item.quantity > 1 ? '× ' + item.quantity : '',
+          ...(item.quantity > 1 ? [captioned('Each', each), captioned('Bundles', bundles)] : []),
+          captioned('Price', price),
+          add,
+        ),
+      );
+    }
+    if (!bag.childElementCount) bag.append(node('p', 'Nothing to sell in this tab.', 'hint'));
+    const yours = node('section', '', 'yours');
+    yours.append(tradeTabs(), bag);
+    w.append(yours);
+  }
+  if (st.open) {
+    const talk = node('div', '', 'well talk');
+    talk.dataset.scroll = 'stall-talk';
+    for (const line of st.chat) talk.append(node('p', line));
+    if (!st.chat.length)
+      talk.append(
+        node(
+          'p',
+          st.mine ? 'Say hello to your shoppers.' : 'Ask ' + st.owner + ' about the goods.',
+          'hint',
+        ),
+      );
+    w.append(
+      talk,
+      nameForm('Say something', 'Say', (text) => send({ type: 'stall', op: 'chat', text }), 70),
+    );
+  }
+  const foot = node('footer');
+  foot.append(node('span', '', 'grow'), mesos(s.meso));
+  if (st.mine && !st.open) {
+    const open = clientButton('Open stall', () => send({ type: 'stall', op: 'start' }), 'green');
+    open.disabled = !st.listings.length;
+    foot.append(
+      open,
+      clientButton('Cancel', () => send({ type: 'stall', op: 'close' }), 'blue'),
+    );
+  } else
+    foot.append(
+      clientButton(st.mine ? 'Close stall' : 'Leave', () => send({ type: 'stall', op: 'close' }), 'red'),
+    );
+  w.append(foot);
   return w;
 }
 
@@ -4241,6 +4427,8 @@ el('world').addEventListener('drop', (e) => {
   dropItem(Number(index));
 });
 el('world').addEventListener('pointerup', (e) => {
+  const stall = scene.stallAt(e.clientX, e.clientY);
+  if (stall !== undefined) return send({ type: 'stall', op: 'visit', id: stall });
   const npc = scene.npcAt(e.clientX, e.clientY);
   if (npc) return send({ type: 'npc', id: npc });
   const who = scene.playerAt(e.clientX, e.clientY);
