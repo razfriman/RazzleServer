@@ -1,3 +1,4 @@
+import type { LiveSettings } from '../server/settings.ts';
 import { FieldEvent, tickMonster } from './events.ts';
 import { Social } from './social.ts';
 import type { Instance } from './instance.ts';
@@ -20,6 +21,9 @@ export interface Mob extends Body {
   hp: number;
   damage: Map<number, number>;
   frozenUntil?: number;
+  /** When it was last hit and by which character, for the controller to react. */
+  hitAt?: number;
+  hitBy?: number;
   poisonUntil?: number;
   poisonDamage?: number;
   lastTick?: number;
@@ -83,6 +87,8 @@ function dropPacket(d: Drop, existing = false) {
 }
 
 export class Channel {
+  /** Settings administrators can change while the server runs, when a runtime provides them. */
+  settings?: LiveSettings;
   readonly fields = new Map<number, Field>();
   readonly online = new Map<string, Player>();
   readonly world: World;

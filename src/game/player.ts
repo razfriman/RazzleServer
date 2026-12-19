@@ -1,3 +1,4 @@
+import { aliases, labels, LiveSettings } from '../server/settings.ts';
 import { shopCommand, expireItems } from './shop.ts';
 import { prerequisite } from './skills.ts';
 import { Companions } from './companions.ts';
@@ -262,7 +263,7 @@ export class Player {
   }
   selectNpc(oid: number) {
     const npc = this.field.npcs.get(oid);
-    if (!npc || !near(this.body.position, point(npc.Position), 500)) return this.stats();
+    if (!npc || !near(this.body.position, point(npc.Position), 1000)) return this.stats();
     this.closeInteraction();
     const ref = this.data.npcs.get(npc.MapleId);
     if (ref?.ShopItems.length) return openShop(this, ref);
@@ -303,6 +304,32 @@ export class Player {
     if (response) this.send(response);
     else this.dialogue = undefined;
   }
+  private settingsCommand(cmd: string, args: string[]) {
+    const world = this.channel.world,
+      live = this.channel.settings;
+    if (cmd === 'rates' || !live)
+      return this.notice(
+        `${world.Name}: EXP ${world.ExperienceRate}×, mesos ${world.MesoRate}×, drops ${world.DropRate}×.`,
+      );
+    const view = live.view(world);
+    if (cmd === 'settings') {
+      for (const [alias, key] of Object.entries(aliases)) {
+        const v = view.values[key];
+        this.notice(
+          `${alias} · ${labels[key]}: ${typeof v === 'boolean' ? (v ? 'on' : 'off') : v === '' ? '(none)' : v}`,
+        );
+      }
+      return this.notice(this.config.CommandIndicator + 'set <name> <value> changes one.');
+    }
+    const key = aliases[args[0]?.toLowerCase() ?? ''];
+    if (!key)
+      return this.notice(
+        'Usage: ' + this.config.CommandIndicator + 'set ' + Object.keys(aliases).join('|') + ' <value>',
+      );
+    const result = live.set(world, key, LiveSettings.parse(key, args.slice(1).join(' ')));
+    if (!result.told) this.notice(result.text);
+    if (result.warning) this.notice(result.warning);
+  }
   chat(text: string) {
     if (!text.trim() || !this.ready('chat', 250)) return;
     const prefix = this.config.CommandIndicator;
@@ -321,6 +348,8 @@ export class Player {
     )
       return shopCommand(this, cmd, arg, count);
     if (cmd === 'quests') return showQuests(this);
+    if (cmd === 'rates' || ((cmd === 'settings' || cmd === 'set') && this.admin))
+      return this.settingsCommand(cmd, text.slice(1).split(/\s+/).slice(1));
     if (cmd === 'coconut' && this.admin) return this.field.event.start(this);
     if (cmd === 'reset' && this.admin) return this.field.event.stop(false);
     if (cmd === 'leave' && this.instance) return this.instance.cancel();
@@ -339,7 +368,7 @@ export class Player {
     } else if (cmd === 'map' && this.admin && this.data.maps.has(Number(arg))) this.warp(Number(arg));
     else {
       this.notice(
-        ['town', 'where', 'quests', 'party leave', 'leave', 'help']
+        ['town', 'where', 'quests', 'rates', 'party leave', 'leave', 'help']
           .map((cmd) => prefix + cmd)
           .join('  '),
       );

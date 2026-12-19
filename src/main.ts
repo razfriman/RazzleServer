@@ -1,9 +1,12 @@
 import { watchScripts } from './scripts/reload.ts';
-import { loadConfig } from './config.ts';
+import { configFile, loadConfig } from './config.ts';
 import { Runtime } from './server/runtime.ts';
 
 const config = loadConfig();
-const server = await new Runtime(config).start();
+const runtime = new Runtime(config);
+// In-game setting changes are written back to the settings file.
+runtime.settings.file = configFile();
+const server = await runtime.start();
 
 const stopWatching = process.env.RAZZLE_WATCH_NPCS === '1' ? watchScripts() : undefined;
 let closing = false;

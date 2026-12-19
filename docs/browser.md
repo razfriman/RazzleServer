@@ -6,7 +6,7 @@ From the repository root with Node 24 and pnpm, run `pnpm install --frozen-lockf
 
 Place the v40b client's `Data.wz` at `Data/WZ/Data.wz`, or set `ClientArchive` in the settings or `RAZZLE_WZ`. A symbolic link works. Git ignores the folder, so the client files stay on your machine. With the archive present the browser shows the client's maps, parallax backgrounds, monsters, NPCs, portals, item icons and characters composed from their skin, face, hair and equipment. It plays the field's music and the client's effects for weapon swings, skills, monster hits and deaths, drops, pickups, jumps, portals and level ups. The server also reads ladders and ropes from the archive so characters can climb. Without the archive the browser falls back to built-in pixel art and simple tones, and climbing is unavailable.
 
-With the archive the login screens use the client's login field as scenery, with the RazzleServer logo in place of the title logo: the title, world select, character bridge and creation stage. The client's low-resolution signboards are replaced by panels drawn in CSS, so every control stays sharp at any size. The selected character stands in a light beam drawn on the canvas. Creation offers the client's face, hair, hair colour, skin and starting outfit lists and rolls 25 ability points with the dice. The in-game interface follows the client's layout and colours and is drawn entirely in CSS: the status bar with level, HP, MP and EXP gauges and chat line, the map name and corner buttons, the quick slots, the equipment, inventory, character stat and skill windows, NPC chat, the menu, the controls list and the shop. No interface bitmaps come from the archive; only item and skill icons, NPC portraits and the scenery do. Without the archive the browser keeps its simpler built-in screens.
+With the archive the login screens use the client's login field as scenery, with the RazzleServer logo in place of the title logo: the title, world select, character bridge and creation stage. The client's low-resolution signboards are replaced by panels drawn in CSS, so every control stays sharp at any size. The selected character stands in a light beam drawn on the canvas. Creation offers the client's face, hair, hair colour, skin and starting outfit lists and rolls 25 ability points with the dice. The in-game interface follows the client's layout and colours and is drawn entirely in CSS: the status bar with level, HP, MP and EXP gauges and chat line, the map name and corner buttons, the quick slots, the equipment, inventory, character stat and skill windows, NPC chat, the menu, the controls list, the key setting, the shop and storage. No interface bitmaps come from the archive; only item and skill icons, NPC portraits and the scenery do. Without the archive the browser keeps its simpler built-in screens.
 
 ![Razzle at level 3 in the first snail hunting ground](browser-gameplay.jpg)
 
@@ -20,6 +20,8 @@ With the archive the login screens use the client's login field as scenery, with
 
 ## Controls
 
+These are the default keys. Every key except movement, Enter, Esc and Tab can be rebound.
+
 | Action | Keyboard |
 | --- | --- |
 | Move | ← / → or A / D |
@@ -27,12 +29,44 @@ With the archive the login screens use the client's login field as scenery, with
 | Use portal or climb a ladder or rope | ↑ or W, ↓ or S to climb down |
 | Talk | E or select an NPC |
 | Attack / pick up | X or Ctrl / Z |
-| Red Potion / inventory | H / I |
-| Stats / skills / use bound skill | C / K / V |
+| Red Potion / Blue Potion | H / J |
+| Inventory / equipment | I / Q |
+| Stats / skills / key setting | C / K / B |
+| Admin tools (administrators only) | ` |
 | Chat | Enter |
-| Menu or close | Esc |
+| Close the front window, or open the menu | Esc |
 
-Inventory, stats and skills float over the field: you can keep moving and fighting while they are open. Press **I**, **C** or **K** again to close them, or **Esc** to close the open window. NPC chat and the menu pause the game; use the arrow keys to move between buttons, **Enter** to choose, and **1**–**9** to pick an NPC's numbered options. In the client-style windows, double-click an item to use or equip it, use the orange arrows to spend ability and skill points, and use **Set V** (or double-click) on an active skill to bind it to **V**. The skill window shows each skill's level as a bar, and the bound skill carries a **V** badge.
+### Windows
+
+The inventory, equipment, stats, skills, key setting, shop, storage and admin windows float over the field, and any number can be open at once. You keep moving and fighting while they are open. Drag a window by its title to move it, and click a window to bring it to the front. Each window reopens where you left it; one you have not moved opens in the clearest free space. Press a window's key again to close it, or **Esc** to close the window in front. **Shortcut** on the status bar lists every window with its key and can close them all. In the inventory, double-click an item to use or equip it. The orange arrows spend ability and skill points. NPC chat and the menu pause the game: use the arrow keys to move between buttons, **Enter** to choose, and **1**–**9** to pick an NPC's numbered options.
+
+### Hotkeys and quick slots
+
+Any key can hold an action, a window, a skill or a Use item such as a potion. The quick slots beside the status bar show eight of them (H, J, V, F and 1–4) with item counts.
+
+- **Drag** a potion from the inventory, or a skill's icon from the skill window, onto a quick slot.
+- **Set key** next to a skill or a selected potion waits for the next key you press; **Esc** cancels.
+- **Key setting** (**B**) shows the whole keyboard over a palette of actions, windows, items and skills. Drag an entry onto a key, or click a key and then an entry. Drag a binding from one key to another to move it, which swaps with whatever the key held.
+- **Right-click** a key, or drag its binding off it, to clear it. **Defaults** restores the keys above.
+
+An item key uses the first stack of that item you carry, and its count turns grey when you run out. Held attack, pick-up and skill keys repeat. Bindings are saved in this browser for each character.
+
+### NPCs, shops and storage
+
+Select an NPC on screen, or press **E** for the nearest one. The world's ticker message scrolls across the top of the screen. Conversations show the NPC's portrait, the client's coloured text and numbered choices. Shops open with the goods on the left and your items on the right: set a quantity to buy up to a stack at once, and sell from any inventory tab at the shop's price. Storage keepers open your storage the same way: store items for the keeper's fee, take them back, and move mesos in either direction.
+
+### Admin tools
+
+Accounts with the admin flag (`pnpm account <name> male admin`, then sign in again) get an **Admin** window (**`** or Shortcut → Admin). Other players never see it, and the server refuses its commands from them.
+
+- **Spawn** searches monsters by name or id, with pictures, and spawns up to 30 beside you. **Defeat all here** clears the field.
+- **Items** searches items and gives up to 1000, and adds or removes mesos.
+- **Warp** searches maps and takes you there.
+- **Character** sets job, level, STR, DEX, INT, LUK, max HP and MP, AP, SP and fame, sets any skill's level, masters all skills and heals.
+- **Behaviour** turns on auto-loot (drops within reach are picked up as they land), god mode and one-hit kills for your character.
+- **Server** changes the world's EXP, meso and drop rates (type a value or pick a preset, or set all three at once), sets or clears the scrolling ticker everyone in the world sees, and switches character creation, auto-registration, multi-levelling and job trials. Changes apply at once and are saved to the settings file; see [live settings](../README.md#live-settings).
+
+Press **Enter** in a search box to act on the selected or top result.
 
 Touch controls appear on smaller screens and touch devices. Sound is on by default and starts with your first click or key press, as browsers require. The speaker button turns music and effects off, and the browser remembers the choice. Combat continues while menus are open.
 
@@ -45,7 +79,7 @@ Touch controls appear on smaller screens and touch devices. Sound is on by defau
 
 ## Implementation and coverage
 
-The [archive reader](../src/wz/archive.ts) parses the unencrypted v40 PKG1 format and decodes canvases to PNG. [Client assets](../src/wz/assets.ts) turn fields, life, icons and looks into JSON that the [renderer](../src/client/scene.ts) draws through [art loading](../src/client/art.ts). The browser routes under `/wz/` serve only canvases, sounds and derived JSON. Movement uses the client's constants: 125 pixels a second walking, a 555 pixels a second jump under 2000 pixels a second squared of gravity, vertical footholds as walls, and equipment speed and jump bonuses. Drops fly from the monster in an arc to the foothold below, spaced 25 units apart, and picked-up items fly to the player. The server sends 30 snapshots a second, each with its server time. The browser draws players and monsters 50 milliseconds behind the newest snapshot, interpolating between the two around that moment. Motion therefore stays smooth at the display's full refresh rate, with sprites and the camera snapped to whole device pixels. The browser does not provide every desktop interface. Storage, private shops, trading, party management, pets and cash shop screens are outside the current browser UI. Some skills and special maps need additional client mechanics.
+The [archive reader](../src/wz/archive.ts) parses the unencrypted v40 PKG1 format and decodes canvases to PNG. [Client assets](../src/wz/assets.ts) turn fields, life, icons and looks into JSON that the [renderer](../src/client/scene.ts) draws through [art loading](../src/client/art.ts). The browser routes under `/wz/` serve only canvases, sounds and derived JSON. Movement uses the client's constants: 125 pixels a second walking, a 555 pixels a second jump under 2000 pixels a second squared of gravity, vertical footholds as walls, and equipment speed and jump bonuses. Monsters in a field a browser player controls move like the client drives them: each walks at its own speed from its `speed` stat (a snail at about 27 pixels a second, a speed-0 monster at about 78), stands or walks a random way for a second or two at a time, hops if it has a jump animation, turns at the ends of its platform and at walls, flinches and slides back when hit, then follows its attacker for a while. They move every tick and the browser draws their stand, move, jump and hit animations with the facing the server sends. Drops fly from the monster in an arc to the foothold below, spaced 25 units apart, and picked-up items fly to the player. The server sends 30 snapshots a second, each with its server time. The browser draws players and monsters 50 milliseconds behind the newest snapshot, interpolating between the two around that moment. Motion therefore stays smooth at the display's full refresh rate, with sprites and the camera snapped to whole device pixels. The browser does not provide every desktop interface. Private shops, trading, party management, pets and cash shop screens are outside the current browser UI. Some skills and special maps need additional client mechanics.
 
 [Browser sessions](../src/browser/host.ts) validate [commands](../src/browser/messages.ts) and claim accounts through the same runtime as TCP. [Gameplay](../src/browser/adventure.ts) routes actions through the existing player handlers. The server simulates movement at 30 Hz against cached footholds, sends static terrain on field entry and sends changed nearby entities up to 15 times per second. The browser interpolates positions between updates.
 

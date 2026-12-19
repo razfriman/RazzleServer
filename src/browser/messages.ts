@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { settingKeys, type SettingsView } from '../server/settings.ts';
 
 export const creationKeys = [
   'Faces',
@@ -11,6 +12,37 @@ export const creationKeys = [
   'Weapons',
 ] as const;
 const id = z.int().nonnegative().max(2147483647);
+export const adminOps = [
+  'search',
+  'spawn',
+  'item',
+  'meso',
+  'warp',
+  'job',
+  'level',
+  'stat',
+  'skill',
+  'maxSkills',
+  'heal',
+  'clearMobs',
+  'flag',
+] as const;
+export const adminKeys = [
+  'str',
+  'dex',
+  'int',
+  'luk',
+  'maxHp',
+  'maxMp',
+  'ap',
+  'sp',
+  'fame',
+  'autoLoot',
+  'godMode',
+  'oneHit',
+] as const;
+export const searchKinds = ['mob', 'item', 'map', 'skill', 'job'] as const;
+export type AdminFlags = { autoLoot: boolean; godMode: boolean; oneHit: boolean };
 export const command = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('login'),
@@ -60,8 +92,35 @@ export const command = z.discriminatedUnion('type', [
   z.object({ type: z.literal('cast'), id }),
   z.object({ type: z.literal('npc'), id }),
   z.object({ type: z.literal('item'), index: id }),
-  z.object({ type: z.literal('buy'), index: id }),
+  /** Use the first stack of an item from a hotkey, by item id. */
+  z.object({ type: z.literal('use'), id }),
+  z.object({
+    type: z.literal('admin'),
+    op: z.enum(adminOps),
+    id: id.optional(),
+    value: z.int().min(-2147483648).max(2147483647).optional(),
+    key: z.enum(adminKeys).optional(),
+    on: z.boolean().optional(),
+    kind: z.enum(searchKinds).optional(),
+    query: z.string().trim().max(40).optional(),
+  }),
+  z.object({ type: z.literal('buy'), index: id, quantity: z.int().min(1).max(1000).optional() }),
+  // Index into the stats item list.
+  z.object({ type: z.literal('sell'), index: id, quantity: z.int().min(1).max(32767).optional() }),
+  z.object({
+    type: z.literal('vault'),
+    op: z.enum(['put', 'take', 'meso']),
+    index: id.optional(),
+    quantity: z.int().min(1).max(32767).optional(),
+    amount: z.int().min(-2147483647).max(2147483647).optional(),
+  }),
   z.object({ type: z.literal('roster') }),
+  // Administrators read the live settings, or change one.
+  z.object({
+    type: z.literal('server'),
+    key: z.enum(settingKeys).optional(),
+    value: z.union([z.number(), z.string().max(200), z.boolean()]).optional(),
+  }),
 ]);
 export type Command = z.infer<typeof command>;
 export type Action = Extract<Command, { type: 'action' }>['key'];
@@ -109,7 +168,15 @@ export interface Frame {
   /** Server time in milliseconds, for interpolating between snapshots. */
   t: number;
   players: Actor[];
-  mobs: (Point & { id: number; template: number; name: string; hp: number; max: number })[];
+  mobs: (Point & {
+    id: number;
+    template: number;
+    name: string;
+    hp: number;
+    max: number;
+    act: 'stand' | 'move' | 'jump' | 'hit';
+    left: boolean;
+  })[];
   /** A new drop carries the point it was released from, and mesos their amount. */
   drops: (Point & { id: number; item: number; from?: Point; meso?: number })[];
 }
@@ -134,7 +201,17 @@ export interface Stats {
   int: number;
   luk: number;
   skills: { id: number; name: string; level: number; active: boolean; max: number }[];
-  items: { name: string; slot: number; id: number; quantity: number; usable: boolean }[];
+  items: {
+    name: string;
+    slot: number;
+    id: number;
+    quantity: number;
+    usable: boolean;
+    /** What a shop pays for one, when it buys them. */
+    price?: number;
+  }[];
+  /** Present for administrators: the behaviours switched on for this session. */
+  admin?: AdminFlags;
 }
 export type Event =
   | MapView
@@ -159,11 +236,43 @@ export type Event =
       /** Creation choices for the account's gender, keyed as in creation order. */
       options: Record<(typeof creationKeys)[number], number[]>;
     }
-  | { type: 'dialogue'; name: string; text: string; options: string[]; range?: [number, number] }
-  | { type: 'shop'; offers: { name: string; price: number; index: number }[] }
+  | {
+      type: 'dialogue';
+      name: string;
+      /** The NPC template, for its portrait. */
+      npc?: number;
+      /** Text with the client's colour codes (#b blue, #r red, #k plain, #e bold, #n normal). */
+      text: string;
+      options: string[];
+      range?: [number, number];
+    }
+  | {
+      type: 'search';
+      kind: (typeof searchKinds)[number];
+      query: string;
+      results: { id: number; name: string; note?: string }[];
+    }
+  | {
+      type: 'shop';
+      npc: number;
+      name: string;
+      offers: { id: number; name: string; price: number; index: number; stack: number }[];
+    }
+  | {
+      type: 'storage';
+      npc: number;
+      name: string;
+      fee: number;
+      slots: number;
+      meso: number;
+      items: { id: number; name: string; quantity: number }[];
+    }
   | { type: 'strike'; id: number; at?: Point; damage?: number; skill?: number }
   /** A client sound effect such as "Game/Jump", from Sound/Game.img. */
   | { type: 'sound'; name: string }
   | { type: 'pickup'; id: number; by: number }
   | { type: 'chat'; name: string; text: string }
-  | { type: 'error' | 'notice'; text: string };
+  | { type: 'error' | 'notice'; text: string }
+  | ({ type: 'settings' } & SettingsView)
+  /** The world's scrolling ticker; empty clears it. */
+  | { type: 'ticker'; text: string };

@@ -392,6 +392,20 @@ export class ClientAssets {
     });
   }
 
+  /** A monster's speed stats and which movement animations it has. */
+  mobGait(id: number): { speed: number; flySpeed: number; actions: string[] } | undefined {
+    return this.cached('gait/' + id, () => {
+      const info = props(this.archive.image(`Mob/${pad(id, 7)}.img`)?.get('info'));
+      const anim = this.life('mob', id);
+      if (!info && !anim) return;
+      return {
+        speed: num(info, 'speed'),
+        flySpeed: num(info, 'flySpeed'),
+        actions: Object.keys(anim ?? {}),
+      };
+    });
+  }
+
   /** Inventory icon for an item, or the animated coin for mesos (id 0). */
   icon(id: number): Sprite[] {
     return this.cached('icon/' + id, () => {

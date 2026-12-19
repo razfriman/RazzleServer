@@ -59,7 +59,7 @@ pnpm account myaccount female player
 pnpm account myaccount male admin
 ```
 
-Administrators can use `!map 40000` and `!item 2000000 5`. Disable `EnableAutoRegister` after provisioning accounts for a closed playtest.
+Administrators can use `!map 40000` and `!item 2000000 5`, and in the browser the Admin window (`` ` ``) to spawn monsters, give items, warp, edit their character and change [live settings](#live-settings). Disable `EnableAutoRegister` after provisioning accounts for a closed playtest.
 
 ### Configuration
 
@@ -77,6 +77,19 @@ Edit [Data/appsettings.json](Data/appsettings.json) or set `RAZZLE_CONFIG` to a 
 | PingTimeout, MaxConnections | Pong deadline in seconds and total socket limit, including pending transfers. |
 | CacheFolder, Database | Paths to the cache directory and SQLite file. Use `:memory:` for disposable saves. |
 | ClientArchive | Optional path to the v40b client's `Data.wz`, default `Data/WZ/Data.wz`. Overridden by `RAZZLE_WZ`. Supplies browser art, sound, ladders and ropes. |
+
+#### Live settings
+
+Administrators can change these while the server runs, from any client. Changes apply at once and are written back to the settings file, keeping everything else in it as it was. If the file cannot be written, as with the read-only Docker mount, the change lasts until the next restart and the administrator is told so.
+
+| Chat name | Setting | Applies to |
+| --- | --- | --- |
+| `exp`, `meso`, `drop` | ExperienceRate, MesoRate, DropRate (0–1000, decimals allowed) | The administrator's world. Everyone in the world is told. |
+| `ticker` | TickerMessage, the scrolling message, up to 200 characters | The world. It updates for everyone at once. |
+| `creation` | EnableCharacterCreation | The world. |
+| `register`, `multilevel`, `trials` | EnableAutoRegister, EnableMultiLeveling, RequireJobTrials | The whole server. |
+
+In chat, `!settings` lists them and `!set <name> <value>` changes one, for example `!set exp 2`, `!set ticker Double EXP all weekend` or `!set trials off`. In the browser, **Admin → Server** has the same settings with rate presets. Any player can type `!rates` to see their world's rates. Ports, worlds, channels and paths still need a restart.
 
 Use a trusted network for playtesting. The legacy protocol relies on client movement and damage reports. The transfer request carries a character ID and is matched to a short-lived server record, source address and destination listener. Clients sharing an address cannot be distinguished by address alone.
 

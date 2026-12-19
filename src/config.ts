@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 
 const port = z.int().min(1).max(65535);
-const rate = z.number().min(0).max(1000).default(1);
+export const rate = z.number().min(0).max(1000).default(1);
+export const ticker = z.string().max(200).default('');
 export const settings = z
   .strictObject({
     Bind: z.ipv4().default('127.0.0.1'),
@@ -27,7 +28,7 @@ export const settings = z
           Id: z.int().min(0).max(254),
           Name: z.string().regex(/^[ -~]{1,24}$/),
           Channels: z.int().min(1).max(50),
-          TickerMessage: z.string().max(200).default(''),
+          TickerMessage: ticker,
           EnableCharacterCreation: z.boolean().default(true),
           ExperienceRate: rate,
           MesoRate: rate,
@@ -49,7 +50,8 @@ export const settings = z
   });
 export type Config = z.infer<typeof settings>;
 export type World = Config['Worlds'][number];
-export function loadConfig(path = process.env.RAZZLE_CONFIG ?? 'Data/appsettings.json') {
+export const configFile = () => process.env.RAZZLE_CONFIG ?? 'Data/appsettings.json';
+export function loadConfig(path = configFile()) {
   const input = JSON.parse(readFileSync(path, 'utf8')).RazzleServerConfig;
   return settings.parse({
     ...input,

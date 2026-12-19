@@ -135,6 +135,7 @@
     <section id="game" hidden>
       <canvas id="world" aria-label="Game field"></canvas>
       <div id="where"><strong id="place"></strong><span id="channel"></span></div>
+      <div id="ticker" hidden><span></span></div>
       <div id="talkbox">
         <div id="log" aria-live="polite"></div>
         <form id="chat">
@@ -165,6 +166,8 @@
           <button id="options">Menu<kbd>Esc</kbd></button>
         </div>
       </div>
+      <div id="desk"></div>
+      <div id="sb-pop" popover></div>
       <div id="statusbar">
         <div id="quickslot" role="group" aria-label="Quick slots"></div>
         <div id="sb-left">

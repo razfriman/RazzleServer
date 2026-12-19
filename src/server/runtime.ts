@@ -11,6 +11,7 @@ import { Store, type Account } from './store.ts';
 import { Session } from './session.ts';
 import { ProtocolError } from '../protocol/packet.ts';
 import { ClientAssets } from '../wz/assets.ts';
+import { LiveSettings } from './settings.ts';
 
 export type Endpoint = { role: 'login' | 'shop' | 'channel'; port: number; channel?: Channel };
 interface Ticket {
@@ -29,6 +30,8 @@ export class Runtime {
   readonly store: Store;
   readonly endpoints: Endpoint[];
   readonly channels: Channel[] = [];
+  /** Rates, ticker and rules administrators change in game. */
+  readonly settings: LiveSettings;
   readonly shop: Endpoint;
   /** Art, sound and climbable terrain from the original client archive, when present. */
   readonly client?: ClientAssets;
@@ -41,6 +44,7 @@ export class Runtime {
   constructor(config: Config, data = loadData(config.CacheFolder)) {
     this.config = config;
     this.data = data;
+    this.settings = new LiveSettings(config, this.channels);
     if (!data.maps.get(config.DefaultMapId)?.Portals.length) throw Error('Invalid DefaultMapId');
     const loot = loadLoot(config.CacheFolder, data, process.env.RAZZLE_DROP_SQL);
     this.shop = { role: 'shop', port: config.ShopPort };
@@ -49,6 +53,7 @@ export class Runtime {
       const social = new Social();
       for (let i = 0; i < world.Channels; i++) {
         const channel = new Channel(world, i, data, loot, social);
+        channel.settings = this.settings;
         this.endpoints.push({
           role: 'channel',
           port: config.ChannelPort + this.channels.length,

@@ -92,6 +92,9 @@ interface MobState {
   hp: number;
   hit: number;
   template: number;
+  /** The action the server reports and when it began, to start its animation. */
+  act: Mob['act'];
+  since: number;
 }
 export class Scene {
   private canvas: HTMLCanvasElement;
@@ -218,10 +221,23 @@ export class Scene {
       seen.add(m.id);
       const prev = this.mobs.get(m.id);
       if (!prev) {
-        this.mobs.set(m.id, { x: m.x, y: m.y, right: false, hp: m.hp, hit: -1e9, template: m.template });
+        this.mobs.set(m.id, {
+          x: m.x,
+          y: m.y,
+          right: !m.left,
+          hp: m.hp,
+          hit: -1e9,
+          template: m.template,
+          act: m.act,
+          since: now - m.id * 131,
+        });
         continue;
       }
-      if (m.x !== prev.x) prev.right = m.x > prev.x;
+      prev.right = !m.left;
+      if (m.act !== prev.act) {
+        prev.act = m.act;
+        prev.since = now;
+      }
       if (m.hp < prev.hp) {
         prev.hit = now;
         sfx(mobSound(m.template, 'Damage'));
@@ -427,9 +443,19 @@ export class Scene {
       let top = -48,
         drawn = false;
       if (anim && state) {
+        // The hit pose shows at once on a damage number, ahead of the server's word.
         const hurt = now - state.hit < 450 && anim.hit1;
-        const frames = hurt || anim.move || anim.fly || anim.stand || Object.values(anim)[0]!;
-        drawn = art.animate(c, frames, hurt ? now - state.hit : t + m.id * 131, mx, my, state.right);
+        const first = Object.values(anim)[0]!;
+        const frames =
+          hurt ||
+          (state.act === 'hit' && anim.hit1) ||
+          (state.act === 'move' && (anim.move || anim.fly)) ||
+          (state.act === 'jump' && (anim.jump || anim.move)) ||
+          anim.stand ||
+          anim.fly ||
+          anim.move ||
+          first;
+        drawn = art.animate(c, frames, hurt ? now - state.hit : now - state.since, mx, my, state.right);
         if (drawn) top = art.top(frames) - 8;
       }
       if (!drawn) {

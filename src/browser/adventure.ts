@@ -7,10 +7,13 @@ import { statBits } from '../protocol/character.ts';
 import { Reader, Writer } from '../protocol/packet.ts';
 import type { Outgoing } from '../protocol/transport.ts';
 import { canLearn } from '../game/jobs.ts';
-import { Motion, terrain, landing, walls } from './physics.ts';
+import { Motion, terrain, walls } from './physics.ts';
 import { equipped } from '../game/equipment.ts';
 import type { Act, Command, Event, MapView, Point, Frame } from './messages.ts';
 import type { ClientAssets } from '../wz/assets.ts';
+import { Herd, gait, act as mobAct } from './mobs.ts';
+import { AdminTools } from './admin.ts';
+import { damageMob } from '../game/combat.ts';
 
 export function appearance(c: Character) {
   return [30020, 31040].includes(c.hair) ? 1 : [30000, 31050].includes(c.hair) ? 2 : 0;
@@ -39,6 +42,10 @@ function act(stance: number, alive: boolean): Act {
           ? 'jump'
           : 'stand';
 }
+/** How far away a clicked NPC can be: about a screen, as in the client. */
+export const reach = 1000;
+/** Text without the client's colour and style codes. */
+const plain = (text: string) => text.replace(/#[bkrdegn]/g, '').trim();
 function nearest<T>(list: Iterable<T>, at: Point, position: (t: T) => Point, range: number) {
   let result: T | undefined;
   for (const value of list) {
@@ -59,7 +66,9 @@ export class Adventure {
   private statsDirty = true;
   private lastFrame = '';
   private lastHit = 0;
-  private nextPatrol = 0;
+  private herd!: Herd;
+  private readonly tools: AdminTools;
+  private nextLoot = 0;
   private readonly skillIds: number[] = [];
   private job = -1;
   private readonly p: Player;
@@ -69,9 +78,23 @@ export class Adventure {
     this.p = player;
     this.send = send;
     this.client = client;
+    this.tools = new AdminTools(player, send, (text) => this.notice(text));
   }
   private notice(text: string) {
     this.send({ type: 'notice', text });
+  }
+  /** Fill in the client's name codes: NPCs, maps, items, counts and the player. */
+  private names(text: string) {
+    const { data, c } = this.p;
+    return text
+      .replace(/#p(\d+)#/g, (_, id: string) => data.names.Npcs[Number(id)] ?? 'someone')
+      .replace(/#m(\d+)#/g, (_, id: string) => data.names.Maps[Number(id)] ?? 'somewhere')
+      .replace(/#[tz](\d+)#/g, (_, id: string) => data.names.Items[Number(id)] ?? 'an item')
+      .replace(/#c(\d+)#/g, (_, id: string) =>
+        String(c.items.filter((i) => i.id === Number(id)).reduce((n, i) => n + i.quantity, 0)),
+      )
+      .replace(/#h ?#/g, c.name)
+      .replace(/\r\n|\r/g, '\n');
   }
   private packet(op: number, w: Writer) {
     this.p.handle(op, new Reader(w.build()));
@@ -86,7 +109,20 @@ export class Adventure {
     const lines = terrain(field.info);
     // Ladders and ropes exist only in the client archive, not in the data cache.
     const ladders = this.client?.ladders(c.map) ?? [];
-    this.motion = new Motion(lines, body.position, ladders, walls(field.info));
+    const sides = walls(field.info);
+    this.motion = new Motion(lines, body.position, ladders, sides);
+    this.herd = new Herd(
+      lines,
+      sides,
+      (id) => {
+        const g = this.client?.mobGait(id);
+        return g ? gait(g.speed, g.flySpeed, g.actions) : gait();
+      },
+      (id) => {
+        for (const other of this.p.field.players.values())
+          if (other.c.id === id && other.c.hp > 0) return other.body.position;
+      },
+    );
     this.map = {
       type: 'field',
       id: c.map,
@@ -130,50 +166,97 @@ export class Adventure {
       case Out.RemotePlayerMagicAttack:
         this.send({ type: 'strike', id: r.i32() });
         break;
-      case Out.Notice:
-        if (r.u8() === 5) this.notice(r.string(4096));
+      case Out.Notice: {
+        const kind = r.u8();
+        if (kind === 5) this.notice(r.string(4096));
+        else if (kind === 4) this.send({ type: 'ticker', text: r.u8() ? r.string(4096) : '' });
         break;
+      }
       case Out.NpcScriptChat: {
         r.skip(1);
         const npc = r.i32(),
           kind = (this.prompt = r.u8()),
           body = r.string(32768);
+        // A page says whether another follows; menus list their options as
+        // #L<n>#label#l after the question.
+        let last = true;
+        if (kind === 0 && r.remaining >= 2) {
+          r.u8();
+          last = !r.u8();
+        }
         const options =
           kind === 4
-            ? [...body.matchAll(/#L\d+#(.*?)#l/g)].map((m) => m[1]!)
+            ? [...body.matchAll(/#L\d+#(.*?)#l/gs)].map((m) => plain(this.names(m[1]!)))
             : kind === 1
               ? ['No', 'Yes']
-              : ['Continue'];
-        const text = body.split('#b#L')[0]!.trim();
+              : [last ? 'OK' : 'Next'];
+        // With the options lifted out, trailing colour codes and the blank lines
+        // that separated them would only pad the box.
+        const text = this.names(body.replace(/#L\d+#.*?#l/gs, ''))
+          .replace(/[ \t]+\n/g, '\n')
+          .replace(/\n{3,}/g, '\n\n')
+          .replace(/(\s|#[bkrdgen])+$/, '')
+          .trim();
         if (kind === 3) r.i32();
         this.send({
           type: 'dialogue',
           name: data.names.Npcs[npc] ?? 'Guide',
+          npc,
           options,
           text,
           range: kind === 3 ? [r.i32(), r.i32()] : undefined,
         });
         break;
       }
-      case Out.NpcShopShow:
+      case Out.NpcShopShow: {
+        const npc = r.i32();
         this.send({
           type: 'shop',
+          npc,
+          name: data.names.Npcs[npc] ?? 'Shop',
           offers: (this.p.shop ?? [])
             .map((o, index) => ({
+              id: o.MapleId,
               name: data.names.Items[o.MapleId] ?? 'Item',
               price: o.Price ?? 0,
               index,
+              stack: data.items.get(o.MapleId)?.IsRechargeable
+                ? 1
+                : (data.items.get(o.MapleId)?.MaxPerStack ?? 1),
             }))
             .filter((o) => o.price > 0),
         });
         break;
-      case Out.NpcShopResult:
-        this.notice(r.u8() === 0 ? 'Purchase complete.' : 'Check your mesos and bag space.');
+      }
+      case Out.NpcShopResult: {
+        const code = r.u8();
+        const text: Record<number, string> = {
+          2: 'You do not have enough mesos.',
+          3: 'Your bag is full.',
+          6: 'That cannot be sold here.',
+          10: 'You do not have enough mesos.',
+          11: 'That cannot be recharged.',
+        };
+        const done: Record<number, string> = { 0: 'Bought.', 4: 'Sold.', 8: 'Recharged.' };
+        this.notice(done[code] ?? text[code] ?? 'The shop could not do that.');
+        this.send({ type: 'sound', name: 'Game/PickUpItem' });
         break;
+      }
       case Out.StorageShow:
-        this.p.closeInteraction();
-        this.notice('Storage requires the desktop client.');
+        this.storageNpc = r.i32();
+        this.sendStorage();
         break;
+      case Out.StorageResult: {
+        const code = r.u8();
+        const text: Record<number, string> = {
+          8: 'That cannot be moved.',
+          11: 'You do not have enough mesos.',
+          12: 'Your storage is full.',
+        };
+        if (text[code]) this.notice(text[code]);
+        this.sendStorage();
+        break;
+      }
       case Out.DropLeaveField: {
         const mode = r.u8(),
           id = r.i32();
@@ -190,6 +273,24 @@ export class Adventure {
         this.statsDirty = true;
         break;
     }
+  }
+  private storageNpc = 0;
+  private sendStorage() {
+    const { vault, data, storageFee } = this.p;
+    if (storageFee === undefined) return;
+    this.send({
+      type: 'storage',
+      npc: this.storageNpc,
+      name: data.names.Npcs[this.storageNpc] ?? 'Storage',
+      fee: storageFee,
+      slots: 16,
+      meso: vault.meso,
+      items: vault.items.map((i) => ({
+        id: i.id,
+        quantity: i.quantity,
+        name: data.names.Items[i.id] ?? 'Item ' + i.id,
+      })),
+    });
   }
   private stats() {
     const { c, data } = this.p;
@@ -248,12 +349,14 @@ export class Adventure {
       int,
       luk,
       next: experience[c.level] ?? 1,
+      ...(this.p.admin && { admin: { ...this.tools.flags } }),
       items: c.items.map(({ id, slot, quantity }) => ({
         id,
         slot,
         quantity,
         name: data.names.Items[id] ?? 'Item ' + id,
         usable: tab(id) <= 2,
+        ...(slot > 0 && data.items.get(id)?.SalePrice ? { price: data.items.get(id)!.SalePrice } : {}),
       })),
     });
     this.statsDirty = false;
@@ -285,6 +388,8 @@ export class Adventure {
           name: data.names.Mobs[template] ?? 'Monster',
           hp: m.hp,
           max: m.info.MaxHealth,
+          act: mobAct(m.stance),
+          left: !!(m.stance & 1),
         });
       }
     const now = this.p.channel.now();
@@ -303,42 +408,33 @@ export class Adventure {
       this.lastFrame = value;
     }
   }
-  // Only the assigned field controller drives monsters. Move along walkable
-  // sections near the spawn and report the path to native peers as well.
-  private patrol(now: number) {
+  // Only the assigned field controller drives monsters. The herd moves them
+  // every tick and reports their paths to native peers several times a second.
+  private patrol() {
     const p = this.p;
-    if (p.field.controller !== p || now < this.nextPatrol) return;
-    this.nextPatrol = now + 200;
-    for (const m of p.field.mobs.values()) {
-      const home = point(m.spawn.Position);
-      const dir = m.stance & 1 ? -1 : 1;
-      const x = m.position.x + dir * 5;
-      const floor = landing(this.map.lines, x, m.position.y - 10, m.position.y + 110);
-      const turn =
-        !floor ||
-        Math.abs(home.x - x) > 64 ||
-        x < (m.spawn.MinimumClickX ?? -32768) ||
-        x > (m.spawn.MaximumClickX ?? 32767);
-      const pos = !turn && floor ? { x, y: Math.round(floor.y) } : m.position;
-      const stance = (turn ? -dir : dir) > 0 ? 2 : 3;
-      const move = new Writer()
-        .i32(m.oid)
-        .i16(0)
-        .zeros(2)
-        .point(m.position)
-        .point(m.position)
-        .u8(1)
-        .u8(0)
-        .point(pos)
-        .zeros(4)
-        .i16(turn ? m.foothold : floor!.id)
-        .u8(stance)
-        .i16(200);
-      this.packet(In.MobMovement, move);
-    }
+    if (p.field.controller !== p) return;
+    const now = p.channel.now();
+    for (const { mob, from, to, duration } of this.herd.step(p.field.mobs.values(), now, 1 / 30))
+      this.packet(
+        In.MobMovement,
+        new Writer()
+          .i32(mob.oid)
+          .i16(0)
+          .zeros(2)
+          .point(from)
+          .point(from)
+          .u8(1)
+          .u8(0)
+          .point(to)
+          .zeros(4)
+          .i16(mob.foothold)
+          .u8(mob.stance)
+          .i16(Math.min(32767, duration)),
+      );
   }
   step(now: number) {
-    this.patrol(now);
+    this.patrol();
+    this.autoLoot(now);
     const p = this.p,
       m = this.motion;
     if (!p.c.hp) {
@@ -374,7 +470,7 @@ export class Adventure {
           .u8(stance)
           .i16(33),
       );
-    if (now - this.lastHit > 1500) {
+    if (now - this.lastHit > 1500 && !(p.admin && this.tools.flags.godMode)) {
       const mob = nearest(p.field.mobs.values(), pos, (t) => t.position, 50);
       if (mob) {
         this.lastHit = now;
@@ -390,6 +486,21 @@ export class Adventure {
         );
       }
     }
+  }
+  // Administrators can have drops within reach collected as they land.
+  private autoLoot(now: number) {
+    const p = this.p;
+    if (!p.admin || !this.tools.flags.autoLoot || !p.c.hp || now < this.nextLoot) return;
+    this.nextLoot = now + 200;
+    const d = nearest(
+      [...p.field.drops.values()].filter(
+        (d) => !d.owner || d.owner === p.c.id || p.channel.now() - d.created >= 15000,
+      ),
+      p.body.position,
+      (x) => x.position,
+      240,
+    );
+    if (d) this.packet(In.DropPickup, new Writer().point(p.body.position).i32(d.oid));
   }
   private strike(id = 0) {
     const { field, body, c, data } = this.p;
@@ -445,6 +556,8 @@ export class Adventure {
       magic ? In.AttackMagic : ranged ? In.AttackRanged : In.AttackMelee,
       swing.point(body.position),
     );
+    if (mob && this.p.admin && this.tools.flags.oneHit && field.mobs.has(mob.oid))
+      damageMob(this.p, mob, mob.hp);
     this.send({
       type: 'strike',
       id: c.id,
@@ -491,7 +604,7 @@ export class Adventure {
       case 'npc':
         if (
           this.map.npcs.some(
-            (n) => n.id === msg.id && Math.hypot(n.x - body.position.x, n.y - body.position.y) <= 500,
+            (n) => n.id === msg.id && Math.hypot(n.x - body.position.x, n.y - body.position.y) <= reach,
           )
         )
           this.packet(In.NpcSelect, new Writer().i32(msg.id));
@@ -519,9 +632,63 @@ export class Adventure {
         return this.packet(In.PlayerChat, new Writer().string(msg.text));
       case 'item':
         return this.use(msg.index);
+      case 'use': {
+        const i = c.items.findIndex((item) => item.id === msg.id && item.slot > 0);
+        if (i < 0) return this.notice(`No ${p.data.names.Items[msg.id] ?? 'items'} left.`);
+        return this.use(i);
+      }
+      case 'admin':
+        this.tools.handle(msg);
+        this.statsDirty = true;
+        return;
+      case 'server': {
+        const live = p.channel.settings;
+        if (!p.admin || !live) return this.notice('Only administrators can do that.');
+        if (msg.key && msg.value !== undefined) {
+          const result = live.set(p.channel.world, msg.key, msg.value);
+          if (!result.told) this.notice(result.text);
+          if (result.warning) this.notice(result.warning);
+        }
+        this.send({ type: 'settings', ...live.view(p.channel.world) });
+        return;
+      }
       case 'buy': {
         const offer = p.shop?.[msg.index];
-        if (offer) this.packet(In.NpcShop, new Writer().u8(0).i16(msg.index).i32(offer.MapleId).i16(1));
+        if (!offer) return;
+        // A stack at most per purchase, like the client's quantity box.
+        const ref = p.data.items.get(offer.MapleId);
+        const n = Math.min(msg.quantity ?? 1, ref?.IsRechargeable ? 1 : (ref?.MaxPerStack ?? 1));
+        this.packet(In.NpcShop, new Writer().u8(0).i16(msg.index).i32(offer.MapleId).i16(n));
+        return;
+      }
+      case 'sell': {
+        const item = c.items[msg.index];
+        if (!p.shop || !item || item.slot <= 0) return;
+        const n = Math.min(msg.quantity ?? item.quantity, item.quantity);
+        this.packet(In.NpcShop, new Writer().u8(1).i16(item.slot).i32(item.id).i16(n));
+        return;
+      }
+      case 'vault': {
+        if (p.storageFee === undefined) return;
+        const w = new Writer();
+        if (msg.op === 'put') {
+          const item = c.items[msg.index ?? -1];
+          if (!item || item.slot <= 0) return;
+          w.u8(4)
+            .i16(item.slot)
+            .i32(item.id)
+            .i16(Math.min(msg.quantity ?? item.quantity, item.quantity));
+        } else if (msg.op === 'take') {
+          // The server counts storage items per inventory tab.
+          const item = p.vault.items[msg.index ?? -1];
+          if (!item) return;
+          const type = tab(item.id);
+          w.u8(3)
+            .u8(type)
+            .u8(p.vault.items.filter((i) => tab(i.id) === type).indexOf(item));
+        } else w.u8(5).i32(msg.amount ?? 0);
+        this.packet(In.NpcStorage, w);
+        this.statsDirty = true;
         return;
       }
       case 'reply': {

@@ -42,6 +42,14 @@ for (const [id, name, next] of paths) {
   add(id, name, Math.floor(id / 100) * 100, 30);
   add(id + 1, next, id, 70);
 }
+/** Every job with its name, for admin tools: beginner, the advancements and GM. */
+export function jobList(): { id: number; name: string; level: number }[] {
+  return [
+    { id: 0, name: 'Beginner', level: 1 },
+    ...[...jobs.values()].map(({ id, name, level }) => ({ id, name, level })),
+    { id: 500, name: 'GM', level: 1 },
+  ];
+}
 export function promotions(current: number, family: number) {
   return [...jobs.values()].filter(
     (j) => j.parent === current && Math.floor(j.id / 100) * 100 === family,

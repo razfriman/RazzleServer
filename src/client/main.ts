@@ -4,6 +4,9 @@ import { Scene } from './scene.ts';
 import { sfx, soundOn, tone, toggle } from './sound.ts';
 import * as art from './art.ts';
 import { Lobby, type Step } from './lobby.ts';
+import { Desk, type Spec } from './desk.ts';
+import * as keyset from './keys.ts';
+import type { Binding, WinKey } from './keys.ts';
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const dialog = document.querySelector('dialog')!,
@@ -13,6 +16,8 @@ const game = el('game'),
   home = el('home'),
   scene = new Scene(el('world'));
 const lobby = new Lobby(el<HTMLCanvasElement>('lobby'), el('stage'));
+const desk = new Desk(el('desk'));
+const keymap = new keyset.Keymap();
 /** Set once the client's login field has loaded; the login screens then use it. */
 let classic = false;
 let chosenChannel = false,
@@ -84,49 +89,31 @@ function close() {
   dialog.close();
   modal = '';
 }
-// Inventory, stats and skills float over the field like the client's windows:
-// the game keeps its keys while they are open. Other panels are modal.
-const floating = new Set(['bag', 'stats', 'skills']);
-const isFloating = () => dialog.open && floating.has(modal);
+// Menus, NPC chat, shops and notices are modal panels in the one dialog. Game
+// windows such as the inventory float on the desk and keep the keyboard free.
 const focusables = () => [
   ...dialog.querySelectorAll<HTMLElement>('button:not(:disabled), input, [tabindex="0"]'),
 ];
 function panel(title: string, kind = 'menu', canClose = true) {
-  const float = floating.has(kind);
-  if (!float) reset();
-  // A refresh of the same window keeps keyboard focus on the same control.
+  reset();
+  // A refresh of the same panel keeps keyboard focus on the same control.
   const keep =
     dialog.open && modal === kind ? focusables().indexOf(document.activeElement as HTMLElement) : -1;
-  if (dialog.open && dialog.matches(':modal') === float) dialog.close();
   modal = kind;
-  const own = float || kind === 'dialogue';
-  dialog.className =
-    (classic ? 'win win-' + kind + (own ? '' : ' plain') : '') + (float ? ' floating' : '');
+  dialog.className = classic ? 'win win-' + kind + (kind === 'dialogue' ? '' : ' plain') : '';
   el('close').hidden = !canClose;
   dialog.querySelector('h1')!.textContent = title;
   content.replaceChildren();
   if (!dialog.open) {
-    if (float) dialog.show();
-    else dialog.showModal();
+    dialog.showModal();
     dialog.scrollTop = 0;
   }
   queueMicrotask(() => {
     if (keep >= 0) focusables()[keep]?.focus({ preventScroll: true });
-    // Opening a floating window leaves the keys with the game.
-    else if (float && dialog.contains(document.activeElement))
-      (document.activeElement as HTMLElement).blur();
-    // Modal panels start on their first action rather than the close button.
-    else if (
-      !float &&
-      (document.activeElement === el('close') || !dialog.contains(document.activeElement))
-    )
+    // Panels start on their first action rather than the close button.
+    else if (document.activeElement === el('close') || !dialog.contains(document.activeElement))
       content.querySelector<HTMLElement>('button:not(:disabled), input')?.focus({ preventScroll: true });
   });
-}
-/** Open a floating window, or close it when it is already showing. */
-function toggleWindow(kind: string, open: () => void) {
-  if (dialog.open && modal === kind) close();
-  else open();
 }
 // Draw the client's composed character when available, retrying while its
 // parts load. Fall back to the pixel hero otherwise.
@@ -267,94 +254,83 @@ function create() {
   content.append(form, button('Back', choose, 'link'));
   if (guest) content.append(node('p', 'Guest access is saved in this browser.'));
 }
-function bag() {
-  if (!stats) return;
-  panel('Inventory', 'bag');
-  if (classic) return itemWindow(stats);
-  content.append(node('p', stats.meso.toLocaleString() + ' mesos'));
-  stats.items.forEach((item, index) => {
-    const row = node('div', '', 'row');
-    const icon = art.available ? art.icon(item.id)?.[0] : undefined;
-    if (icon) {
-      const img = node('img');
-      img.src = '/wz/png/' + icon.src.split('/').map(encodeURIComponent).join('/');
-      img.alt = '';
-      img.width = icon.w;
-      img.height = icon.h;
-      row.append(img);
-    }
-    row.append(node('span', item.name + (item.quantity > 1 ? ' × ' + item.quantity : '')));
-    if (item.usable)
-      row.append(
-        button(item.slot < 0 ? 'Remove' : item.id < 2000000 ? 'Equip' : 'Use', () =>
-          send({ type: 'item', index }),
-        ),
-      );
-    content.append(row);
-  });
-}
-let equippedSkill = 0;
-function skills() {
-  if (!stats) return;
-  panel('Skills · ' + stats.sp + ' SP', 'skills');
-  if (classic) return skillWindow(stats);
-  if (!stats.skills.length)
-    content.append(
-      node('p', 'Visit a job instructor after reaching level 8 for Magician or 10 for other paths.'),
-    );
-  for (const skill of stats.skills) {
-    const { id, name, level, active, max } = skill;
-    const row = node('div', '', 'row');
-    row.append(node('span', name + ' ' + level + '/' + max));
-    if (level && active)
-      row.append(
-        button(
-          id === equippedSkill ? 'On V' : 'Bind V',
-          () => {
-            equippedSkill = id;
-            skills();
-          },
-          id === equippedSkill ? 'gold' : '',
-        ),
-      );
-    const plus = button('+', () => send({ type: 'learn', id }));
-    plus.disabled = !stats.sp || level >= max;
-    row.append(plus);
-    content.append(row);
+// ---- Game windows on the desk ---------------------------------------------
+function spec(kind: WinKey): Spec | undefined {
+  const s = stats;
+  if (!s) return;
+  switch (kind) {
+    case 'items':
+      return { build: () => inventoryWindow(stats!), at: [0.97, 0.3] };
+    case 'equip':
+      return { build: () => equipWindow(stats!), at: [0.6, 0.25] };
+    case 'stats':
+      return { build: () => statWindow(stats!), at: [0.03, 0.3] };
+    case 'skills':
+      return { build: () => skillWindow(stats!), at: [0.32, 0.2] };
+    case 'keys':
+      return { build: () => keyWindow(stats!), at: [0.5, 0.97] };
+    case 'admin':
+      return s.admin ? { build: () => adminWindow(stats!), at: [0.02, 0.04] } : undefined;
   }
-  if (equippedSkill)
-    content.append(
-      button(
-        'Use bound skill',
-        () => {
-          close();
-          cast();
-        },
-        'gold',
-      ),
-    );
-  content.append(button('Back', attributes, 'link'));
 }
-function cast() {
-  if (equippedSkill) send({ type: 'cast', id: equippedSkill });
-  else skills();
+/** Open a game window, or with toggle close it when it is showing. */
+function openWindow(kind: WinKey, toggle = false) {
+  if (kind === 'menu') return toggle && dialog.open && modal === 'menu' ? close() : menu();
+  if (kind === 'help') return help();
+  const s = spec(kind);
+  if (!s) return kind === 'admin' && stats ? say('Only administrators can open that.') : undefined;
+  if (toggle && desk.has(kind)) return desk.close(kind);
+  signatures.set(kind, signature(kind));
+  desk.show(kind, s);
 }
-function attributes() {
-  if (!stats) return;
-  panel('Character', 'stats');
-  if (classic) return statWindow(stats);
-  content.append(
-    node('p', stats.name + '  ·  Level ' + stats.level + '  ·  ' + stats.kills + ' kills'),
-    node('p', stats.ap + ' ability points  ·  ' + stats.sp + ' skill points'),
-    button('Skills', skills),
-  );
-  for (const key of ['str', 'dex', 'int', 'luk', 'maxHp', 'maxMp'] as const) {
-    const row = node('div', '', 'row');
-    row.append(node('span', key.toUpperCase() + '   ' + stats[key]));
-    const increase = button('+ 1 AP', () => send({ type: 'stat', key }));
-    increase.disabled = !stats.ap;
-    row.append(increase);
-    content.append(row);
+const bag = () => openWindow('items');
+const attributes = () => openWindow('stats');
+// Windows rebuild only when what they show has changed, so a stream of HP
+// updates in a fight does not disturb hovering, dragging or scrolling.
+const signatures = new Map<string, string>();
+function signature(kind: string) {
+  const s = stats;
+  if (!s) return '';
+  const look = el('avatar').dataset.look ?? '';
+  switch (kind) {
+    case 'items':
+      return JSON.stringify([s.items.filter((i) => i.slot > 0), s.meso, bagTab, pending]);
+    case 'equip':
+      return JSON.stringify([s.items.filter((i) => i.slot < 0), look]);
+    case 'stats': {
+      const { skills: _, items: __, admin: ___, ...rest } = s;
+      return JSON.stringify([rest, look]);
+    }
+    case 'skills':
+      return JSON.stringify([s.skills, s.sp, s.job, keyVersion, pending]);
+    case 'keys':
+      return JSON.stringify([
+        s.items.filter((i) => tabOf(i) === 2 && i.slot > 0),
+        s.skills,
+        keyVersion,
+        keyPick,
+      ]);
+    case 'admin':
+      return JSON.stringify([s.admin, s.level, s.job, adminState]);
+    case 'shop':
+    case 'storage':
+      return JSON.stringify([
+        s.items.filter((i) => i.slot > 0),
+        s.meso,
+        tradeTab,
+        kind === 'shop' ? shopData : vaultData,
+      ]);
+  }
+  return '';
+}
+function refreshWindows(...force: string[]) {
+  if (dragging) return;
+  for (const kind of desk.kinds()) {
+    const sig = signature(kind);
+    if (force.includes(kind) || signatures.get(kind) !== sig) {
+      signatures.set(kind, sig);
+      desk.refresh(kind);
+    }
   }
 }
 function menu() {
@@ -372,32 +348,42 @@ function menu() {
 }
 function help() {
   panel('How to play');
-  for (const [key, text] of [
+  const rows: [string, string][] = [
     ['← → / A D', 'Move'],
-    ['Space / ↓ Space', 'Jump / drop down'],
-    ['E', 'Talk to nearest NPC'],
-    ['↑ / W', 'Use portal'],
-    ['X / Ctrl', 'Attack'],
-    ['Z', 'Collect loot'],
-    ['H', 'Red Potion'],
-    ['I / C', 'Inventory / stats'],
-    ['K / V', 'Skills / use bound skill'],
+    ['↑ / W', 'Portal, climb'],
+    ['↓ + jump', 'Drop down'],
     ['Enter', 'Chat'],
-    ['Esc', 'Menu / close'],
-  ] as const) {
+    ['Esc', 'Close a window, or the menu'],
+  ];
+  const seen = new Map<string, string[]>();
+  for (const row of keyset.layout.flat().concat('ControlRight', 'F1')) {
+    const b = keymap.get(row);
+    if (!b) continue;
+    const name = nameOf(b);
+    seen.set(name, [...(seen.get(name) ?? []), keyset.label(row)]);
+  }
+  for (const [name, keys] of seen) rows.push([[...new Set(keys)].join(' / '), name]);
+  for (const [key, text] of rows) {
     const row = node('div', '', 'row');
     row.append(node('kbd', key), node('span', text));
     content.append(row);
   }
   content.append(
-    node('p', 'Start with KIN on the right. Choose Travel, then Training grounds to hunt snails.'),
+    node(
+      'p',
+      'Click a villager to talk. Change any key in Key setting, or drag potions and skills onto the quick slots.',
+    ),
+    button('Key setting', () => {
+      close();
+      openWindow('keys');
+    }),
     button('Got it', close, 'gold'),
   );
 }
 function dialogue(d: Extract<Message, { type: 'dialogue' }>) {
   panel(d.name, 'dialogue');
   if (classic) return npcWindow(d);
-  content.append(node('p', d.text));
+  content.append(rich(d.text));
   function reply(answer: number) {
     modal = '';
     close();
@@ -460,9 +446,10 @@ function update(s: Stats) {
   if (!s.hp) {
     panel('Knocked out', 'dead', false);
     content.append(button('Revive in town', () => action('revive'), 'gold'));
-  } else if (modal === 'bag') bag();
-  else if (modal === 'stats') attributes();
-  else if (modal === 'skills') skills();
+  }
+  if (!s.admin) desk.close('admin');
+  refreshWindows();
+  refreshDock();
 }
 // ---- Login screens drawn from the client archive -------------------------
 
@@ -731,27 +718,6 @@ document.addEventListener('keydown', (e) => {
 
 // ---- In-game interface: status bar and quick slots, drawn in CSS -----------
 
-let quickWeapon = '';
-const quick: { key: string; label: string; run: () => void; icon?: number }[] = [
-  { key: 'X', label: 'Attack', run: () => action('attack') },
-  { key: 'Z', label: 'Loot', run: () => action('loot'), icon: 0 },
-  { key: 'E', label: 'Talk', run: () => action('talk') },
-  { key: 'H', label: 'Potion', run: () => action('potion'), icon: 2000000 },
-  { key: 'I', label: 'Item', run: () => bag() },
-  { key: 'C', label: 'Stat', run: () => attributes() },
-  { key: 'K', label: 'Skill', run: () => skills() },
-  { key: 'V', label: 'Cast', run: () => cast() },
-];
-function slotIcon(key: string, id: number) {
-  void art.ready<art.Sprite[]>(`/wz/icon/${id}.json`).then((frames) => {
-    const slot = el('quickslot').querySelector<HTMLElement>(`[data-key="${key}"]`);
-    if (!frames?.[0] || !slot) return;
-    const img = node('img');
-    img.alt = '';
-    img.src = pngPath(frames[0].src);
-    slot.querySelector('img, em')?.replaceWith(img);
-  });
-}
 function uiScale() {
   const ui = Math.max(
     0.5,
@@ -822,12 +788,28 @@ function describe(item: Item | undefined, label = '') {
           ? 'Double-click to equip'
           : 'Double-click to use'
         : '';
+  const bound = boundKeys({ t: 'item', id: item.id });
   text.append(
-    node('small', [item.quantity > 1 ? '× ' + item.quantity : '', how].filter(Boolean).join(' · ')),
+    node(
+      'small',
+      [item.quantity > 1 ? '× ' + item.quantity : '', how, bound.length ? 'Key ' + bound.join(', ') : '']
+        .filter(Boolean)
+        .join(' · '),
+    ),
   );
   info.replaceChildren(icon, text);
+  if (tabOf(item) === 2 && item.slot > 0) {
+    const set = button(
+      'Set key',
+      () => bindNext({ t: 'item', id: item.id, name: item.name }, item.name),
+      'bind',
+    );
+    set.title = 'Press a key to use ' + item.name + ' with it';
+    info.append(set);
+  }
 }
 // One inventory slot: double-click or Enter uses or equips, like the client.
+// Use items can be dragged onto a quick slot or a key.
 function cell(item: Item | undefined, index: number, label = '') {
   const b = button('', () => b.focus());
   b.className = 'slot';
@@ -843,6 +825,11 @@ function cell(item: Item | undefined, index: number, label = '') {
   b.setAttribute('aria-label', b.title);
   iconOf(item.id, b);
   if (item.quantity > 1) b.append(node('span', String(item.quantity), 'qty'));
+  if (tabOf(item) === 2 && item.slot > 0) {
+    carry(b, { t: 'item', id: item.id, name: item.name });
+    const keys = boundKeys({ t: 'item', id: item.id });
+    if (keys.length) b.append(node('kbd', keys[0], 'key'));
+  }
   const use = () => item.usable && send({ type: 'item', index });
   b.ondblclick = use;
   b.onkeydown = (e) => {
@@ -870,8 +857,8 @@ const equipSlots: [number, number, number, string][] = [
   [-16, 5, 6, 'Ring'],
   [-14, 6, 6, 'Pet'],
 ];
-let bagTab = 1;
-function itemWindow(s: Stats) {
+let bagTab = 2;
+function equipWindow(s: Stats) {
   const equip = frame('w-equip', 'Equipment');
   const doll = node('div', '', 'doll');
   const face = node('canvas', '', 'portrait');
@@ -890,7 +877,9 @@ function itemWindow(s: Stats) {
   const summary = node('footer');
   summary.append(node('b', 'Equipped'), node('output', `${worn} / ${equipSlots.length}`, 'box'));
   equip.append(doll, summary);
-
+  return equip;
+}
+function inventoryWindow(s: Stats) {
   const inv = frame('w-item', 'Inventory');
   const tabs = node('div', '', 'tabs');
   tabs.setAttribute('role', 'tablist');
@@ -898,7 +887,7 @@ function itemWindow(s: Stats) {
     const count = s.items.filter((it) => it.slot > 0 && tabOf(it) === t + 1).length;
     const tab = button('', () => {
       bagTab = t + 1;
-      bag();
+      refreshWindows('items');
     });
     tab.setAttribute('role', 'tab');
     tab.setAttribute('aria-selected', String(bagTab === t + 1));
@@ -909,6 +898,7 @@ function itemWindow(s: Stats) {
   const mine = s.items.filter((it) => it.slot > 0 && tabOf(it) === bagTab);
   const size = Math.max(24, Math.ceil(Math.max(0, ...mine.map((it) => it.slot)) / 6) * 6);
   const slots = node('div', '', 'slots');
+  slots.dataset.scroll = 'slots';
   for (let n = 1; n <= size; n++) {
     const i = s.items.findIndex((it) => it.slot === n && tabOf(it) === bagTab);
     slots.append(cell(s.items[i], i));
@@ -922,7 +912,7 @@ function itemWindow(s: Stats) {
     node('b', 'Mesos'),
   );
   inv.append(tabs, slots, info, foot);
-  content.append(equip, inv);
+  return inv;
 }
 const statKeys = ['str', 'dex', 'int', 'luk', 'maxHp', 'maxMp'] as const;
 // The character stat window: a portrait card, gauges and ability tiles. It
@@ -989,7 +979,7 @@ function statWindow(s: Stats) {
   const foot = node('footer');
   foot.append(node('b', 'Ability Point'), node('output', String(s.ap), 'box' + (s.ap ? ' lit' : '')));
   w.append(card, gauges, node('h3', 'Abilities'), tiles, foot);
-  content.append(w);
+  return w;
 }
 // Draw the player's standing look at twice the field size into a square canvas.
 function drawPortrait(canvas: HTMLCanvasElement, look: string, attempt = 0) {
@@ -1016,10 +1006,11 @@ function skillWindow(s: Stats) {
   const who = node('div');
   who.append(
     node('b', job),
-    node('small', s.skills.length ? s.skills.length + ' skills' : 'No skills yet'),
+    node('small', s.skills.length ? 'Drag a skill onto a key, or use Set key' : 'No skills yet'),
   );
   card.append(who);
   const list = node('div', '', 'well skills');
+  list.dataset.scroll = 'skills';
   if (!s.skills.length) {
     const empty = node('div', '', 'empty');
     empty.append(
@@ -1033,12 +1024,13 @@ function skillWindow(s: Stats) {
   }
   for (const k of s.skills) {
     const r = node('div', '', 'skill');
-    const bound = k.id === equippedSkill;
-    r.classList.toggle('bound', bound);
+    const binding: Binding = { t: 'skill', id: k.id };
+    const keys = k.active && k.level ? boundKeys(binding) : [];
+    r.classList.toggle('bound', keys.length > 0);
     r.classList.toggle('passive', !k.active);
     const icon = node('span', '', 'icon');
     icon.append(picture(skillIcon(k.id)));
-    if (bound) icon.append(node('kbd', 'V'));
+    if (keys.length) icon.append(node('kbd', keys[0]));
     const text = node('div', '', 'text');
     const bar = node('i', '', 'bar');
     bar.style.setProperty('--fill', (k.max ? (k.level / k.max) * 100 : 0) + '%');
@@ -1049,16 +1041,17 @@ function skillWindow(s: Stats) {
     );
     r.append(icon, text);
     if (k.active && k.level) {
-      const bind = () => {
-        equippedSkill = k.id;
-        slotSkill();
-        skills();
-      };
-      const set = button(bound ? 'On V' : 'Set V', bind, 'bind');
-      set.setAttribute('aria-label', bound ? k.name + ' is bound to V' : 'Bind ' + k.name + ' to V');
-      set.disabled = bound;
+      carry(icon, binding);
+      const waiting = pending && keyset.same(pending, binding);
+      const set = button(
+        waiting ? 'Press a key' : keys.length ? 'Key ' + keys[0] : 'Set key',
+        () => bindNext(binding, k.name),
+        'bind',
+      );
+      set.classList.toggle('waiting', !!waiting);
+      set.setAttribute('aria-label', 'Choose a key for ' + k.name);
       r.append(set);
-      r.ondblclick = bind;
+      r.ondblclick = () => send({ type: 'cast', id: k.id });
     }
     const up = button('', () => send({ type: 'learn', id: k.id }), 'up');
     up.setAttribute('aria-label', 'Raise ' + k.name);
@@ -1070,12 +1063,7 @@ function skillWindow(s: Stats) {
   const foot = node('footer');
   foot.append(node('b', 'Skill points'), node('output', String(s.sp), 'box' + (s.sp ? ' lit' : '')));
   w.append(card, list, foot);
-  content.append(w);
-}
-function slotSkill() {
-  const slot = el('quickslot').querySelector<HTMLElement>('[data-key="V"]');
-  if (!slot || !equippedSkill) return;
-  slot.querySelector('img, em')?.replaceWith(picture(skillIcon(equippedSkill)));
+  return w;
 }
 // The NPC chat box: portrait and name on the left, text and choices on the right.
 function npcWindow(d: Extract<Message, { type: 'dialogue' }>) {
@@ -1084,11 +1072,11 @@ function npcWindow(d: Extract<Message, { type: 'dialogue' }>) {
   const face = node('canvas');
   face.width = 240;
   face.height = 240;
-  const npc = field?.npcs.find((n) => n.name === d.name);
-  if (npc) drawNpc(face, npc.template);
+  const template = d.npc ?? field?.npcs.find((n) => n.name === d.name)?.template;
+  if (template) drawNpc(face, template);
   side.append(face, node('span', d.name, 'tag'));
   const text = node('div', '', 'text');
-  text.append(node('p', d.text));
+  text.append(rich(d.text));
   function reply(answer: number) {
     modal = '';
     close();
@@ -1133,6 +1121,35 @@ function npcWindow(d: Extract<Message, { type: 'dialogue' }>) {
   content.append(w);
   (right.querySelector('button') ?? text.querySelector('li button'))?.focus({ preventScroll: true });
 }
+// NPC text in the client's codes: #b blue, #r red, #d purple, #g green, #k
+// plain, #e bold, #n normal, and #i<id># or #v<id># for an item's icon.
+function rich(text: string) {
+  const p = node('p');
+  let color = '',
+    bold = false;
+  for (const part of text.split(/(#[bkrdgen]|#[iv]\d+#)/)) {
+    if (!part) continue;
+    const code = /^#([bkrdgen])$/.exec(part)?.[1];
+    if (code) {
+      if (code === 'e') bold = true;
+      else if (code === 'n') bold = false;
+      else color = code === 'k' ? '' : code;
+      continue;
+    }
+    const icon = /^#[iv](\d+)#$/.exec(part)?.[1];
+    if (icon) {
+      const span = node('span', '', 'inline-icon');
+      iconOf(Number(icon), span);
+      p.append(span);
+      continue;
+    }
+    const span = node('span', part);
+    if (color) span.className = 'c-' + color;
+    if (bold) span.classList.add('strong');
+    p.append(span);
+  }
+  return p;
+}
 // Draw an NPC's standing frame at twice its size, feet on the portrait floor.
 function drawNpc(canvas: HTMLCanvasElement, template: number, attempt = 0) {
   const frames = art.life('npc', template);
@@ -1152,26 +1169,14 @@ function setupGameUI() {
   el('sb-chatline').append(el('chat'));
   message.placeholder = 'Press Enter to chat';
   const box = el('quickslot');
-  box.replaceChildren(
-    ...quick.map((q) => {
-      const b = button('', q.run);
-      b.dataset.key = q.key;
-      b.title = `${q.label} (${q.key})`;
-      b.setAttribute('aria-label', q.label);
-      b.append(node('em', q.label), node('kbd', q.key));
-      return b;
-    }),
-  );
-  for (const q of quick) if (q.icon !== undefined) slotIcon(q.key, q.icon);
+  box.replaceChildren(...keyset.dock.map((code) => keyCap(code, 'dock')));
   el('sb-quick').onclick = () => {
     box.hidden = !box.hidden;
     el('sb-quick').setAttribute('aria-pressed', String(!box.hidden));
   };
   el('sb-menu').onclick = menu;
-  el('sb-short').onclick = help;
-  el('sb-key').onclick = help;
-  uiScale();
-  addEventListener('resize', uiScale);
+  el('sb-short').onclick = () => shortcutMenu();
+  el('sb-key').onclick = () => openWindow('keys', true);
   if (stats) statusBar(stats);
 }
 
@@ -1194,7 +1199,8 @@ function receive(msg: Message) {
       game.hidden = true;
       scene.stop();
       field = undefined;
-      equippedSkill = 0;
+      desk.closeAll();
+      pending = undefined;
       reset();
       stats = undefined;
       roster = msg;
@@ -1219,6 +1225,11 @@ function receive(msg: Message) {
       el('toast').textContent = '';
       // Entering from the roster plays the client's game-in chime.
       if (!field) sfx('Game/GameIn');
+      if (field?.self !== msg.self) {
+        keymap.load(String(msg.self));
+        keyVersion++;
+        refreshDock();
+      }
       field = msg;
       scene.open(msg);
       el('place').textContent = msg.name;
@@ -1235,17 +1246,10 @@ function receive(msg: Message) {
         dead = me.act === 'dead';
         if (dead) sfx('Game/Tombstone');
       }
-      if (me && classic && quickWeapon !== me.look) {
-        quickWeapon = me.look;
-        const weapon = me.look
-          .split('.')
-          .map(Number)
-          .find((id) => id >= 1300000 && id < 1500000);
-        if (weapon) slotIcon('X', weapon);
-      }
       if (me && el('avatar').dataset.look !== me.look) {
         drawAvatar(el<HTMLCanvasElement>('avatar'), me.style, me.look);
         el('avatar').dataset.look = me.look;
+        refreshWindows();
       }
       break;
     }
@@ -1271,21 +1275,33 @@ function receive(msg: Message) {
       log(msg.name + '  ›  ' + msg.text);
       break;
     case 'dialogue':
+      closeTrade();
       dialogue(msg);
       break;
+    case 'search':
+      found(msg);
+      break;
+    case 'settings':
+      adminState.settings = msg;
+      refreshWindows('admin');
+      break;
+    case 'ticker':
+      ticker(msg.text);
+      break;
     case 'shop':
-      panel('Shop', 'shop');
-      for (const offer of msg.offers)
-        content.append(
-          button(offer.name + ' · ' + offer.price + ' mesos', () =>
-            send({ type: 'buy', index: offer.index }),
-          ),
-        );
+      shopData = msg;
+      openTrade('shop');
+      break;
+    case 'storage':
+      vaultData = msg;
+      openTrade('storage');
       break;
   }
 }
 // Use the original client's art when the server has its archive.
 void setupLobby();
+uiScale();
+addEventListener('resize', uiScale);
 const socket = new WebSocket('ws://' + location.host + '/play');
 socket.onmessage = (e) => receive(JSON.parse(e.data));
 socket.onclose = () => {
@@ -1312,83 +1328,926 @@ function movement() {
     send({ type: 'climb', dir: climb });
   }
 }
-const controlKeys = new Set([
-  'Enter',
-  'NumpadEnter',
-  'Space',
-  'ArrowUp',
-  'ArrowDown',
-  'ArrowLeft',
-  'ArrowRight',
-]);
+
+// ---- Hotkeys -----------------------------------------------------------------
+// Every key outside movement and the system keys runs its binding: an action,
+// a window, a skill or an item. Bindings are dragged onto keys or set by
+// pressing a key after "Set key".
+let pending: Binding | undefined,
+  pendingName = '',
+  keyVersion = 0,
+  dragging = false;
+/** The key or palette entry picked in the Key setting window, waiting for its pair. */
+let keyPick: { code?: string; binding?: Binding } = {};
+const downward = () => keys.has('ArrowDown') || keys.has('KeyS');
+function run(b: Binding) {
+  switch (b.t) {
+    case 'act':
+      return action(b.k === 'jump' && downward() ? 'drop' : b.k);
+    case 'win':
+      return openWindow(b.k, true);
+    case 'skill':
+      return send({ type: 'cast', id: b.id });
+    case 'item':
+      return send({ type: 'use', id: b.id });
+  }
+}
+function boundKeys(b: Binding) {
+  return [...new Set(keymap.keysFor((x) => keyset.same(x, b)).map(keyset.label))];
+}
+function nameOf(b: Binding) {
+  switch (b.t) {
+    case 'act':
+      return keyset.actNames[b.k];
+    case 'win':
+      return keyset.winNames[b.k];
+    case 'skill':
+      return stats?.skills.find((k) => k.id === b.id)?.name ?? 'Skill';
+    case 'item':
+      return stats?.items.find((i) => i.id === b.id)?.name ?? b.name ?? 'Item ' + b.id;
+  }
+}
+function bound() {
+  keyVersion++;
+  refreshDock();
+  refreshWindows();
+}
+function bind(code: string, b: Binding | undefined) {
+  if (code in keyset.fixed)
+    return say(keyset.label(code) + ' is kept for ' + (keyset.fixed[code] || 'the game') + '.');
+  keymap.set(code, b);
+  if (b) say(nameOf(b) + ' → ' + keyset.label(code));
+  bound();
+}
+/** Wait for the next key press and bind it. */
+function bindNext(b: Binding, name: string) {
+  pending = b;
+  pendingName = name;
+  say('Press a key for ' + name + ' · Esc to cancel');
+  refreshWindows();
+}
+// Drag and drop between inventory, skills, quick slots and key caps.
+const dragType = 'application/x-razzle-binding';
+function carry(source: HTMLElement, b: Binding, from?: string) {
+  source.draggable = true;
+  source.ondragstart = (e) => {
+    dragging = true;
+    e.dataTransfer!.setData(dragType, JSON.stringify({ b, from }));
+    e.dataTransfer!.effectAllowed = from ? 'move' : 'link';
+    document.body.classList.add('binding');
+  };
+  source.ondragend = (e) => {
+    dragging = false;
+    document.body.classList.remove('binding');
+    // A binding dragged off its key and dropped nowhere is cleared.
+    if (from && e.dataTransfer!.dropEffect === 'none') bind(from, undefined);
+    else refreshWindows();
+  };
+}
+function target(cap: HTMLElement, code: string) {
+  cap.ondragover = (e) => {
+    if (!e.dataTransfer!.types.includes(dragType)) return;
+    e.preventDefault();
+    cap.classList.add('over');
+  };
+  cap.ondragleave = () => cap.classList.remove('over');
+  cap.ondrop = (e) => {
+    cap.classList.remove('over');
+    const data = e.dataTransfer!.getData(dragType);
+    if (!data) return;
+    e.preventDefault();
+    const { b, from } = JSON.parse(data) as { b: Binding; from?: string };
+    if (from === code) return;
+    if (from) {
+      // Moving a binding swaps it with whatever the key held.
+      const there = keymap.get(code);
+      if (!(from in keyset.fixed)) keymap.set(from, there);
+    }
+    bind(code, b);
+  };
+}
+const shortWin: Partial<Record<WinKey, string>> = { equip: 'Equip', keys: 'Keys' };
+/** The picture for a binding: an item or skill icon, or a short label. */
+function face(b: Binding | undefined, into: HTMLElement) {
+  if (!b) return;
+  if (b.t === 'item') {
+    iconOf(b.id, into);
+    const n =
+      stats?.items.filter((i) => i.id === b.id && i.slot > 0).reduce((t, i) => t + i.quantity, 0) ?? 0;
+    into.append(node('span', String(n), 'qty'));
+    into.classList.toggle('out', !n);
+  } else if (b.t === 'skill') into.append(picture(skillIcon(b.id)));
+  else
+    into.append(
+      node('em', b.t === 'act' ? keyset.actNames[b.k] : (shortWin[b.k] ?? keyset.winNames[b.k])),
+    );
+}
+/** A key cap: shows and runs its binding, takes drops, and drags its binding away. */
+function keyCap(code: string, where: 'dock' | 'board') {
+  const b = keymap.get(code);
+  const cap = button('', () => {
+    if (where === 'board') return pickKey(code);
+    const now = keymap.get(code);
+    if (now) run(now);
+  });
+  cap.dataset.key = code;
+  cap.className = 'cap' + (b ? '' : ' empty') + (code in keyset.fixed ? ' fixed' : '');
+  cap.classList.toggle('picked', keyPick.code === code);
+  const label = keyset.label(code);
+  cap.title = b
+    ? `${nameOf(b)} (${label})`
+    : code in keyset.fixed
+      ? `${label}: ${keyset.fixed[code]}`
+      : `${label}: empty`;
+  cap.setAttribute('aria-label', cap.title);
+  face(b, cap);
+  if (!b && code in keyset.fixed && where === 'board') cap.append(node('em', keyset.fixed[code]!));
+  cap.append(node('kbd', label));
+  if (code === 'Space') cap.classList.add('wide');
+  if (!(code in keyset.fixed)) {
+    target(cap, code);
+    if (b) carry(cap, b, code);
+    cap.oncontextmenu = (e) => {
+      e.preventDefault();
+      if (keymap.get(code)) bind(code, undefined);
+    };
+  }
+  return cap;
+}
+function refreshDock() {
+  const box = el('quickslot');
+  if (!box.childElementCount) return;
+  box.replaceChildren(...keyset.dock.map((code) => keyCap(code, 'dock')));
+}
+function pickKey(code: string) {
+  if (code in keyset.fixed) return say(keyset.label(code) + ' is kept for ' + keyset.fixed[code] + '.');
+  if (keyPick.binding) {
+    bind(code, keyPick.binding);
+    keyPick = {};
+  } else keyPick = keyPick.code === code ? {} : { code };
+  refreshWindows('keys');
+}
+function pickBinding(b: Binding) {
+  if (keyPick.code) {
+    bind(keyPick.code, b);
+    keyPick = {};
+  } else keyPick = keyPick.binding && keyset.same(keyPick.binding, b) ? {} : { binding: b };
+  refreshWindows('keys');
+}
+// The Key setting window: a keyboard of caps over a palette of everything
+// that can be bound. Drag between them, or click one and then the other.
+function keyWindow(s: Stats) {
+  const w = frame('w-keys', 'Key setting');
+  const board = node('div', '', 'board');
+  for (const row of keyset.layout) {
+    const r = node('div', '', 'row');
+    r.append(...row.map((code) => keyCap(code, 'board')));
+    board.append(r);
+  }
+  const palette = node('div', '', 'palette');
+  palette.dataset.scroll = 'palette';
+  const group = (title: string, entries: [Binding, string, (into: HTMLElement) => void][]) => {
+    if (!entries.length) return;
+    const g = node('div', '', 'group');
+    g.append(node('h3', title));
+    const list = node('div', '', 'chips');
+    for (const [b, name, draw] of entries) {
+      const chip = button('', () => pickBinding(b), 'chip');
+      chip.classList.toggle('picked', !!keyPick.binding && keyset.same(keyPick.binding, b));
+      chip.classList.toggle('used', boundKeys(b).length > 0);
+      const pic = node('span', '', 'pic');
+      draw(pic);
+      chip.append(pic, node('span', name, 'name'));
+      const keys = boundKeys(b);
+      if (keys.length) chip.append(node('kbd', keys.join(' ')));
+      chip.title = name + (keys.length ? ' · ' + keys.join(', ') : ' · not bound');
+      carry(chip, b);
+      list.append(chip);
+    }
+    g.append(list);
+    palette.append(g);
+  };
+  const label = (text: string) => (into: HTMLElement) => into.append(node('em', text));
+  group(
+    'Actions',
+    (Object.keys(keyset.actNames) as keyset.ActKey[]).map((k) => [
+      { t: 'act', k },
+      keyset.actNames[k],
+      label(keyset.actNames[k].slice(0, 2)),
+    ]),
+  );
+  group(
+    'Windows',
+    (Object.keys(keyset.winNames) as WinKey[])
+      .filter((k) => k !== 'admin' || s.admin)
+      .map((k) => [{ t: 'win', k }, keyset.winNames[k], label(keyset.winNames[k].slice(0, 2))]),
+  );
+  const seen = new Set<number>();
+  group(
+    'Items',
+    s.items
+      .filter((i) => i.slot > 0 && tabOf(i) === 2 && !seen.has(i.id) && seen.add(i.id))
+      .map((i) => [
+        { t: 'item', id: i.id, name: i.name },
+        i.name,
+        (into: HTMLElement) => iconOf(i.id, into),
+      ]),
+  );
+  group(
+    'Skills',
+    s.skills
+      .filter((k) => k.active && k.level)
+      .map((k) => [
+        { t: 'skill', id: k.id },
+        k.name,
+        (into: HTMLElement) => into.append(picture(skillIcon(k.id))),
+      ]),
+  );
+  const foot = node('footer');
+  const picked = keyPick.code
+    ? keyset.label(keyPick.code) +
+      ': ' +
+      (keymap.get(keyPick.code) ? nameOf(keymap.get(keyPick.code)!) : 'empty') +
+      ' · pick something for it'
+    : keyPick.binding
+      ? nameOf(keyPick.binding) + ' · now click a key'
+      : 'Drag onto a key, or click a key and then an entry. Right-click a key to clear it.';
+  foot.append(node('b', picked, 'hint'));
+  if (keyPick.code && keymap.get(keyPick.code))
+    foot.append(
+      clientButton(
+        'Clear',
+        () => {
+          bind(keyPick.code!, undefined);
+          keyPick = {};
+          refreshWindows('keys');
+        },
+        'blue',
+      ),
+    );
+  foot.append(
+    clientButton(
+      'Defaults',
+      () => {
+        keymap.reset();
+        keyPick = {};
+        say('Keys reset to the defaults.');
+        bound();
+      },
+      'green',
+    ),
+  );
+  w.append(board, palette, foot);
+  return w;
+}
+// ---- Shops and storage ----------------------------------------------------------
+// Both open beside the inventory: what the NPC offers or keeps on the left,
+// your own items on the right. Closing the window ends the conversation.
+type ShopMsg = Extract<Message, { type: 'shop' }>;
+type VaultMsg = Extract<Message, { type: 'storage' }>;
+let shopData: ShopMsg | undefined,
+  vaultData: VaultMsg | undefined,
+  tradeTab = 2,
+  quietClose = false;
+desk.onClose = (kind) => {
+  if ((kind === 'shop' || kind === 'storage') && !quietClose) action('cancel');
+};
+function openTrade(kind: 'shop' | 'storage') {
+  closeTrade(kind);
+  const first = !desk.has(kind);
+  signatures.set(kind, signature(kind));
+  desk.show(kind, {
+    build: () => (kind === 'shop' ? shopWindow(stats!) : storageWindow(stats!)),
+    at: [0.3, 0.2],
+  });
+  if (first) sfx('UI/DlgNotice');
+}
+/** Close shop and storage windows without ending a conversation the server already moved past. */
+function closeTrade(except = '') {
+  quietClose = true;
+  for (const k of ['shop', 'storage']) if (k !== except) desk.close(k);
+  quietClose = false;
+}
+function mesos(n: number) {
+  const b = node('span', '', 'price');
+  b.append(node('i', '', 'coin'), n.toLocaleString());
+  return b;
+}
+function qtyBox(max: number, label: string) {
+  const n = node('input');
+  n.type = 'number';
+  n.min = '1';
+  n.max = String(Math.max(1, max));
+  n.value = '1';
+  n.setAttribute('aria-label', label);
+  n.onfocus = () => n.select();
+  return n;
+}
+function tradeTabs() {
+  const tabs = node('div', '', 'tabs');
+  tabNames.slice(0, 4).forEach((name, t) => {
+    const b = button(name, () => {
+      tradeTab = t + 1;
+      refreshWindows('shop', 'storage');
+    });
+    b.setAttribute('aria-selected', String(tradeTab === t + 1));
+    tabs.append(b);
+  });
+  return tabs;
+}
+function tradeRow(id: number, name: string, note: HTMLElement | string, ...actions: HTMLElement[]) {
+  const r = node('div', '', 'trow');
+  const pic = node('span', '', 'pic');
+  iconOf(id, pic);
+  const text = node('div', '', 'text');
+  text.append(node('b', name), typeof note === 'string' ? node('small', note) : note);
+  r.append(pic, text, ...actions);
+  return r;
+}
+function mine(s: Stats) {
+  return s.items
+    .map((item, index) => ({ item, index }))
+    .filter(({ item }) => item.slot > 0 && tabOf(item) === tradeTab)
+    .sort((a, b) => a.item.slot - b.item.slot);
+}
+function shopWindow(s: Stats) {
+  const shop = shopData!;
+  const w = frame('w-trade', shop.name);
+  const cols = node('div', '', 'cols');
+  const buy = node('div', '', 'well list');
+  buy.dataset.scroll = 'buy';
+  for (const o of shop.offers) {
+    const n = qtyBox(o.stack, 'How many ' + o.name);
+    const go = clientButton('Buy', () =>
+      send({ type: 'buy', index: o.index, quantity: Number(n.value) || 1 }),
+    );
+    const note = node('small');
+    note.append(mesos(o.price), o.stack > 1 ? ' each' : '');
+    n.oninput = () => {
+      go.disabled = (Number(n.value) || 1) * o.price > s.meso;
+      go.title = ((Number(n.value) || 1) * o.price).toLocaleString() + ' mesos';
+    };
+    n.onkeydown = (e) => {
+      if (e.key === 'Enter') go.click();
+    };
+    go.disabled = o.price > s.meso;
+    buy.append(tradeRow(o.id, o.name, note, ...(o.stack > 1 ? [n] : []), go));
+  }
+  if (!shop.offers.length) buy.append(node('p', 'Nothing for sale today.', 'hint'));
+  const sell = node('div', '', 'well list');
+  sell.dataset.scroll = 'sell';
+  for (const { item, index } of mine(s)) {
+    const note = node('small');
+    if (item.price)
+      note.append(mesos(item.price), item.quantity > 1 ? ' each · × ' + item.quantity : '');
+    else note.append("Won't buy");
+    const actions: HTMLElement[] = [];
+    if (item.price) {
+      const n = qtyBox(item.quantity, 'How many ' + item.name);
+      n.value = String(item.quantity);
+      const go = clientButton(
+        'Sell',
+        () => send({ type: 'sell', index, quantity: Number(n.value) || 1 }),
+        'blue',
+      );
+      n.onkeydown = (e) => {
+        if (e.key === 'Enter') go.click();
+      };
+      if (item.quantity > 1) actions.push(n);
+      actions.push(go);
+    }
+    sell.append(tradeRow(item.id, item.name, note, ...actions));
+  }
+  if (!sell.childElementCount) sell.append(node('p', 'Nothing in this tab.', 'hint'));
+  const left = node('section');
+  left.append(node('h3', 'For sale'), buy);
+  const right = node('section');
+  right.append(node('h3', 'Your items'), tradeTabs(), sell);
+  cols.append(left, right);
+  const foot = node('footer');
+  foot.append(
+    node('i', '', 'coin'),
+    node('output', s.meso.toLocaleString(), 'box wide'),
+    node('b', 'Mesos'),
+  );
+  w.append(cols, foot);
+  return w;
+}
+function storageWindow(s: Stats) {
+  const v = vaultData!;
+  const w = frame('w-trade', v.name + ' · Storage');
+  const cols = node('div', '', 'cols');
+  const kept = node('div', '', 'well list');
+  kept.dataset.scroll = 'kept';
+  v.items.forEach((item, index) => {
+    kept.append(
+      tradeRow(
+        item.id,
+        item.name,
+        item.quantity > 1 ? '× ' + item.quantity : '',
+        clientButton('Take', () => send({ type: 'vault', op: 'take', index }), 'blue'),
+      ),
+    );
+  });
+  if (!v.items.length) kept.append(node('p', 'Your storage is empty.', 'hint'));
+  const bag = node('div', '', 'well list');
+  bag.dataset.scroll = 'bag';
+  const full = v.items.length >= v.slots;
+  for (const { item, index } of mine(s)) {
+    const n = qtyBox(item.quantity, 'How many ' + item.name);
+    n.value = String(item.quantity);
+    const go = clientButton('Store', () =>
+      send({ type: 'vault', op: 'put', index, quantity: Number(n.value) || 1 }),
+    );
+    go.disabled = full || s.meso < v.fee;
+    go.title = full ? 'Storage is full' : v.fee ? 'Costs ' + v.fee + ' mesos' : '';
+    bag.append(
+      tradeRow(
+        item.id,
+        item.name,
+        item.quantity > 1 ? '× ' + item.quantity : '',
+        ...(item.quantity > 1 ? [n] : []),
+        go,
+      ),
+    );
+  }
+  if (!bag.childElementCount) bag.append(node('p', 'Nothing in this tab.', 'hint'));
+  const left = node('section');
+  left.append(node('h3', `In storage · ${v.items.length} / ${v.slots}`), kept);
+  const right = node('section');
+  right.append(
+    node('h3', v.fee ? `Your items · ${v.fee} mesos to store` : 'Your items'),
+    tradeTabs(),
+    bag,
+  );
+  cols.append(left, right);
+  // Mesos move both ways from one box: Store from your purse, Take from storage.
+  const foot = node('footer', '', 'meso-move');
+  const amount = node('input');
+  amount.type = 'number';
+  amount.min = '1';
+  amount.placeholder = 'Mesos';
+  amount.setAttribute('aria-label', 'Mesos to move');
+  const kept$ = node('div', '', 'purse');
+  kept$.append(node('small', 'Storage'), mesos(v.meso));
+  const mine$ = node('div', '', 'purse');
+  mine$.append(node('small', 'Carrying'), mesos(s.meso));
+  foot.append(
+    kept$,
+    amount,
+    clientButton(
+      'Store',
+      () => send({ type: 'vault', op: 'meso', amount: -Math.abs(Number(amount.value) || 0) }),
+      'orange',
+    ),
+    clientButton(
+      'Take',
+      () => send({ type: 'vault', op: 'meso', amount: Math.abs(Number(amount.value) || 0) }),
+      'blue',
+    ),
+    mine$,
+  );
+  w.append(cols, foot);
+  return w;
+}
+
+// ---- Admin window -------------------------------------------------------------
+// Administrators search the game data and act on it: spawn monsters, give
+// items, warp, set job, level, stats and skills, and switch behaviours.
+type AdminTab = 'spawn' | 'items' | 'warp' | 'character' | 'behaviour' | 'server';
+type Settings = Extract<Message, { type: 'settings' }>;
+type Found = Extract<Message, { type: 'search' }>['results'][number];
+const adminState: {
+  tab: AdminTab;
+  query: Record<string, string>;
+  results: Record<string, Found[]>;
+  picked: Record<string, Found | undefined>;
+  count: number;
+  settings?: Settings;
+} = { tab: 'spawn', query: {}, results: {}, picked: {}, count: 1 };
+let adminList: HTMLElement | undefined,
+  searchTimer = 0;
+const tabKind: Partial<Record<AdminTab, 'mob' | 'item' | 'map' | 'skill'>> = {
+  spawn: 'mob',
+  items: 'item',
+  warp: 'map',
+  character: 'skill',
+};
+function admin(
+  op: Extract<Command, { type: 'admin' }>['op'],
+  rest: Omit<Extract<Command, { type: 'admin' }>, 'type' | 'op'> = {},
+) {
+  send({ type: 'admin', op, ...rest });
+}
+function search(kind: 'mob' | 'item' | 'map' | 'skill' | 'job', query: string) {
+  clearTimeout(searchTimer);
+  searchTimer = window.setTimeout(() => admin('search', { kind, query }), 120);
+}
+function found(msg: Extract<Message, { type: 'search' }>) {
+  adminState.results[msg.kind] = msg.results;
+  if (msg.kind === 'job') return refreshWindows('admin');
+  const picked = adminState.picked[msg.kind];
+  if (picked && !msg.results.some((r) => r.id === picked.id)) adminState.picked[msg.kind] = undefined;
+  if (adminList?.isConnected && adminList.dataset.kind === msg.kind) {
+    fillResults(adminList, msg.kind);
+    refreshAction();
+  }
+}
+function fillResults(list: HTMLElement, kind: string) {
+  const rows = adminState.results[kind] ?? [];
+  const picked = adminState.picked[kind];
+  list.replaceChildren(
+    ...rows.map((r) => {
+      const b = button('', () => {
+        adminState.picked[kind] = r;
+        for (const o of list.children) o.classList.toggle('picked', o === b);
+        refreshAction();
+      });
+      b.className = 'result' + (picked?.id === r.id ? ' picked' : '');
+      const pic = node('span', '', 'pic');
+      if (kind === 'item') iconOf(r.id, pic);
+      if (kind === 'mob')
+        void art.ready<Record<string, art.Sprite[]>>(`/wz/mob/${r.id}.json`).then((a) => {
+          const f = a && (a.stand ?? a.fly ?? a.move ?? Object.values(a)[0]);
+          if (f?.[0]) pic.prepend(picture(f[0].src));
+        });
+      if (kind === 'skill') pic.append(picture(skillIcon(r.id)));
+      b.append(pic, node('b', r.name), node('small', [r.note, '#' + r.id].filter(Boolean).join(' · ')));
+      b.ondblclick = () => primary();
+      return b;
+    }),
+  );
+  if (!rows.length)
+    list.append(node('p', adminState.query[kind] ? 'No matches.' : 'Type to search.', 'hint'));
+}
+let refreshAction = () => {};
+let primary = () => {};
+function adminWindow(s: Stats) {
+  const w = frame('w-admin', 'Admin');
+  const flags = s.admin!;
+  const tabs = node('div', '', 'tabs');
+  const names: [AdminTab, string][] = [
+    ['spawn', 'Spawn'],
+    ['items', 'Items'],
+    ['warp', 'Warp'],
+    ['character', 'Character'],
+    ['behaviour', 'Behaviour'],
+    ['server', 'Server'],
+  ];
+  for (const [t, name] of names) {
+    const b = button(name, () => {
+      adminState.tab = t;
+      refreshWindows('admin');
+    });
+    b.setAttribute('aria-selected', String(adminState.tab === t));
+    tabs.append(b);
+  }
+  const body = node('div', '', 'well body');
+  body.dataset.scroll = 'admin-body';
+  const tab = adminState.tab,
+    kind = tabKind[tab];
+  const number = (value: number, min: number, max: number, label: string) => {
+    const n = node('input');
+    n.type = 'number';
+    n.min = String(min);
+    n.max = String(max);
+    n.value = String(value);
+    n.setAttribute('aria-label', label);
+    return n;
+  };
+  const row = (...children: (HTMLElement | string)[]) => {
+    const r = node('div', '', 'line');
+    r.append(...children);
+    return r;
+  };
+  if (kind && tab !== 'character') {
+    const q = node('input');
+    q.type = 'search';
+    q.placeholder = {
+      mob: 'Search monsters by name or id',
+      item: 'Search items by name or id',
+      map: 'Search maps by name or id',
+      skill: '',
+    }[kind];
+    q.value = adminState.query[kind] ?? '';
+    q.oninput = () => {
+      adminState.query[kind] = q.value;
+      search(kind, q.value);
+    };
+    q.onkeydown = (e) => {
+      if (e.key === 'Enter') primary();
+    };
+    const list = node('div', '', 'results');
+    list.dataset.kind = kind;
+    list.dataset.scroll = 'results-' + kind;
+    adminList = list;
+    fillResults(list, kind);
+    if (!adminState.results[kind]) search(kind, q.value);
+    body.append(q, list);
+    const act = node('div', '', 'line act');
+    const count = number(adminState.count, 1, tab === 'spawn' ? 30 : 1000, 'Count');
+    count.onchange = () => (adminState.count = Math.max(1, Number(count.value) || 1));
+    const go = clientButton(tab === 'spawn' ? 'Spawn' : tab === 'items' ? 'Give' : 'Warp', () =>
+      primary(),
+    );
+    refreshAction = () => {
+      const p = adminState.picked[kind] ?? adminState.results[kind]?.[0];
+      go.disabled = !p;
+      go.textContent =
+        (tab === 'spawn' ? 'Spawn ' : tab === 'items' ? 'Give ' : 'Go to ') + (p?.name ?? '');
+      go.title = p ? p.name + ' #' + p.id : 'Search for something first';
+    };
+    primary = () => {
+      const p = adminState.picked[kind] ?? adminState.results[kind]?.[0];
+      if (!p) return;
+      const n = Math.max(1, Number(count.value) || 1);
+      if (tab === 'spawn') admin('spawn', { id: p.id, value: n });
+      else if (tab === 'items') admin('item', { id: p.id, value: n });
+      else admin('warp', { id: p.id });
+    };
+    refreshAction();
+    if (tab !== 'warp') act.append(node('span', '×', 'times'), count);
+    act.append(go);
+    if (tab === 'spawn') act.append(clientButton('Defeat all here', () => admin('clearMobs'), 'blue'));
+    body.append(act);
+    if (tab === 'items') {
+      const meso = number(10000, -2147483648, 2147483647, 'Mesos');
+      body.append(
+        row(
+          node('b', 'Mesos'),
+          meso,
+          clientButton('Add', () => admin('meso', { value: Number(meso.value) || 0 }), 'blue'),
+        ),
+      );
+    }
+  } else if (tab === 'character') {
+    const jobsFound = adminState.results.job;
+    if (!jobsFound) search('job', '');
+    const job = node('select');
+    job.setAttribute('aria-label', 'Job');
+    for (const j of jobsFound ?? [{ id: s.job, name: jobs[s.job] ?? 'Job ' + s.job }])
+      job.add(new Option(j.name + (j.note ? ' · ' + j.note : ''), String(j.id), false, j.id === s.job));
+    job.onchange = () => admin('job', { id: Number(job.value) });
+    const level = number(s.level, 1, 200, 'Level');
+    level.onchange = () => admin('level', { value: Number(level.value) || 1 });
+    body.append(row(node('b', 'Job'), job), row(node('b', 'Level'), level));
+    const grid = node('div', '', 'stats');
+    for (const [key, name] of [
+      ['str', 'STR'],
+      ['dex', 'DEX'],
+      ['int', 'INT'],
+      ['luk', 'LUK'],
+      ['maxHp', 'Max HP'],
+      ['maxMp', 'Max MP'],
+      ['ap', 'AP'],
+      ['sp', 'SP'],
+      ['fame', 'Fame'],
+    ] as const) {
+      const n = number(s[key], key === 'fame' ? -30000 : 0, key.startsWith('max') ? 30000 : 32767, name);
+      n.onchange = () => admin('stat', { key, value: Number(n.value) || 0 });
+      const cell = node('label');
+      cell.append(node('span', name), n);
+      grid.append(cell);
+    }
+    body.append(grid);
+    body.append(
+      row(
+        clientButton('Heal', () => admin('heal'), 'green'),
+        clientButton('Master all skills', () => admin('maxSkills')),
+      ),
+    );
+    // Skills for the current job, with a level box each.
+    const list = node('div', '', 'results skills');
+    list.dataset.scroll = 'admin-skills';
+    for (const k of s.skills) {
+      const r = node('div', '', 'result');
+      const pic = node('span', '', 'pic');
+      pic.append(picture(skillIcon(k.id)));
+      const lv = number(k.level, 0, k.max, k.name + ' level');
+      lv.onchange = () => admin('skill', { id: k.id, value: Number(lv.value) || 0 });
+      r.append(pic, node('b', k.name), node('small', 'max ' + k.max), lv);
+      list.append(r);
+    }
+    if (!s.skills.length) list.append(node('p', 'This job has no skills.', 'hint'));
+    body.append(node('h3', 'Skills'), list);
+  } else if (tab === 'server') body.append(...serverTab());
+  else {
+    for (const [key, name, about] of [
+      ['autoLoot', 'Auto-loot', 'Pick up drops within reach as they land.'],
+      ['godMode', 'God mode', 'Monsters cannot hurt you.'],
+      ['oneHit', 'One-hit kills', 'Every hit defeats its monster.'],
+    ] as const) {
+      const t = node('label', '', 'toggle');
+      const box = node('input');
+      box.type = 'checkbox';
+      box.checked = flags[key];
+      box.onchange = () => admin('flag', { key, on: box.checked });
+      const text = node('span');
+      text.append(node('b', name), node('small', about));
+      t.append(box, text);
+      body.append(t);
+    }
+  }
+  w.append(tabs, body);
+  return w;
+}
+
+// The Server tab: live world rates, the ticker and server rules.
+type SettingKey = keyof Settings['values'];
+function setting(key: SettingKey, value: number | string | boolean) {
+  send({ type: 'server', key, value });
+}
+function serverTab(): HTMLElement[] {
+  const st = adminState.settings;
+  if (!st) {
+    send({ type: 'server' });
+    return [node('p', 'Loading settings…', 'hint')];
+  }
+  const v = st.values;
+  const head = node('div', '', 'srv-head');
+  head.append(
+    node('b', st.name),
+    node(
+      'small',
+      st.saved
+        ? 'Changes apply at once and are saved to the settings file.'
+        : 'Changes apply at once until the server restarts.',
+    ),
+  );
+  const rates = node('div', '', 'rates');
+  for (const [key, name] of [
+    ['ExperienceRate', 'EXP'],
+    ['MesoRate', 'Mesos'],
+    ['DropRate', 'Drops'],
+  ] as const) {
+    const r = node('div', '', 'rate');
+    const n = node('input');
+    n.type = 'number';
+    n.min = '0';
+    n.max = '1000';
+    n.step = '0.1';
+    n.value = String(v[key]);
+    n.setAttribute('aria-label', name + ' rate');
+    n.onchange = () => {
+      const x = Number(n.value);
+      if (n.value !== '' && Number.isFinite(x)) setting(key, x);
+    };
+    const field = node('label', '', 'val');
+    field.append(n, node('span', '×'));
+    const presets = node('div', '', 'presets');
+    for (const x of [1, 2, 5, 10, 50]) {
+      const b = button(x + '×', () => setting(key, x), 'chip');
+      b.classList.toggle('on', v[key] === x);
+      presets.append(b);
+    }
+    r.append(node('b', name), field, presets);
+    rates.append(r);
+  }
+  const all = node('div', '', 'line');
+  all.append(node('span', 'All rates', 'hint'));
+  for (const x of [1, 2, 5, 10])
+    all.append(
+      clientButton(
+        x + '×',
+        () => {
+          for (const k of ['ExperienceRate', 'MesoRate', 'DropRate'] as const) setting(k, x);
+        },
+        'blue',
+      ),
+    );
+  const ticker = node('input');
+  ticker.type = 'text';
+  ticker.maxLength = 200;
+  ticker.placeholder = 'Scrolling message for everyone in ' + st.name;
+  ticker.value = String(v.TickerMessage);
+  ticker.setAttribute('aria-label', 'Ticker message');
+  ticker.onkeydown = (e) => {
+    if (e.key === 'Enter') setting('TickerMessage', ticker.value);
+  };
+  const tick = node('div', '', 'line');
+  tick.append(
+    ticker,
+    clientButton('Set', () => setting('TickerMessage', ticker.value)),
+    clientButton('Clear', () => setting('TickerMessage', ''), 'blue'),
+  );
+  const rules: HTMLElement[] = [];
+  for (const [key, name, about] of [
+    ['EnableCharacterCreation', 'Character creation', 'Players in this world can make new characters.'],
+    ['EnableAutoRegister', 'Auto-registration', 'Signing in with a new name creates the account.'],
+    ['EnableMultiLeveling', 'Multi-levelling', 'A big EXP gain can raise several levels at once.'],
+    ['RequireJobTrials', 'Job trials', 'Job advancements need the instructor’s trial first.'],
+  ] as const) {
+    const t = node('label', '', 'toggle');
+    const box = node('input');
+    box.type = 'checkbox';
+    box.checked = v[key] === true;
+    box.onchange = () => setting(key, box.checked);
+    const text = node('span');
+    text.append(node('b', name), node('small', about));
+    t.append(box, text);
+    rules.push(t);
+  }
+  return [
+    head,
+    node('h3', 'Rates'),
+    rates,
+    all,
+    node('h3', 'Ticker'),
+    tick,
+    node('h3', 'Rules'),
+    ...rules,
+  ];
+}
+// The world's scrolling ticker across the top of the screen.
+function ticker(text: string) {
+  const bar = el('ticker');
+  bar.hidden = !text;
+  const span = bar.querySelector('span')!;
+  span.textContent = text;
+  span.style.animationDuration = Math.max(12, text.length * 0.28) + 's';
+}
+
+// The shortcut menu above the status bar lists every window with its key.
+function shortcutMenu() {
+  const pop = el('sb-pop');
+  if (pop.matches(':popover-open')) return pop.hidePopover();
+  pop.replaceChildren(
+    ...(Object.keys(keyset.winNames) as WinKey[])
+      .filter((k) => k !== 'admin' || stats?.admin)
+      .map((k) => {
+        const b = button('', () => {
+          pop.hidePopover();
+          openWindow(k);
+        });
+        b.append(node('span', keyset.winNames[k]));
+        const keys = boundKeys({ t: 'win', k });
+        if (keys.length) b.append(node('kbd', keys[0]));
+        return b;
+      }),
+  );
+  if (desk.kinds().length) {
+    const all = button('Close all windows', () => {
+      pop.hidePopover();
+      desk.closeAll();
+    });
+    all.classList.add('quiet');
+    pop.append(all);
+  }
+  pop.showPopover();
+  const r = el('sb-short').getBoundingClientRect();
+  pop.style.left = Math.max(8, r.right - pop.offsetWidth) + 'px';
+  pop.style.top = r.top - pop.offsetHeight - 8 + 'px';
+}
+
 function keyDown(e: KeyboardEvent) {
-  if (!field || e.altKey || e.metaKey) return;
+  if (!field || e.metaKey) return;
+  // After "Set key", the next key press takes the binding.
+  if (pending) {
+    e.preventDefault();
+    const b = pending;
+    pending = undefined;
+    if (e.code !== 'Escape') bind(e.code, b);
+    else say('Cancelled binding ' + pendingName + '.');
+    refreshWindows();
+    return;
+  }
   if (document.activeElement === message) {
     if (e.key === 'Escape') message.blur();
     return;
   }
   // Modal panels such as NPC chat and the menu handle their own keys.
-  if (dialog.open && !isFloating()) return;
-  if (e.code === 'Tab') return;
-  // After tabbing into a floating window, its focused control takes Enter,
-  // Space and the arrows, and Escape returns the keys to the game.
-  const target = e.target as HTMLElement;
-  if (
-    isFloating() &&
-    dialog.contains(target) &&
-    target !== dialog &&
-    (controlKeys.has(e.code) || target.tagName === 'INPUT')
-  ) {
-    if (e.code === 'Escape') close();
+  if (dialog.open) return;
+  const target = e.target instanceof HTMLElement ? e.target : document.body;
+  // Typing in a window's field, such as the admin search, stays in the field.
+  if (target.closest('input, select, textarea')) {
+    if (e.code === 'Escape') target.blur();
     return;
   }
+  if (e.code === 'Tab' || e.altKey) return;
+  // A control reached with Tab takes Enter and Space; Escape returns to the game.
+  if (target.closest('.fw') && target.tagName === 'BUTTON' && (e.code === 'Enter' || e.code === 'Space'))
+    return;
   e.preventDefault();
   if (e.repeat) return;
   keys.add(e.code);
   movement();
   switch (e.code) {
     case 'Enter':
+    case 'NumpadEnter':
       reset();
       message.focus();
-      break;
-    case 'KeyI':
-      toggleWindow('bag', bag);
-      break;
-    case 'KeyK':
-      toggleWindow('skills', skills);
-      break;
-    case 'KeyV':
-      cast();
-      break;
-    case 'KeyC':
-      toggleWindow('stats', attributes);
-      break;
+      return;
     case 'Escape':
-      if (isFloating()) close();
-      else menu();
-      break;
-    case 'Space':
-      action(keys.has('ArrowDown') || keys.has('KeyS') ? 'drop' : 'jump');
-      break;
-    case 'KeyE':
-      action('talk');
-      break;
+      if (target.closest('.fw')) target.blur();
+      else if (!desk.closeTop()) menu();
+      return;
     case 'KeyW':
     case 'ArrowUp':
       action('portal');
-      break;
-    case 'KeyX':
-    case 'ControlLeft':
-    case 'ControlRight':
-      action('attack');
-      break;
-    case 'KeyH':
-      action('potion');
-      break;
-    case 'KeyZ':
-      action('loot');
-      break;
+      return;
   }
+  const b = keymap.get(e.code);
+  if (b) run(b);
 }
 window.addEventListener('keydown', keyDown);
 window.addEventListener('keyup', (e) => {
@@ -1396,9 +2255,16 @@ window.addEventListener('keyup', (e) => {
   movement();
 });
 window.addEventListener('blur', reset);
+// Held attack, pick-up and skill keys repeat, as in the client.
+let repeatTick = 0;
 setInterval(() => {
-  if (keys.has('KeyX') || keys.has('ControlLeft') || keys.has('ControlRight')) action('attack');
-  if (keys.has('KeyZ')) action('loot');
+  repeatTick++;
+  for (const code of keys) {
+    const b = keymap.get(code);
+    if (!b) continue;
+    if (b.t === 'act' && (b.k === 'attack' || b.k === 'loot')) action(b.k);
+    else if (b.t === 'skill' && repeatTick % 2 === 0) run(b);
+  }
 }, 190);
 el('chat').onsubmit = (e) => {
   e.preventDefault();
@@ -1413,18 +2279,17 @@ el('world').addEventListener('pointerup', (e) => {
 });
 
 el('close').onclick = close;
-// A click inside a floating window hands the keys back to the game, so Space
-// jumps instead of pressing the button again.
-dialog.addEventListener('pointerup', () => {
-  if (isFloating())
-    queueMicrotask(() => {
-      const a = document.activeElement as HTMLElement | null;
-      if (a && dialog.contains(a) && a.tagName !== 'INPUT') a.blur();
-    });
-});
+// Clicking a window's button hands the keys back to the game, so Space jumps
+// instead of pressing the button again.
+el('desk').addEventListener('pointerup', () =>
+  queueMicrotask(() => {
+    const a = document.activeElement as HTMLElement | null;
+    if (a && el('desk').contains(a) && !a.closest('input, select')) a.blur();
+  }),
+);
 // In modal panels the arrows move between buttons, and 1 to 9 pick an NPC's options.
 dialog.addEventListener('keydown', (e) => {
-  if (isFloating() || (e.target as HTMLElement).tagName === 'INPUT') return;
+  if ((e.target as HTMLElement).tagName === 'INPUT') return;
   const n = /^(Digit|Numpad)([1-9])$/.exec(e.code);
   if (n) {
     const choice = content.querySelectorAll<HTMLButtonElement>('.choices button, #content > button')[

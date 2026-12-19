@@ -192,6 +192,8 @@ export function damageMob(p: Player, mob: Mob, total: number) {
   if (total <= 0 || !p.field.mobs.has(mob.oid)) return;
   mob.damage.set(p.c.id, (mob.damage.get(p.c.id) ?? 0) + Math.min(mob.hp, total));
   mob.hp -= total;
+  mob.hitAt = p.channel.now();
+  mob.hitBy = p.c.id;
   if (mob.hp <= 0) defeat(p, mob);
 }
 export function takeDamage(p: Player, r: Reader) {

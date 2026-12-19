@@ -2853,3 +2853,966 @@ kbd {
   min-height: 32px;
   min-width: 96px;
 }
+
+/* ---- Desk: floating game windows ------------------------------------------ */
+#desk {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  pointer-events: none;
+}
+.fw {
+  position: absolute;
+  pointer-events: auto;
+  color: #1d2433;
+  text-align: left;
+  font:
+    800 13px/1.3 Nunito,
+    system-ui,
+    sans-serif;
+}
+.fw > .w {
+  zoom: var(--ui, 1);
+  --navy: #22304a;
+  --frame: #c5d2e2;
+  --frame-dark: #93a7c0;
+  --line: #8ea4be;
+  --strip: linear-gradient(#b7c7da, #91a6bf);
+  transition: box-shadow 0.15s;
+}
+.fw:not(.top) > .w {
+  box-shadow:
+    inset 0 0 0 1px #ffffffa0,
+    0 6px 16px #0a142940,
+    0 2px 0 #1a2438;
+}
+.fw > .w > header {
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+.fw.dragging > .w > header {
+  cursor: grabbing;
+}
+.fw.dragging {
+  opacity: 0.92;
+}
+.fw .x,
+.fw .x:hover,
+.fw .x:active {
+  position: absolute;
+  right: 4px;
+  top: 2px;
+  width: 22px;
+  height: 21px;
+  padding: 0;
+  border: 1px solid #36507a;
+  border-radius: 6px;
+  background: linear-gradient(#a9c2e4, #6186bb);
+  box-shadow: inset 0 1px #e1ebf8;
+  color: #fff;
+  font:
+    900 15px/18px Nunito,
+    system-ui,
+    sans-serif;
+  text-shadow: 0 1px #23395c;
+  transform: none;
+  cursor: pointer;
+}
+.fw .x:hover {
+  border-color: #8f2a1a;
+  background: linear-gradient(#ffb0a0, #e0523b);
+}
+.fw button:focus-visible,
+.fw input:focus-visible,
+.fw select:focus-visible {
+  outline: 3px solid #ffcf6b;
+  outline-offset: 1px;
+}
+.fw input,
+.fw select {
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid #8ea4be;
+  border-radius: 7px;
+  background: #fff;
+  color: #1d2433;
+  font:
+    800 13px Nunito,
+    system-ui,
+    sans-serif;
+}
+.fw .hint {
+  color: #6a7690;
+  font-weight: 700;
+}
+.w .bind.waiting {
+  border-color: #a4480a !important;
+  background: linear-gradient(#ffb357, #f0811c) !important;
+  animation: waiting 0.9s ease-in-out infinite alternate;
+}
+@keyframes waiting {
+  to {
+    filter: brightness(1.15);
+  }
+}
+/* A key badge on an inventory slot bound to a key. */
+.slot kbd.key {
+  position: absolute;
+  left: 2px;
+  top: 2px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: #22304ad0;
+  color: #ffe9a6;
+  font:
+    900 9px/13px Nunito,
+    system-ui,
+    sans-serif;
+}
+.w-item .info .bind {
+  margin-left: auto;
+}
+.w-skill .icon[draggable='true'],
+.slot[draggable='true'] {
+  cursor: grab;
+}
+
+/* Key caps: the quick slot and the Key setting keyboard share them. */
+.cap {
+  position: relative;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+.cap img {
+  max-width: 82%;
+  max-height: 82%;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+.cap em {
+  font-style: normal;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+.cap .qty {
+  position: absolute;
+  right: 2px;
+  bottom: 0;
+  color: #fff;
+  font:
+    900 9px/1 Nunito,
+    system-ui,
+    sans-serif;
+  text-shadow:
+    0 0 2px #000,
+    0 1px 1px #000;
+  pointer-events: none;
+}
+.cap.out img {
+  filter: grayscale(1) opacity(0.45);
+}
+.cap.over {
+  outline: 3px solid #ffc53d !important;
+  outline-offset: -2px;
+  filter: brightness(1.1);
+}
+body.binding .cap:not(.fixed) {
+  box-shadow:
+    inset 0 -2px #b9c0ca,
+    0 0 0 2px #ffc53d80 !important;
+}
+#quickslot .cap.empty kbd {
+  opacity: 0.7;
+}
+
+/* Key setting: a keyboard over a palette of actions, windows, items and skills. */
+.w.w-keys {
+  width: 640px;
+  padding-bottom: 0;
+}
+.w-keys .board {
+  display: grid;
+  gap: 5px;
+  margin: 0 -2px 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: linear-gradient(#e9eef5, #dde4ee);
+}
+.w-keys .board .row {
+  display: flex;
+  justify-content: center;
+  gap: 5px;
+}
+.w-keys .board .row:nth-child(2) {
+  padding-left: 18px;
+}
+.w-keys .board .row:nth-child(3) {
+  padding-left: 30px;
+}
+.w-keys .cap,
+.w-keys .cap:hover,
+.w-keys .cap:active {
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid #9aa7ba;
+  border-bottom-width: 3px;
+  border-radius: 7px;
+  background: linear-gradient(#ffffff, #eef2f7);
+  box-shadow: none;
+  color: #22304a;
+  font:
+    900 9px/1 Nunito,
+    system-ui,
+    sans-serif;
+  text-shadow: none;
+  transform: none;
+  cursor: pointer;
+}
+.w-keys .cap.wide {
+  width: 220px;
+}
+.w-keys .cap[data-key^='Shift'],
+.w-keys .cap[data-key^='Control'] {
+  width: 64px;
+}
+.w-keys .cap:hover {
+  border-color: #f0a24a;
+}
+.w-keys .cap.fixed {
+  border-color: #c9d2de;
+  background: #e3e8ef;
+  color: #8d9bb3;
+  cursor: default;
+}
+.w-keys .cap.picked {
+  border-color: #a4480a;
+  background: linear-gradient(#fff3df, #ffd9a0);
+}
+.w-keys .cap kbd {
+  position: absolute;
+  left: 3px;
+  top: 2px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #59647a;
+  font:
+    900 9px/1 Nunito,
+    system-ui,
+    sans-serif;
+}
+.w-keys .cap em {
+  max-width: 100%;
+  padding: 10px 2px 0;
+  overflow: hidden;
+  font-size: 8px;
+  line-height: 1.1;
+}
+.w-keys .cap:not(.empty):not(.fixed) {
+  background: linear-gradient(#fffaf0, #ffefcf);
+}
+.w-keys .palette {
+  display: grid;
+  gap: 8px;
+  max-height: 210px;
+  overflow-y: auto;
+  margin: 0 -2px 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #fbfbfc;
+}
+.w-keys .group h3 {
+  margin: 0 0 5px;
+  color: #59647a;
+  font:
+    900 11px/1 Nunito,
+    system-ui,
+    sans-serif;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.w-keys .chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.w-keys .chip,
+.w-keys .chip:hover,
+.w-keys .chip:active {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 2px 8px 2px 3px;
+  border: 1px solid #d3dae5;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: none;
+  color: #1d2433;
+  font:
+    800 12px/1 Nunito,
+    system-ui,
+    sans-serif;
+  text-shadow: none;
+  text-transform: none;
+  letter-spacing: 0;
+  transform: none;
+  cursor: grab;
+}
+.w-keys .chip:hover {
+  border-color: #ffb357;
+}
+.w-keys .chip.picked {
+  border-color: #a4480a;
+  background: #fff3df;
+}
+.w-keys .chip .pic {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  background: #eef2f7;
+}
+.w-keys .chip .pic img {
+  max-width: 22px;
+  max-height: 22px;
+  image-rendering: pixelated;
+}
+.w-keys .chip .pic em {
+  color: #22304a;
+  font:
+    900 9px/1 Nunito,
+    system-ui,
+    sans-serif;
+  font-style: normal;
+  text-transform: uppercase;
+}
+.w-keys .chip kbd {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #22304a;
+  color: #ffe9a6;
+  font:
+    900 10px/1.2 Nunito,
+    system-ui,
+    sans-serif;
+}
+.w-keys > footer {
+  gap: 8px;
+}
+.w-keys > footer b.hint {
+  font-size: 11px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.w-keys > footer .cb {
+  min-height: 26px;
+}
+
+/* Shortcut menu above the status bar. */
+#sb-pop {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 6px;
+  border: 1px solid #0b0d11;
+  border-radius: 10px;
+  background: linear-gradient(#454b56f5, #1f2228f5);
+  box-shadow: 0 8px 24px #0008;
+  zoom: var(--ui, 1);
+}
+#sb-pop:popover-open {
+  display: grid;
+  gap: 3px;
+  min-width: 170px;
+}
+#sb-pop button,
+#sb-pop button:hover,
+#sb-pop button:active {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  min-height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: #fff;
+  font:
+    800 13px/1 Nunito,
+    system-ui,
+    sans-serif;
+  text-shadow: none;
+  transform: none;
+}
+#sb-pop button:hover,
+#sb-pop button:focus-visible {
+  background: #ffffff1f;
+  outline: 0;
+}
+#sb-pop kbd {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #ffffff26;
+  color: #ffe9a6;
+  font:
+    900 10px/1.2 Nunito,
+    system-ui,
+    sans-serif;
+}
+
+/* Admin: tabs over a search, results and actions, or the character editor. */
+.w.w-admin {
+  width: 400px;
+  padding-bottom: 10px;
+}
+.w-admin .tabs {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.w-admin .tabs button,
+.w-admin .tabs button:hover,
+.w-admin .tabs button:active {
+  min-height: 28px;
+  padding: 0 4px;
+  border: 1px solid #7088ab;
+  border-radius: 7px;
+  background: linear-gradient(#fff, #e6ecf4);
+  box-shadow: none;
+  color: #22304a;
+  font:
+    900 11px/1 Nunito,
+    system-ui,
+    sans-serif;
+  text-shadow: none;
+  transform: none;
+}
+.w-admin .tabs [aria-selected='true'] {
+  border-color: #a4480a;
+  background: linear-gradient(#ffb357, #f0811c);
+  color: #fff;
+  text-shadow: 0 1px #8a3c06;
+}
+.w-admin .body {
+  display: grid;
+  gap: 8px;
+  margin: 0 -2px;
+}
+.w-admin .body > input[type='search'] {
+  width: 100%;
+  height: 34px;
+  font-size: 14px;
+}
+.w-admin .results {
+  display: grid;
+  align-content: start;
+  gap: 3px;
+  height: 220px;
+  overflow-y: auto;
+  padding: 3px;
+  border: 1px solid #d3dae5;
+  border-radius: 8px;
+  background: #fff;
+}
+.w-admin .results.skills {
+  height: 170px;
+}
+.w-admin .result,
+.w-admin .result:hover,
+.w-admin .result:active {
+  display: grid;
+  grid-template-columns: 30px 1fr auto auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 2px 8px 2px 3px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  box-shadow: none;
+  color: #1d2433;
+  font:
+    800 13px/1.2 Nunito,
+    system-ui,
+    sans-serif;
+  text-align: left;
+  text-shadow: none;
+  text-transform: none;
+  letter-spacing: 0;
+  transform: none;
+}
+.w-admin .result:hover {
+  background: #f3f6fa;
+}
+.w-admin .result.picked {
+  border-color: #f0a24a;
+  background: #fff3df;
+}
+.w-admin .result .pic {
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+}
+.w-admin .result .pic img {
+  max-width: 28px;
+  max-height: 28px;
+  image-rendering: pixelated;
+}
+.w-admin .result b {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.w-admin .result small {
+  color: #6a7690;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.w-admin .result input {
+  width: 62px;
+}
+.w-admin .results p {
+  margin: 12px;
+  text-align: center;
+}
+.w-admin .line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.w-admin .line > b {
+  width: 56px;
+}
+.w-admin .line select,
+.w-admin .line input {
+  flex: 1;
+}
+.w-admin .line.act input {
+  flex: 0 0 74px;
+}
+.w-admin .line.act .cb:first-of-type {
+  flex: 1;
+}
+.w-admin .times {
+  color: #6a7690;
+}
+.w-admin .cb {
+  min-height: 32px;
+}
+.w-admin .stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.w-admin .stats label {
+  display: grid;
+  gap: 2px;
+}
+.w-admin .stats label span {
+  color: #3d8d1a;
+  font:
+    900 11px/1 Nunito,
+    system-ui,
+    sans-serif;
+  text-transform: uppercase;
+}
+.w-admin .stats input {
+  width: 100%;
+}
+.w-admin h3 {
+  margin: 4px 0 0;
+  color: #59647a;
+  font:
+    900 11px/1 Nunito,
+    system-ui,
+    sans-serif;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.w-admin .toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid #d3dae5;
+  border-radius: 9px;
+  background: #fff;
+  cursor: pointer;
+}
+.w-admin .toggle input {
+  width: 20px;
+  height: 20px;
+  accent-color: #f0811c;
+}
+.w-admin .toggle span {
+  display: grid;
+}
+.w-admin .toggle small {
+  color: #6a7690;
+  font-weight: 700;
+}
+
+/* NPC text colours, after the client's codes. */
+.c-b {
+  color: #1b47c4;
+}
+.c-r {
+  color: #c62828;
+}
+.c-d {
+  color: #7b2fb5;
+}
+.c-g {
+  color: #2e7d32;
+}
+.strong {
+  font-weight: 900;
+}
+.inline-icon img {
+  vertical-align: middle;
+  image-rendering: pixelated;
+}
+#sb-pop button.quiet {
+  margin-top: 3px;
+  border-top: 1px solid #ffffff1f;
+  border-radius: 0 0 6px 6px;
+  color: #ffb8a8;
+}
+.w-keys .cap kbd {
+  box-shadow: none;
+  text-shadow: none;
+  min-width: 0;
+}
+.w-keys > footer b.hint {
+  color: #22304a;
+  text-shadow: none;
+  font-weight: 800;
+}
+.w-admin .result .pic img {
+  max-width: 30px;
+  max-height: 30px;
+  object-fit: contain;
+}
+.w-admin .line.act .cb:first-of-type {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+/* The legacy HUD positions every label over its meter; windows use plain labels. */
+.fw label {
+  position: static;
+  inset: auto;
+  font-size: inherit;
+  text-shadow: none;
+}
+
+/* Shops and storage: the NPC's side on the left, yours on the right. */
+.w.w-trade {
+  width: 720px;
+  padding-bottom: 0;
+}
+.w-trade .cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin: 0 -2px 8px;
+}
+.w-trade h3 {
+  margin: 2px 2px 6px;
+  color: #59647a;
+  font:
+    900 11px/1 Nunito,
+    system-ui,
+    sans-serif;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.w-trade .tabs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.w-trade .tabs button,
+.w-trade .tabs button:hover,
+.w-trade .tabs button:active {
+  min-height: 26px;
+  padding: 0;
+  border: 1px solid #7088ab;
+  border-radius: 7px;
+  background: linear-gradient(#fff, #e6ecf4);
+  box-shadow: none;
+  color: #22304a;
+  font:
+    900 11px/1 Nunito,
+    system-ui,
+    sans-serif;
+  text-shadow: none;
+  transform: none;
+}
+.w-trade .tabs [aria-selected='true'] {
+  border-color: #a4480a;
+  background: linear-gradient(#ffb357, #f0811c);
+  color: #fff;
+  text-shadow: 0 1px #8a3c06;
+}
+.w-trade .list {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  height: 330px;
+  overflow-y: auto;
+  padding: 5px;
+}
+.w-trade section:first-child .list {
+  height: 362px;
+}
+.w-trade .trow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 3px 6px 3px 3px;
+  border: 1px solid #e0e5ec;
+  border-radius: 9px;
+  background: #fff;
+}
+.w-trade .trow:hover {
+  border-color: #ffc98a;
+}
+.w-trade .pic {
+  flex: 0 0 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: #eef2f7;
+}
+.w-trade .pic img {
+  max-width: 34px;
+  max-height: 34px;
+  image-rendering: pixelated;
+}
+.w-trade .text {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+}
+.w-trade .text b {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.w-trade .text small {
+  color: #6a7690;
+  font-weight: 700;
+}
+.w-trade .trow input {
+  width: 58px;
+  height: 30px;
+}
+.w-trade .trow .cb {
+  min-width: 62px;
+  min-height: 30px;
+}
+.w-trade .list p {
+  margin: 14px;
+  text-align: center;
+}
+.price {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: #8a5a00;
+  font-weight: 900;
+}
+.price .coin,
+.w-trade .coin {
+  width: 12px;
+  height: 12px;
+}
+.w-trade > footer {
+  gap: 8px;
+}
+.w-trade > footer .coin {
+  width: 18px;
+  height: 18px;
+}
+.w-trade .meso-move input {
+  width: 120px;
+  height: 30px;
+}
+.w-trade .meso-move .cb {
+  min-height: 28px;
+}
+.w-trade .purse {
+  display: grid;
+  line-height: 1.1;
+}
+.w-trade .purse small {
+  color: #dfe8f5;
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.w-trade .purse .price {
+  color: #fff3c4;
+}
+.w-trade .purse:last-child {
+  margin-left: auto;
+  text-align: right;
+}
+
+/* Admin → Server: rates with presets, the ticker and rule switches. */
+.w.w-admin {
+  width: 460px;
+}
+.w-admin .tabs {
+  grid-template-columns: repeat(6, 1fr);
+}
+.w-admin .srv-head {
+  display: grid;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid #d3dae5;
+  border-radius: 9px;
+  background: linear-gradient(#fff, #f3f6fa);
+}
+.w-admin .srv-head b {
+  font-size: 16px;
+}
+.w-admin .srv-head small {
+  color: #6a7690;
+  font-weight: 700;
+}
+.w-admin .rates {
+  display: grid;
+  gap: 6px;
+}
+.w-admin .rate {
+  display: grid;
+  grid-template-columns: 56px 96px 1fr;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid #d3dae5;
+  border-radius: 9px;
+  background: #fff;
+}
+.w-admin .rate .val {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.w-admin .rate .val input {
+  width: 70px;
+  font-size: 15px;
+  font-weight: 900;
+  text-align: right;
+}
+.w-admin .rate .val span {
+  color: #6a7690;
+  font-weight: 900;
+}
+.w-admin .presets {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.w-admin .presets .chip,
+.w-admin .presets .chip:hover,
+.w-admin .presets .chip:active {
+  min-width: 38px;
+  min-height: 26px;
+  padding: 0 6px;
+  border: 1px solid #c3ccd9;
+  border-radius: 13px;
+  background: #f3f6fa;
+  box-shadow: none;
+  color: #22304a;
+  font:
+    900 11px/1 Nunito,
+    system-ui,
+    sans-serif;
+  text-shadow: none;
+  transform: none;
+}
+.w-admin .presets .chip:hover {
+  border-color: #f0a24a;
+}
+.w-admin .presets .chip.on {
+  border-color: #a4480a;
+  background: linear-gradient(#ffb357, #f0811c);
+  color: #fff;
+}
+.w-admin .line .hint {
+  flex: 1;
+}
+.w-admin .line .cb {
+  min-width: 52px;
+}
+.w-admin .line input[type='text'] {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The world ticker scrolls across the top, as in the client. */
+#ticker {
+  position: absolute;
+  z-index: 11;
+  /* Below the map name and corner buttons, so it never covers them. */
+  top: calc(64px * var(--ui, 1));
+  left: 50%;
+  width: min(560px, 56vw);
+  translate: -50% 0;
+  overflow: hidden;
+  padding: 5px 0;
+  border: 1px solid #0b0d11;
+  border-radius: 999px;
+  background: linear-gradient(#3d434ee8, #1d2026e8);
+  box-shadow: 0 3px 10px #0006;
+  color: #ffe9a6;
+  font:
+    800 calc(13px * var(--ui, 1)) / 1.2 Nunito,
+    system-ui,
+    sans-serif;
+  white-space: nowrap;
+  mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
+  pointer-events: none;
+}
+#ticker[hidden] {
+  display: none;
+}
+#ticker span {
+  display: inline-block;
+  padding-left: 100%;
+  animation: ticker 20s linear infinite;
+}
+@keyframes ticker {
+  to {
+    transform: translateX(-100%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #ticker span {
+    animation: none;
+    padding-left: 12px;
+  }
+}
+/* Keep the admin window on screen; its body scrolls when it would not fit. */
+.w-admin .body {
+  max-height: calc((100vh - 200px) / var(--ui, 1));
+  overflow-y: auto;
+  padding-right: 2px;
+}

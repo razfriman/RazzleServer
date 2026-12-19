@@ -1,13 +1,16 @@
 import { startBrowser } from './browser/host.ts';
-import { loadConfig } from './config.ts';
+import { configFile, loadConfig } from './config.ts';
 import { Runtime } from './server/runtime.ts';
 // Keep the browser launcher independent of an existing Docker port mapping.
 // --tcp opts into the configured listeners for native v40 clients.
 const useConfiguredPorts = process.argv.includes('--tcp');
 const settings = loadConfig();
-const runtime = await new Runtime(
+const server = new Runtime(
   useConfiguredPorts ? settings : { ...settings, Bind: '127.0.0.1', Advertise: '127.0.0.1' },
-).start(!useConfiguredPorts);
+);
+// In-game setting changes are written back to the settings file.
+server.settings.file = configFile();
+const runtime = await server.start(!useConfiguredPorts);
 try {
   const browser = await startBrowser(runtime, Number(process.env.RAZZLE_WEB_PORT ?? 3000));
   let closing = false;
