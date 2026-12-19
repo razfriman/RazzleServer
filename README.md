@@ -17,6 +17,16 @@ Open [RazzleServer](http://127.0.0.1:3000), choose **Play now**, and create a ch
 
 The game runs on the checked-in data cache. For the original art, music, sound effects, ladders and ropes, place a v40b `Data.wz` at `Data/WZ/Data.wz`; without it the browser draws simple placeholder shapes. See [Original client art and sound](docs/browser.md#original-client-art-and-sound).
 
+### Game data from a client
+
+The checked-in data cache is built from the v40b client. `pnpm data` rebuilds it, or builds one from another client:
+
+```bash
+pnpm data Data/WZ55 Data/DataCache55
+```
+
+The first argument is a `Data.wz` file or a folder of a later client's split files (`Character.wz`, `Map.wz`, `Mob.wz` and so on, as GMS v55 ships). The reader detects the client's version and its string encryption (none, GMS or KMS) by itself. Maps with their portals, footholds, seats, music and life, monsters with their attacks, items and equipment, NPCs, skills, monster skills and every name come from the client. Shops, storage fees, drop tables, quizzes and character creation are not in a client, so they are carried over from the current `CacheFolder`. Point `CacheFolder` at the new folder and `ClientArchive` at the client to play on it. `test/extract.test.ts` checks that the shipped cache is exactly what the v40b client holds.
+
 1. Choose **Play now** for a guest save, or sign in with an account name and password. Account names accept 3–16 letters, digits or underscores. Character names accept 4–12 letters or digits.
 2. Talk to the guide in the starting room. Accept the potions and choose **Travel → Training grounds**. Hunt snails, pick up drops and speak to a guide again after five kills.
 3. Use the guide or a town taxi to reach **Job instructors**. The first advancement opens at level 8 for magicians and 10 for other classes. The next choices open at levels 30 and 70.
@@ -88,7 +98,7 @@ Edit [Data/appsettings.json](Data/appsettings.json) or set `RAZZLE_CONFIG` to a 
 | MaxConnections | Most players connected at once. |
 | EnableAdminPortal | Serve the [admin portal](#admin-portal) at `/admin`. Defaults to `true`; only administrators can sign in. |
 | CacheFolder, Database | Paths to the cache directory and SQLite file. Use `:memory:` for disposable saves. |
-| ClientArchive | Optional path to the v40b client's `Data.wz`, default `Data/WZ/Data.wz`. Overridden by `RAZZLE_WZ`. Supplies art, sound, ladders and ropes. |
+| ClientArchive | Optional path to the client: a `Data.wz`, or a folder of split `.wz` files. Default `Data/WZ/Data.wz`. Overridden by `RAZZLE_WZ`. Supplies art, sound, ladders and ropes. |
 | ReplacementFolder | Our own art and sound to use in place of the client's, default `assets/replacements`. See [replacement art and sound](#replacement-art-and-sound). |
 
 #### Live settings

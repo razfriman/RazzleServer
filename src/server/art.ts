@@ -23,7 +23,7 @@ import {
   isSound,
   isVector,
   pixels,
-  type Archive,
+  type WzSource,
   type Canvas,
   type Directory,
   type Props,
@@ -147,7 +147,7 @@ export function groupOf(path: string) {
 
 export class ArtLibrary {
   readonly folder: string;
-  private readonly archive: Archive;
+  private readonly archive: WzSource;
   private readonly data: Data;
   private readonly store: Store;
   private assets: Asset[] = [];
@@ -164,7 +164,7 @@ export class ArtLibrary {
   private readonly marked = new Map<string, Buffer>();
   private readonly timer: NodeJS.Timeout;
 
-  constructor(archive: Archive, folder: string, data: Data, store: Store) {
+  constructor(archive: WzSource, folder: string, data: Data, store: Store) {
     this.archive = archive;
     this.folder = folder;
     this.data = data;

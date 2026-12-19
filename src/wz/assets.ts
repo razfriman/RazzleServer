@@ -1,8 +1,8 @@
 // Turn the client archive into renderer-friendly scenes, animations and images.
 // Every sprite names the canonical canvas path that the HTTP layer serves as PNG.
-import { existsSync } from 'node:fs';
 import {
-  Archive,
+  openClient,
+  type WzSource,
   isCanvas,
   isProps,
   isSound,
@@ -151,20 +151,20 @@ function attackFor(weapon: number) {
 }
 
 export class ClientAssets {
-  readonly archive: Archive;
+  readonly archive: WzSource;
   private readonly pngs = new Map<string, Buffer>();
   private pngBytes = 0;
   private readonly memo = new Map<string, unknown>();
   private zmap?: Map<string, number>;
   private smap?: Map<string, string>;
 
-  constructor(archive: Archive) {
+  constructor(archive: WzSource) {
     this.archive = archive;
   }
-  /** Open the client archive at path, or return undefined when it is absent. */
+  /** Open the client at path (a Data.wz, or a folder of .wz files), or undefined when absent. */
   static open(path: string | undefined) {
-    if (!path || !existsSync(path)) return;
-    return new ClientAssets(new Archive(path));
+    const archive = openClient(path);
+    return archive && new ClientAssets(archive);
   }
   close() {
     this.archive.close();

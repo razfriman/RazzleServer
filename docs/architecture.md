@@ -34,7 +34,7 @@ A successful game action marks its character dirty, and the character is saved a
 
 ## Game data
 
-The runtime reads the JSON tables under `Data/DataCache`. `test/wz.test.ts` checks the cache against the original client archive when it is installed: maps, monsters, NPCs, portals and placed NPCs match the v40b `Data.wz`. The archive adds what the cache lacks, such as ladders and ropes. Zero-valued properties are often omitted in this data. Map 0 and portal 0 are valid. New numeric identifiers should be tested against the v40 cache before adding content.
+The runtime reads the JSON tables under `Data/DataCache`. `src/wz/extract.ts` builds them from a client (`pnpm data`), and `test/extract.test.ts` checks that the shipped tables are exactly what the v40b `Data.wz` holds. `src/wz/archive.ts` reads both a single `Data.wz` and the split files of later clients, detecting the version and the GMS or KMS string key; `test/wzwriter.ts` writes small keyed archives so tests cover every layout without client files. The archive adds what the cache lacks, such as ladders and ropes. Zero-valued properties are often omitted in this data. Map 0 and portal 0 are valid. New numeric identifiers should be tested against the v40 cache before adding content.
 
 The original application stored 3,069 loot entries separately in `RazzleServer/InitialData/loot.json`. The same file now lives at `Data/DataCache/Loot.cache`. Chance uses a one-million-point scale. Meso entries apply the world's quantity multiplier after rolling.
 

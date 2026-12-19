@@ -1,7 +1,7 @@
 // Read reactors from the client archive. A v40 map places a reactor as a layer
 // object whose oS is "Reactor"; its l0/l1/l2 name an entry in Reactor/Reactor.img
 // holding the states, what moves between them and what happens at the end.
-import { isProps, type Archive, type Props, type Value } from './archive.ts';
+import { isProps, type WzSource, type Props, type Value } from './archive.ts';
 import type { ReactorAction, ReactorKind, ReactorSpawn, ReactorState } from '../game/reactors.ts';
 
 const num = (p: Props | undefined, k: string, fallback = 0) => {
@@ -25,7 +25,7 @@ const vector = (v: Value | undefined) =>
     : { x: 0, y: 0 };
 
 /** One reactor entry, with links followed. Undefined when the path is not a reactor. */
-export function readReactorKind(archive: Archive, path: string): ReactorKind | undefined {
+export function readReactorKind(archive: WzSource, path: string): ReactorKind | undefined {
   const root = archive.find(path);
   const entry = root && node(root.value);
   if (!root || !entry) return;
@@ -88,7 +88,7 @@ export function readReactorKind(archive: Archive, path: string): ReactorKind | u
 }
 
 /** The reactors a map places, in layer order. */
-export function readReactors(archive: Archive, map: Props): ReactorSpawn[] {
+export function readReactors(archive: WzSource, map: Props): ReactorSpawn[] {
   const out: ReactorSpawn[] = [];
   for (let layer = 0; layer < 8; layer++) {
     const objects = node(node(map.get(String(layer)))?.get('obj'));

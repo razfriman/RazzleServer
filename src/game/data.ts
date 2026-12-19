@@ -33,6 +33,10 @@ export interface Portal {
   DestinationMapId?: number;
   DestinationLabel: string;
   Position?: Coordinates;
+  /** The client's portal type: 2 is a visible portal, 7 a scripted one, and so on. */
+  Type?: number;
+  /** The script a scripted portal runs, when the client names one. */
+  Script?: string;
 }
 export interface MapInfo {
   FieldLimit?: number;
@@ -49,7 +53,9 @@ export interface MapInfo {
   Npcs: Spawn[];
   SpawnPoints: Spawn[];
   Seats: unknown[];
-  Footholds: { Id: number; Line: { Start: Coordinates; End: Coordinates } }[];
+  Footholds: { Id: number; Line: { Start: Coordinates; End: Coordinates }; DragForce?: number }[];
+  /** The map's music, as Bgm00/FloralLife. */
+  Bgm?: string;
 }
 export interface Offer {
   MapleId: number;
