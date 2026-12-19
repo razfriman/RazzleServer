@@ -3816,3 +3816,172 @@ body.binding .cap:not(.fixed) {
   overflow-y: auto;
   padding-right: 2px;
 }
+
+/* Quests: tabs for what is in progress and what is open, one card per quest
+   with goal bars, where to report and the reward. */
+.w.w-quest {
+  width: 360px;
+}
+.w-quest .tabs {
+  display: flex;
+  gap: 4px;
+  margin: 0 -2px 8px;
+}
+.w-quest .tabs button,
+.w-quest .tabs button:hover,
+.w-quest .tabs button:active {
+  flex: 1;
+  height: 30px;
+  gap: 5px;
+  border: 1px solid #7088ab;
+  border-radius: 7px;
+  background: linear-gradient(#e7ecf3, #c9d3e0);
+  box-shadow: inset 0 1px #fff;
+  color: #4d5b74;
+  font:
+    900 11px/1 Nunito,
+    system-ui,
+    sans-serif;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  text-shadow: none;
+  transform: none;
+}
+.w-quest .tabs button[aria-selected='true'] {
+  border-color: #b4520a;
+  background: linear-gradient(#ffc274, #f08a24);
+  box-shadow: inset 0 1px #ffe2b8;
+  color: #fff;
+  text-shadow: 0 1px #7a3604;
+}
+.w-quest .tabs small {
+  min-width: 15px;
+  padding: 1px 4px;
+  border-radius: 8px;
+  background: #22304a26;
+  font-size: 9px;
+}
+.w-quest .quests {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  min-height: 170px;
+  max-height: min(380px, calc((100vh - 260px) / var(--ui, 1)));
+  overflow-y: auto;
+}
+.w-quest .empty {
+  padding: 26px 10px;
+  text-align: center;
+}
+.w-quest .empty b {
+  color: #22304a;
+  font-size: 14px;
+}
+.w-quest .empty p {
+  margin: 6px 0 0;
+  color: #59647a;
+  font-weight: 700;
+  line-height: 1.45;
+}
+.w-quest .quest {
+  display: grid;
+  gap: 6px;
+  padding: 9px 10px 10px;
+  border: 1px solid #b9c6d8;
+  border-left: 4px solid #5aa7ff;
+  border-radius: 8px;
+  background: #fff;
+}
+.w-quest .quest.ready {
+  border-color: #e8b14a;
+  border-left-color: #f0a419;
+  background: linear-gradient(#fffaf0, #fff3d6);
+  box-shadow: 0 0 0 2px #ffd56a55;
+}
+.w-quest .quest.open {
+  border-left-color: #f0a419;
+}
+.w-quest .head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.w-quest .head b {
+  flex: 1;
+  color: #101a33;
+  font-size: 14px;
+}
+.w-quest .state,
+.w-quest .lv {
+  padding: 2px 7px;
+  border-radius: 9px;
+  background: #e3ecf8;
+  color: #3a5a8a;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.w-quest .ready .state {
+  background: linear-gradient(#ffd16a, #f0a419);
+  color: #5a2e00;
+}
+.w-quest .lv {
+  background: #22304a;
+  color: #ffd66b;
+}
+.w-quest .goal {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 3px 8px;
+  color: #2b3850;
+  font-size: 12px;
+  font-weight: 800;
+}
+.w-quest .goal output {
+  color: #3a5a8a;
+  font-variant-numeric: tabular-nums;
+}
+.w-quest .goal.met output {
+  color: #2f8a3a;
+}
+.w-quest .goal .bar {
+  grid-column: 1 / -1;
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, #5aa7ff var(--fill), #dfe5ee var(--fill));
+}
+.w-quest .goal.met .bar {
+  background: #59c46a;
+}
+.w-quest .to,
+.w-quest .where {
+  margin: 0;
+  color: #59647a;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+.w-quest .rewards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.w-quest .chip {
+  padding: 2px 7px;
+  border: 1px solid #d5deea;
+  border-radius: 9px;
+  background: #f4f7fb;
+  color: #33415c;
+  font-size: 10.5px;
+  font-weight: 800;
+}
+.w-quest .chip.exp {
+  border-color: #c4e3b8;
+  background: #eef9e8;
+  color: #2f6b25;
+}
+.w-quest .chip.meso {
+  border-color: #f0d48a;
+  background: #fff7dc;
+  color: #7a5400;
+}

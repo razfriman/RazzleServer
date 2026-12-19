@@ -1,3 +1,4 @@
+import type { journal } from '../game/quests.ts';
 import { z } from 'zod';
 import { settingKeys, type SettingsView } from '../server/settings.ts';
 
@@ -275,4 +276,7 @@ export type Event =
   | { type: 'error' | 'notice'; text: string }
   | ({ type: 'settings' } & SettingsView)
   /** The world's scrolling ticker; empty clears it. */
-  | { type: 'ticker'; text: string };
+  | { type: 'ticker'; text: string }
+  /** The quest log, sent when it changes. Marks are keyed by NPC template. */
+  | ({ type: 'quests' } & Journal);
+export type Journal = ReturnType<typeof journal>;

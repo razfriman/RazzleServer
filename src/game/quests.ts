@@ -314,6 +314,85 @@ function objective(p: Player, q: Quest) {
   lines.push('Report to ' + p.data.names.Npcs[q.end ?? q.start] + '.');
   return lines.join('\r\n');
 }
+function ready(p: Player, q: Quest) {
+  return (
+    (p.c.quests[q.id] ?? -1) >= (q.count ?? 0) &&
+    (!q.collect || quantity(p.c, q.collect[0]) >= q.collect[1])
+  );
+}
+// Where each NPC stands, for "talk to X in Y". Built once from the map data.
+let homes: Map<number, number> | undefined;
+function home(p: Player, npc: number) {
+  if (!homes) {
+    homes = new Map();
+    for (const [id, m] of p.data.maps)
+      for (const n of m.Npcs) if (!homes.has(n.MapleId)) homes.set(n.MapleId, id);
+  }
+  const map = homes.get(npc);
+  return map === undefined ? '' : (p.data.names.Maps[map] ?? '');
+}
+export type Mark = 'new' | 'busy' | 'ready';
+/** The quest log: active quests with their goals, what is open now, and marks for NPCs here. */
+export function journal(p: Player) {
+  const { names } = p.data;
+  const npcName = (id: number) => (id === 9900000 ? 'KIN' : (names.Npcs[id] ?? 'Villager'));
+  const reward = (q: Quest) => ({
+    exp: q.exp,
+    meso: q.meso,
+    ...(q.reward && { item: (names.Items[q.reward[0]] ?? 'Item') + ' ×' + q.reward[1] }),
+  });
+  const active = quests
+    .filter((q) => p.c.quests[q.id] !== undefined)
+    .map((q) => {
+      const goals: { text: string; have: number; need: number }[] = [];
+      if (q.mob)
+        goals.push({
+          text: 'Defeat ' + (names.Mobs[q.mob] ?? 'monsters'),
+          have: Math.min(p.c.quests[q.id]!, q.count!),
+          need: q.count!,
+        });
+      if (q.collect)
+        goals.push({
+          text: 'Bring ' + (names.Items[q.collect[0]] ?? 'items'),
+          have: Math.min(quantity(p.c, q.collect[0]), q.collect[1]),
+          need: q.collect[1],
+        });
+      const to = q.end ?? q.start;
+      return {
+        id: q.id,
+        title: q.title,
+        npc: npcName(to),
+        where: home(p, to),
+        goals,
+        reward: reward(q),
+        ready: ready(p, q),
+      };
+    });
+  const open = quests
+    .filter((q) => available(p, q))
+    .sort((a, b) => b.level - a.level)
+    .slice(0, 12)
+    .map((q) => ({
+      id: q.id,
+      title: q.title,
+      level: q.level,
+      npc: npcName(q.start),
+      where: home(p, q.start),
+      reward: reward(q),
+    }));
+  const marks: Record<number, Mark> = {};
+  const rank = { new: 1, busy: 2, ready: 3 };
+  const mark = (npc: number, m: Mark) => {
+    if (!marks[npc] || rank[m] > rank[marks[npc]]) marks[npc] = m;
+  };
+  const here = new Set([...p.field.npcs.values()].map((n) => n.MapleId));
+  for (const q of quests) {
+    const to = q.end ?? q.start;
+    if (p.c.quests[q.id] !== undefined && here.has(to)) mark(to, ready(p, q) ? 'ready' : 'busy');
+    else if (here.has(q.start) && available(p, q)) mark(q.start, 'new');
+  }
+  return { active, open, done: Object.keys(p.c.completed).length, marks };
+}
 export function showQuests(p: Player) {
   const active = quests.filter((q) => p.c.quests[q.id] !== undefined);
   if (!active.length)

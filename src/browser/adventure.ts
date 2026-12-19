@@ -6,6 +6,7 @@ import { In, Out } from '../protocol/opcodes.ts';
 import { statBits } from '../protocol/character.ts';
 import { Reader, Writer } from '../protocol/packet.ts';
 import { canLearn } from '../game/jobs.ts';
+import { journal } from '../game/quests.ts';
 import { Motion, terrain, walls } from './physics.ts';
 import { equipped } from '../game/equipment.ts';
 import type { Act, Command, Event, MapView, Point, Frame } from './messages.ts';
@@ -105,6 +106,7 @@ export class Adventure {
     this.prompt = undefined;
     this.statsDirty = true;
     this.lastFrame = '';
+    this.lastJournal = '';
     const lines = terrain(field.info);
     // Ladders and ropes exist only in the client archive, not in the data cache.
     const ladders = this.client?.ladders(c.map) ?? [];
@@ -359,7 +361,13 @@ export class Adventure {
       })),
     });
     this.statsDirty = false;
+    const log = JSON.stringify({ type: 'quests', ...journal(this.p) });
+    if (log !== this.lastJournal) {
+      this.lastJournal = log;
+      this.send(JSON.parse(log) as Event, log);
+    }
   }
+  private lastJournal = '';
   snapshot() {
     if (this.statsDirty) this.stats();
     const { field, data, body } = this.p;

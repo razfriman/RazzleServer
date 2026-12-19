@@ -267,6 +267,8 @@ function spec(kind: WinKey): Spec | undefined {
       return { build: () => statWindow(stats!), at: [0.03, 0.3] };
     case 'skills':
       return { build: () => skillWindow(stats!), at: [0.32, 0.2] };
+    case 'quests':
+      return { build: () => questWindow(), at: [0.75, 0.18] };
     case 'keys':
       return { build: () => keyWindow(stats!), at: [0.5, 0.97] };
     case 'admin':
@@ -303,6 +305,8 @@ function signature(kind: string) {
     }
     case 'skills':
       return JSON.stringify([s.skills, s.sp, s.job, keyVersion, pending]);
+    case 'quests':
+      return JSON.stringify([questLog, questTab]);
     case 'keys':
       return JSON.stringify([
         s.items.filter((i) => tabOf(i) === 2 && i.slot > 0),
@@ -1065,6 +1069,89 @@ function skillWindow(s: Stats) {
   w.append(card, list, foot);
   return w;
 }
+// The quest log: what is in progress with its goals, and what is open to start.
+type QuestLog = Extract<Message, { type: 'quests' }>;
+let questLog: QuestLog | undefined;
+let questTab: 'active' | 'open' = 'active';
+function rewards(r: QuestLog['active'][number]['reward']) {
+  const row = node('div', '', 'rewards');
+  if (r.exp) row.append(node('span', r.exp.toLocaleString() + ' EXP', 'chip exp'));
+  if (r.meso) row.append(node('span', r.meso.toLocaleString() + ' mesos', 'chip meso'));
+  if (r.item) row.append(node('span', r.item, 'chip item'));
+  return row;
+}
+function questWindow() {
+  const w = frame('w-quest', 'Quests');
+  const log = questLog;
+  const tabs = node('div', '', 'tabs');
+  tabs.setAttribute('role', 'tablist');
+  for (const [key, name, n] of [
+    ['active', 'In progress', log?.active.length ?? 0],
+    ['open', 'Available', log?.open.length ?? 0],
+  ] as const) {
+    const t = button('', () => {
+      questTab = key;
+      refreshWindows('quests');
+    });
+    t.setAttribute('role', 'tab');
+    t.setAttribute('aria-selected', String(questTab === key));
+    t.append(name);
+    if (n) t.append(node('small', String(n)));
+    tabs.append(t);
+  }
+  const list = node('div', '', 'well quests');
+  list.dataset.scroll = 'quests-' + questTab;
+  const where = (npc: string, map: string) => node('small', npc + (map ? ' · ' + map : ''), 'where');
+  if (questTab === 'active') {
+    if (!log?.active.length) {
+      const empty = node('div', '', 'empty');
+      empty.append(
+        node('b', 'No quests in progress'),
+        node('p', 'Look for a gold ! over an NPC, or check the Available tab.'),
+      );
+      list.append(empty);
+    }
+    for (const q of log?.active ?? []) {
+      const card = node('article', '', 'quest' + (q.ready ? ' ready' : ''));
+      const head = node('div', '', 'head');
+      head.append(node('b', q.title), node('span', q.ready ? 'Ready' : 'In progress', 'state'));
+      card.append(head);
+      for (const g of q.goals) {
+        const goal = node('div', '', 'goal' + (g.have >= g.need ? ' met' : ''));
+        const bar = node('i', '', 'bar');
+        bar.style.setProperty('--fill', (g.need ? (g.have / g.need) * 100 : 100) + '%');
+        goal.append(node('span', g.text), node('output', g.have + ' / ' + g.need), bar);
+        card.append(goal);
+      }
+      card.append(
+        node(
+          'p',
+          (q.ready ? 'Report to ' : 'Then report to ') + q.npc + (q.where ? ' in ' + q.where : '') + '.',
+          'to',
+        ),
+        rewards(q.reward),
+      );
+      list.append(card);
+    }
+  } else {
+    if (!log?.open.length) {
+      const empty = node('div', '', 'empty');
+      empty.append(node('b', 'Nothing new right now'), node('p', 'More quests open as you level up.'));
+      list.append(empty);
+    }
+    for (const q of log?.open ?? []) {
+      const card = node('article', '', 'quest open');
+      const head = node('div', '', 'head');
+      head.append(node('b', q.title), node('span', 'Lv. ' + q.level, 'lv'));
+      card.append(head, where('Start with ' + q.npc, q.where), rewards(q.reward));
+      list.append(card);
+    }
+  }
+  const foot = node('footer');
+  foot.append(node('b', 'Completed'), node('output', String(log?.done ?? 0), 'box'));
+  w.append(tabs, list, foot);
+  return w;
+}
 // The NPC chat box: portrait and name on the left, text and choices on the right.
 function npcWindow(d: Extract<Message, { type: 'dialogue' }>) {
   const w = node('section', '', 'w w-npc');
@@ -1287,6 +1374,11 @@ function receive(msg: Message) {
       break;
     case 'ticker':
       ticker(msg.text);
+      break;
+    case 'quests':
+      questLog = msg;
+      scene.marks = msg.marks;
+      refreshWindows();
       break;
     case 'shop':
       shopData = msg;

@@ -26,6 +26,39 @@ function tag(c: Pen, text: string, x: number, y: number, fg = '#fff') {
   c.fillStyle = fg;
   c.fillText(text, x, y + 12);
 }
+/** A quest badge over an NPC: gold ! for a new quest, grey ? in progress, glowing gold ? to turn in. */
+function questMark(c: Pen, mark: 'new' | 'busy' | 'ready', x: number, y: number, now: number) {
+  const bob = Math.sin(now / 260) * 3,
+    r = 13;
+  const gold = mark !== 'busy';
+  c.save();
+  c.translate(x, y + bob);
+  if (mark === 'ready') {
+    const glow = c.createRadialGradient(0, 0, 4, 0, 0, r * 2.2);
+    glow.addColorStop(0, '#ffe58a99');
+    glow.addColorStop(1, '#ffe58a00');
+    c.fillStyle = glow;
+    c.beginPath();
+    c.arc(0, 0, r * 2.2, 0, Math.PI * 2);
+    c.fill();
+  }
+  const fill = c.createLinearGradient(0, -r, 0, r);
+  fill.addColorStop(0, gold ? '#fff3b0' : '#f4f6fa');
+  fill.addColorStop(1, gold ? '#f0a419' : '#9aa6b8');
+  c.fillStyle = fill;
+  c.strokeStyle = gold ? '#7a4300' : '#3f4a5c';
+  c.lineWidth = 2.5;
+  c.beginPath();
+  c.arc(0, 0, r, 0, Math.PI * 2);
+  c.fill();
+  c.stroke();
+  c.fillStyle = gold ? '#6b3500' : '#323b4a';
+  c.font = '900 18px Nunito, sans-serif';
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  c.fillText(mark === 'new' ? '!' : '?', 0, 1.5);
+  c.restore();
+}
 function shadow(c: Pen, x: number, y: number) {
   c.fillStyle = '#232b3544';
   c.beginPath();
@@ -101,6 +134,8 @@ export class Scene {
   private ctx: Pen;
   private backdrop = new Image();
   private field?: MapView;
+  /** Quest badges by NPC template, from the quest log. */
+  marks: Record<string, 'new' | 'busy' | 'ready'> = {};
   private frame?: Frame;
   private positions = new Map<number, Point>();
   private swings = new Map<number, number>();
@@ -407,7 +442,9 @@ export class Scene {
       if (frames && art.animate(c, frames, t + n.id * 97, n.x, n.y, n.flip)) {
         tag(c, n.name, n.x, n.y + 4, '#ffdd76');
         const top = art.top(frames);
-        if (Math.hypot(me.x - n.x, me.y - n.y) < 480)
+        const mark = this.marks[n.template];
+        if (mark) questMark(c, mark, n.x, n.y + top - 18, now);
+        else if (Math.hypot(me.x - n.x, me.y - n.y) < 480)
           label(c, 'E', n.x, n.y + top - 12 + Math.sin(now / 220) * 3, '#633719', '#ffe17b');
         continue;
       }
@@ -418,7 +455,9 @@ export class Scene {
       hero(c, 3, me.x < n.x, 0, 0, true);
       c.restore();
       label(c, n.name, n.x, n.y + 17, '#ffdd76');
-      label(c, 'E', n.x, n.y - 93 + Math.sin(now / 220) * 3, '#633719', '#ffe17b');
+      const mark = this.marks[n.template];
+      if (mark) questMark(c, mark, n.x, n.y - 100, now);
+      else label(c, 'E', n.x, n.y - 93 + Math.sin(now / 220) * 3, '#633719', '#ffe17b');
     }
     this.dying = this.dying.filter((d) => now - d.start < 900);
     for (const d of this.dying) {
