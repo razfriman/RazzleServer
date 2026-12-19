@@ -8,7 +8,7 @@ import type {
 } from '../browser/messages.ts';
 import { hero } from './sprites.ts';
 import { Scene } from './scene.ts';
-import { sfx, soundOn, tone, toggle } from './sound.ts';
+import { setVolume, sfx, soundOn, tone, toggle, volume } from './sound.ts';
 import * as art from './art.ts';
 import { Lobby, type Step } from './lobby.ts';
 import { Desk, type Spec } from './desk.ts';
@@ -280,6 +280,10 @@ function spec(kind: WinKey): Spec | undefined {
       return { build: () => questWindow(), at: [0.75, 0.18] };
     case 'friends':
       return { build: () => friendsWindow(), at: [0.22, 0.22] };
+    case 'cash':
+      return { build: () => cashWindow(stats!), at: [0.5, 0.3] };
+    case 'settings':
+      return { build: () => settingsWindow(), at: [0.5, 0.35] };
     case 'keys':
       return { build: () => keyWindow(stats!), at: [0.5, 0.97] };
     case 'admin':
@@ -293,6 +297,7 @@ function openWindow(kind: WinKey, toggle = false) {
   const s = spec(kind);
   if (!s) return kind === 'admin' && stats ? say('Only administrators can open that.') : undefined;
   if (toggle && desk.has(kind)) return desk.close(kind);
+  if (kind === 'cash') send({ type: 'cash', op: 'open' });
   signatures.set(kind, signature(kind));
   desk.show(kind, s);
 }
@@ -324,6 +329,10 @@ function signature(kind: string) {
     }
     case 'trade':
       return JSON.stringify([crowd?.trade, s.items.filter((i) => i.slot > 0), s.meso, tradeTab]);
+    case 'cash':
+      return JSON.stringify([cashData, s.meso]);
+    case 'settings':
+      return JSON.stringify([volume(), uiSize, soundOn(), el('where').classList.contains('nomap')]);
     case 'keys':
       return JSON.stringify([
         s.items.filter((i) => tabOf(i) === 2 && i.slot > 0),
@@ -359,6 +368,10 @@ function menu() {
   content.append(
     button('Resume', close, 'gold'),
     button('Controls', help),
+    button('Settings', () => {
+      close();
+      openWindow('settings');
+    }),
     button('Return to town', () => {
       close();
       action('town');
@@ -739,10 +752,18 @@ document.addEventListener('keydown', (e) => {
 
 // ---- In-game interface: status bar and quick slots, drawn in CSS -----------
 
+// The interface size from Settings multiplies the size picked for the window.
+let uiSize = (() => {
+  try {
+    return Number(localStorage.getItem('razzle.uisize')) || 1;
+  } catch {
+    return 1;
+  }
+})();
 function uiScale() {
   const ui = Math.max(
     0.5,
-    Math.min(innerWidth / 800, Math.max(1, Math.round((innerHeight / 600) * 2) / 2)),
+    Math.min(innerWidth / 800, Math.max(1, Math.round((innerHeight / 600) * 2) / 2)) * uiSize,
   );
   document.documentElement.style.setProperty('--ui', String(ui));
 }
@@ -1279,6 +1300,8 @@ function setupGameUI() {
     el('sb-quick').setAttribute('aria-pressed', String(!box.hidden));
   };
   el('sb-menu').onclick = menu;
+  el<HTMLButtonElement>('sb-shop').disabled = false;
+  el('sb-shop').onclick = () => openWindow('cash', true);
   el('sb-short').onclick = () => shortcutMenu();
   el('sb-key').onclick = () => openWindow('keys', true);
   if (stats) statusBar(stats);
@@ -1392,6 +1415,10 @@ function receive(msg: Message) {
     case 'moderation':
       adminState.mod = msg;
       refreshWindows('admin');
+      break;
+    case 'cash':
+      cashData = msg;
+      refreshWindows('cash');
       break;
     case 'kicked':
       kicked = msg.text;
@@ -2261,6 +2288,178 @@ function swapWindow(s: Stats) {
     clientButton('Cancel', () => send({ type: 'trade', op: 'cancel' }), 'blue'),
   );
   w.append(yours, foot);
+  return w;
+}
+
+// ---- Settings and the Cash Shop -------------------------------------------------
+function settingsWindow() {
+  const w = frame('w-settings', 'Settings');
+  const v = volume();
+  const group = (title: string, ...rows: HTMLElement[]) => {
+    const g = node('section', '', 'group');
+    g.append(node('h3', title), ...rows);
+    return g;
+  };
+  const slider = (label: string, kind: 'music' | 'effects') => {
+    const row = node('label', '', 'slider');
+    const range = node('input');
+    range.type = 'range';
+    range.min = '0';
+    range.max = '100';
+    range.value = String(Math.round(v[kind] * 100));
+    const out = node('output', range.value + '%');
+    range.style.setProperty('--fill', range.value + '%');
+    range.oninput = () => {
+      setVolume(kind, Number(range.value) / 100);
+      out.textContent = range.value + '%';
+      range.style.setProperty('--fill', range.value + '%');
+    };
+    // Effects play a sample once the slider is let go.
+    range.onchange = () => {
+      if (kind === 'effects') sfx('UI/BtMouseClick');
+      signatures.set('settings', signature('settings'));
+    };
+    row.append(node('span', label), range, out);
+    return row;
+  };
+  const switchRow = (label: string, about: string, on: boolean, flip: () => void) => {
+    const t = node('label', '', 'toggle');
+    const box = node('input');
+    box.type = 'checkbox';
+    box.checked = on;
+    box.onchange = () => {
+      flip();
+      refreshWindows('settings');
+    };
+    const text = node('span');
+    text.append(node('b', label), node('small', about));
+    t.append(box, text);
+    return t;
+  };
+  const sizes = node('div', '', 'seg');
+  for (const [n, label] of [
+    [0.8, 'Small'],
+    [1, 'Normal'],
+    [1.15, 'Large'],
+    [1.3, 'Larger'],
+  ] as const) {
+    const b = button(label, () => {
+      uiSize = n;
+      try {
+        localStorage.setItem('razzle.uisize', String(n));
+      } catch {
+        // The size lasts for this visit.
+      }
+      uiScale();
+      refreshWindows('settings');
+    });
+    b.setAttribute('aria-pressed', String(uiSize === n));
+    sizes.append(b);
+  }
+  w.append(
+    group(
+      'Sound',
+      switchRow('Sound', 'Music and effects from the game.', soundOn(), () => {
+        el('audio').setAttribute('aria-pressed', String(toggle()));
+      }),
+      slider('Music', 'music'),
+      slider('Effects', 'effects'),
+    ),
+    group('Interface size', sizes),
+    group(
+      'Screen',
+      switchRow(
+        'Minimap',
+        'The map under the map name. M also toggles it.',
+        !el('where').classList.contains('nomap'),
+        () => toggleMap(),
+      ),
+    ),
+  );
+  return w;
+}
+let cashData: Extract<Message, { type: 'cash' }> | undefined;
+let giftTo = '';
+function cashWindow(s: Stats) {
+  const w = frame('w-trade w-cash', 'Cash Shop');
+  const shop = cashData;
+  if (!shop) {
+    w.append(node('p', 'Opening the shop…', 'hint'));
+    return w;
+  }
+  const head = node('div', '', 'balance');
+  const pts = node('div', '', 'points');
+  pts.append(node('small', 'Your points'), node('b', shop.points.toLocaleString()));
+  const ex = node('form', '', 'exchange');
+  const n = node('input');
+  n.type = 'number';
+  n.min = '1';
+  n.max = String(Math.min(100000, Math.floor(s.meso / shop.rate)));
+  n.placeholder = 'Points';
+  n.setAttribute('aria-label', 'Points to buy with mesos');
+  const cost = node('small', `${shop.rate.toLocaleString()} mesos a point`);
+  n.oninput = () =>
+    (cost.textContent = n.value
+      ? `Costs ${((Number(n.value) || 0) * shop.rate).toLocaleString()} mesos`
+      : `${shop.rate.toLocaleString()} mesos a point`);
+  ex.append(
+    n,
+    clientButton('Exchange', () => ex.requestSubmit(), 'orange'),
+    cost,
+  );
+  ex.onsubmit = (e) => {
+    e.preventDefault();
+    const k = Math.floor(Number(n.value) || 0);
+    if (k > 0) send({ type: 'cash', op: 'exchange', n: k });
+  };
+  head.append(pts, ex);
+  const cols = node('div', '', 'cols');
+  const goods = node('section');
+  const list = node('div', '', 'well list');
+  list.dataset.scroll = 'cash-goods';
+  const gift = node('input');
+  gift.placeholder = 'Gift to (name)';
+  gift.maxLength = 12;
+  gift.value = giftTo;
+  gift.setAttribute('aria-label', 'Gift recipient');
+  gift.oninput = () => (giftTo = gift.value.trim());
+  for (const p of shop.catalog) {
+    const buy = clientButton('Buy', () => send({ type: 'cash', op: 'buy', n: p.sn }), 'orange');
+    buy.disabled = shop.points < p.cost;
+    const give = clientButton(
+      'Gift',
+      () => (giftTo ? send({ type: 'cash', op: 'gift', n: p.sn, name: giftTo }) : gift.focus()),
+      'blue',
+    );
+    give.disabled = shop.points < p.cost;
+    give.title = "Sends it to the named player's locker";
+    const note = node('small', `${p.cost} points${p.days ? ' · ' + p.days + ' days' : ''}`);
+    list.append(tradeRow(p.id, p.name, note, buy, give));
+  }
+  goods.append(node('h3', 'For sale'), gift, list);
+  const locker = node('section');
+  const kept = node('div', '', 'well list');
+  kept.dataset.scroll = 'cash-locker';
+  shop.locker.forEach((i, index) => {
+    const left = i.expires ? Math.max(0, Math.ceil((i.expires - Date.now()) / 86400000)) : 0;
+    kept.append(
+      tradeRow(
+        i.id,
+        i.name,
+        i.expires
+          ? `${left} day${left === 1 ? '' : 's'} left`
+          : i.quantity > 1
+            ? '× ' + i.quantity
+            : 'Ready',
+        clientButton('Take', () => send({ type: 'cash', op: 'claim', n: index + 1 }), 'blue'),
+      ),
+    );
+  });
+  if (!shop.locker.length)
+    kept.append(node('p', 'Your locker is empty. Purchases and gifts arrive here.', 'hint'));
+  locker.append(node('h3', `Locker · ${shop.locker.length} / 50`), kept);
+  cols.append(goods, locker);
+  w.append(head, cols);
   return w;
 }
 

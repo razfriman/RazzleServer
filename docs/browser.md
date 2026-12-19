@@ -33,6 +33,7 @@ These are the default keys. Every key except movement, Enter, Esc and Tab can be
 | Inventory / equipment | I / Q |
 | Stats / skills / key setting | C / K / B |
 | Quests / friends / minimap | L / P / M |
+| Settings | O |
 | Admin tools (administrators only) | ` |
 | Chat | Enter |
 | Close the front window, or open the menu | Esc |
@@ -79,6 +80,12 @@ Press **Enter** in a search box to act on the selected or top result.
 
 Administrators can also moderate from chat: `!kick <name>`, `!ban <name> [hours] [reason]` (no hours bans for good), `!unban <name>`, `!mute <name> [minutes]` (10 by default), `!unmute <name>`, `!goto <name>`, `!summon <name>` and `!notice <text>`. A banned account cannot sign in and sees the reason and when the ban ends; a muted one can still use commands but not chat. The audit log lives in the save database's `audit` table.
 
+### Cash Shop and settings
+
+**Cash Shop** on the status bar opens the shop. Buy points with mesos (1,000 mesos a point), then buy an item for yourself or gift it to another character by name. Purchases and gifts wait in your locker (up to 50 items) until you **Take** them into your inventory. Pets last 90 days.
+
+**Settings** (**O**, or Menu → Settings) turns sound on and off, sets the music and effects volumes, picks the interface size (Small, Normal, Large or Larger, on top of the size chosen for your screen) and shows or hides the minimap. The browser remembers each choice.
+
 Touch controls appear on smaller screens and touch devices. Sound is on by default and starts with your first click or key press, as browsers require. The speaker button turns music and effects off, and the browser remembers the choice. Combat continues while menus are open.
 
 ## Running a shared world
@@ -90,7 +97,7 @@ Touch controls appear on smaller screens and touch devices. Sound is on by defau
 
 ## Implementation and coverage
 
-The [archive reader](../src/wz/archive.ts) parses the unencrypted v40 PKG1 format and decodes canvases to PNG. [Client assets](../src/wz/assets.ts) turn fields, life, icons and looks into JSON that the [renderer](../src/client/scene.ts) draws through [art loading](../src/client/art.ts). The browser routes under `/wz/` serve only canvases, sounds and derived JSON. Movement uses the client's constants: 125 pixels a second walking, a 555 pixels a second jump under 2000 pixels a second squared of gravity, vertical footholds as walls, and equipment speed and jump bonuses. Monsters in a field a browser player controls move like the client drives them: each walks at its own speed from its `speed` stat (a snail at about 27 pixels a second, a speed-0 monster at about 78), stands or walks a random way for a second or two at a time, hops if it has a jump animation, turns at the ends of its platform and at walls, flinches and slides back when hit, then follows its attacker for a while. They move every tick and the browser draws their stand, move, jump and hit animations with the facing the server sends. Drops fly from the monster in an arc to the foothold below, spaced 25 units apart, and picked-up items fly to the player. The server sends 30 snapshots a second, each with its server time. The browser draws players and monsters 50 milliseconds behind the newest snapshot, interpolating between the two around that moment. Motion therefore stays smooth at the display's full refresh rate, with sprites and the camera snapped to whole device pixels. Private shops, pets and Cash Shop screens are not in the browser yet. Some skills and special maps need additional client mechanics.
+The [archive reader](../src/wz/archive.ts) parses the unencrypted v40 PKG1 format and decodes canvases to PNG. [Client assets](../src/wz/assets.ts) turn fields, life, icons and looks into JSON that the [renderer](../src/client/scene.ts) draws through [art loading](../src/client/art.ts). The browser routes under `/wz/` serve only canvases, sounds and derived JSON. Movement uses the client's constants: 125 pixels a second walking, a 555 pixels a second jump under 2000 pixels a second squared of gravity, vertical footholds as walls, and equipment speed and jump bonuses. Monsters in a field a browser player controls move like the client drives them: each walks at its own speed from its `speed` stat (a snail at about 27 pixels a second, a speed-0 monster at about 78), stands or walks a random way for a second or two at a time, hops if it has a jump animation, turns at the ends of its platform and at walls, flinches and slides back when hit, then follows its attacker for a while. They move every tick and the browser draws their stand, move, jump and hit animations with the facing the server sends. Drops fly from the monster in an arc to the foothold below, spaced 25 units apart, and picked-up items fly to the player. The server sends 30 snapshots a second, each with its server time. The browser draws players and monsters 50 milliseconds behind the newest snapshot, interpolating between the two around that moment. Motion therefore stays smooth at the display's full refresh rate, with sprites and the camera snapped to whole device pixels. Private shops and pets are not in the browser yet. Some skills and special maps need additional client mechanics.
 
 [Browser sessions](../src/browser/host.ts) validate [commands](../src/browser/messages.ts) and claim accounts in the runtime. [Gameplay](../src/browser/adventure.ts) routes actions through the player handlers. The server simulates movement at 30 Hz against cached footholds, sends static terrain on field entry and a snapshot of nearby players, monsters and drops each tick. See [architecture](architecture.md) for how the pieces fit.
 

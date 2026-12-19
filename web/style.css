@@ -4707,3 +4707,204 @@ body.binding .cap:not(.fixed) {
   margin-left: auto;
   padding: 0 20px;
 }
+
+/* Cash Shop: the balance and meso exchange on top, goods and locker below. */
+.w.w-cash {
+  width: 700px;
+}
+.w-cash .balance {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 0 -2px 10px;
+  padding: 10px 14px;
+  border: 1px solid #e3b25c;
+  border-radius: 12px;
+  background: linear-gradient(#fff8e6, #ffeec4);
+}
+.w-cash .points {
+  display: grid;
+  min-width: 120px;
+}
+.w-cash .points small {
+  color: #8a5a00;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.w-cash .points b {
+  color: #3d2400;
+  font:
+    900 30px/1.1 Nunito,
+    sans-serif;
+}
+.w-cash .exchange {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 8px;
+}
+.w-cash .exchange input {
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid #d4b47a;
+  border-radius: 8px;
+  font:
+    800 14px Nunito,
+    sans-serif;
+}
+.w-cash .exchange small {
+  grid-column: 1 / -1;
+  color: #8a5a00;
+  font-weight: 700;
+}
+.w-cash section:first-child > input {
+  width: 100%;
+  height: 30px;
+  margin: 0 0 6px;
+  padding: 0 10px;
+  border: 1px solid #c3cfdf;
+  border-radius: 8px;
+  font:
+    700 12.5px Nunito,
+    sans-serif;
+}
+.w-cash .list,
+.w-cash section:first-child .list {
+  height: 300px;
+}
+.w-cash section:last-child .list {
+  height: 336px;
+}
+.w-cash .trow .cb {
+  min-width: 54px;
+}
+
+/* Settings: grouped switches, sliders and the interface size. */
+.w.w-settings {
+  width: 380px;
+}
+.w-settings .group {
+  display: grid;
+  gap: 8px;
+  margin: 0 -2px 10px;
+  padding: 10px 12px;
+  border: 1px solid #d5dde8;
+  border-radius: 10px;
+  background: #fff;
+}
+.w-settings h3 {
+  margin: 0;
+  color: #59647a;
+  font:
+    900 11px/1 Nunito,
+    sans-serif;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.w-settings .slider {
+  display: grid;
+  grid-template-columns: 64px 1fr 44px;
+  align-items: center;
+  gap: 10px;
+  color: #22304a;
+  font-weight: 800;
+}
+.w-settings .slider output {
+  color: #59647a;
+  font-weight: 800;
+  text-align: right;
+}
+.w-settings input[type='range'] {
+  appearance: none;
+  height: 8px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, #f0811c var(--fill, 50%), #dde4ee var(--fill, 50%));
+  cursor: pointer;
+}
+.w-settings input[type='range']::-webkit-slider-thumb {
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: #f0811c;
+  box-shadow: 0 1px 4px #0005;
+}
+.w-settings input[type='range']::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: #f0811c;
+}
+.w-settings .toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+}
+.w-settings .toggle input {
+  appearance: none;
+  flex: none;
+  position: relative;
+  width: 40px;
+  height: 22px;
+  margin: 0;
+  border-radius: 11px;
+  background: #c8d1dd;
+  transition: background 0.15s;
+}
+.w-settings .toggle input::after {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px #0004;
+  transition: translate 0.15s;
+}
+.w-settings .toggle input:checked {
+  background: #3aa655;
+}
+.w-settings .toggle input:checked::after {
+  translate: 18px 0;
+}
+.w-settings .toggle span {
+  display: grid;
+}
+.w-settings .toggle b {
+  color: #22304a;
+}
+.w-settings .toggle small {
+  color: #6a7690;
+  font-weight: 700;
+}
+.w-settings .seg {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+.w-settings .seg button,
+.w-settings .seg button:hover {
+  min-height: 32px;
+  border: 1px solid #c3cfdf;
+  border-radius: 8px;
+  background: linear-gradient(#fff, #edf1f6);
+  box-shadow: none;
+  color: #22304a;
+  font:
+    800 12px Nunito,
+    sans-serif;
+  text-shadow: none;
+  transform: none;
+}
+.w-settings .seg button[aria-pressed='true'] {
+  border-color: #a4480a;
+  background: linear-gradient(#ffb357, #f0811c);
+  color: #fff;
+}

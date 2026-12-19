@@ -11,6 +11,30 @@ let enabled = (() => {
   }
 })();
 export const soundOn = () => enabled;
+// Music and effects volumes from 0 to 1, kept between visits.
+const volumeKey = 'razzle.volume.v1';
+const levels: { music: number; effects: number } = (() => {
+  const fallback = { music: 0.35, effects: 0.6 };
+  try {
+    const saved = JSON.parse(localStorage.getItem(volumeKey) ?? 'null') as typeof fallback | null;
+    return saved && typeof saved.music === 'number' && typeof saved.effects === 'number'
+      ? saved
+      : fallback;
+  } catch {
+    return fallback;
+  }
+})();
+export const volume = () => ({ ...levels });
+export function setVolume(kind: 'music' | 'effects', value: number) {
+  levels[kind] = Math.max(0, Math.min(1, value));
+  bgm.volume = levels.music;
+  if (effects) effects.gain.value = levels.effects;
+  try {
+    localStorage.setItem(volumeKey, JSON.stringify(levels));
+  } catch {
+    // Volumes last for this visit.
+  }
+}
 // Browsers start audio only after the first click or key press.
 function unlock() {
   ctx ??= new AudioContext();
@@ -25,7 +49,7 @@ addEventListener('pointerdown', unlock, true);
 addEventListener('keydown', unlock, true);
 const bgm = new Audio();
 bgm.loop = true;
-bgm.volume = 0.35;
+bgm.volume = levels.music;
 let track: string | undefined;
 const url = (name: string) => '/wz/sound/' + name.split('/').map(encodeURIComponent).join('/') + '.mp3';
 
@@ -64,7 +88,7 @@ export function sfx(name: string | undefined) {
     if (!b || !enabled) return;
     if (!effects) {
       effects = audio.createGain();
-      effects.gain.value = 0.6;
+      effects.gain.value = levels.effects;
       effects.connect(audio.destination);
     }
     const source = audio.createBufferSource();

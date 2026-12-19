@@ -15,6 +15,7 @@ import { Herd, gait, act as mobAct } from './mobs.ts';
 import { AdminTools } from './admin.ts';
 import { damageMob } from '../game/combat.ts';
 import { moderate, online } from '../game/moderation.ts';
+import { cashView, shopCommand } from '../game/shop.ts';
 
 export function appearance(c: Character) {
   return [30020, 31040].includes(c.hair) ? 1 : [30000, 31050].includes(c.hair) ? 2 : 0;
@@ -847,6 +848,14 @@ export class Adventure {
           reports: p.store.reports(),
           audit: p.store.auditLog(),
         });
+      }
+      case 'cash': {
+        if (msg.op !== 'open') {
+          if (p.busy || !c.hp) return this.notice('Finish what you are doing first.');
+          shopCommand(p, msg.op, String(msg.n ?? 0), msg.name);
+          this.statsDirty = true;
+        }
+        return this.send({ type: 'cash', ...cashView(p) });
       }
       case 'party':
         return this.party(msg);

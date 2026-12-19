@@ -3,6 +3,7 @@ import type { Bonus } from '../game/data.ts';
 import { z } from 'zod';
 import { settingKeys, type SettingsView } from '../server/settings.ts';
 import { moderationOps, type online } from '../game/moderation.ts';
+import type { cashView } from '../game/shop.ts';
 import type { AuditEntry, ReportEntry } from '../server/store.ts';
 
 export const creationKeys = [
@@ -119,6 +120,14 @@ export const command = z.discriminatedUnion('type', [
     amount: z.int().min(-2147483647).max(2147483647).optional(),
   }),
   z.object({ type: z.literal('roster') }),
+  // The Cash Shop: open shows points, catalogue and locker; the rest act on them.
+  z.object({
+    type: z.literal('cash'),
+    op: z.enum(['open', 'buy', 'gift', 'exchange', 'claim']),
+    // A catalogue number, a locker position from 1, or a number of points.
+    n: z.int().min(1).max(100000).optional(),
+    name: z.string().trim().min(1).max(12).optional(),
+  }),
   // Administrators moderate: list returns players online, open reports and the audit log.
   z.object({
     type: z.literal('mod'),
@@ -320,6 +329,7 @@ export type Event =
   /** The quest log, sent when it changes. Marks are keyed by NPC template. */
   | ({ type: 'quests' } & Journal)
   | { type: 'kicked' | 'broadcast'; text: string }
+  | ({ type: 'cash' } & ReturnType<typeof cashView>)
   | {
       type: 'moderation';
       players: ReturnType<typeof online>;

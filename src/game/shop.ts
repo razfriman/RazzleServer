@@ -168,6 +168,28 @@ export function shopCommand(p: Player, cmd: string, arg?: string, name?: string)
     return p.notice('Check the product, recipient, balance and locker space.');
   p.notice('Delivered to the locker.');
 }
+/** What the Cash Shop window shows: points, the catalogue and the locker. */
+export function cashView(p: Player) {
+  const { c, store, data } = p;
+  const wallet = current(store, c, p.channel.now());
+  return {
+    points: wallet.points,
+    rate: 1000,
+    catalog: [...catalog].map(([sn, product]) => ({
+      sn,
+      id: product.item,
+      name: data.names.Items[product.item] ?? 'Item ' + product.item,
+      cost: product.cost,
+      ...(product.days && { days: product.days }),
+    })),
+    locker: wallet.items.map((i) => ({
+      id: i.id,
+      name: data.names.Items[i.id] ?? 'Item ' + i.id,
+      quantity: i.quantity,
+      ...(i.expires && { expires: i.expires }),
+    })),
+  };
+}
 export function expireItems(p: Player, now: number) {
   for (const i of p.c.items)
     if (i.expires && i.expires <= now) {
