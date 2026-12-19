@@ -10,6 +10,7 @@ export type WinKey =
   | 'skills'
   | 'quests'
   | 'friends'
+  | 'messenger'
   | 'guild'
   | 'cash'
   | 'settings'
@@ -37,6 +38,7 @@ export const winNames: Record<WinKey, string> = {
   skills: 'Skills',
   quests: 'Quests',
   friends: 'Friends',
+  messenger: 'Messenger',
   guild: 'Guild',
   cash: 'Cash Shop',
   settings: 'Settings',

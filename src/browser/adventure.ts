@@ -217,6 +217,7 @@ export class Adventure {
         this.send({ type: 'jukebox', item, name: item && r.remaining ? r.string(4096) : '' });
         break;
       }
+      case Out.Messenger:
       case Out.PlayerInteraction:
         // Trades and stalls show through the community view.
         this.communityDirty = true;
@@ -462,6 +463,8 @@ export class Adventure {
     const invite = social.invitation(p);
     const trade = p.trade?.view(p);
     const stall = p.merchant?.view(p);
+    const messenger = social.messengerView(p);
+    const messengerInvite = social.messengerInvite(p);
     const named = (o: NonNullable<typeof trade>['mine']) => ({
       ...o,
       items: o.items.map((i) => ({ ...i, name: data.names.Items[i.id] ?? 'Item ' + i.id })),
@@ -505,6 +508,8 @@ export class Adventure {
         .slice(0, 20)
         .map(member),
       ...(stall && { stall }),
+      ...(messenger && { messenger }),
+      ...(messengerInvite && { messengerInvite: { from: messengerInvite.from } }),
       ...(trade && {
         trade: {
           state: trade.state,
@@ -769,6 +774,44 @@ export class Adventure {
     if (op.id !== undefined)
       this.packet(In.Buddy, new Writer().u8(op.op === 'accept' ? 2 : 3).i32(op.id));
     // The other side's list refreshes on its next read.
+  }
+  private messenger(op: Extract<Command, { type: 'messenger' }>) {
+    const { p } = this;
+    const go = (x: Writer) => this.packet(In.CuiMessenger, x);
+    const room = p.social.messengerView(p);
+    switch (op.op) {
+      case 'open':
+        if (!room) go(new Writer().u8(0).i32(0));
+        return;
+      case 'invite': {
+        if (!op.name) return;
+        if (!room) go(new Writer().u8(0).i32(0));
+        if ((p.social.messengerView(p)?.members.length ?? 3) >= 3)
+          return this.notice('The messenger holds three people.');
+        const q = p.social.named(op.name);
+        if (!q || q === p) return this.notice(op.name + ' is not online.');
+        if (p.social.messengerView(q))
+          return this.notice(q.c.name + ' is already chatting with others.');
+        go(new Writer().u8(3).string(q.c.name));
+        return this.notice('Invited ' + q.c.name + ' to chat.');
+      }
+      case 'accept': {
+        const invite = p.social.messengerInvite(p);
+        if (!invite) return this.notice('That invitation has expired.');
+        if (room) go(new Writer().u8(2));
+        go(new Writer().u8(0).i32(invite.id));
+        if (!p.social.messengerView(p)) this.notice('That chat is full or closed.');
+        return;
+      }
+      case 'decline':
+        return go(new Writer().u8(5));
+      case 'say':
+        if (room && op.text) go(new Writer().u8(6).string(op.text));
+        return;
+      case 'leave':
+        if (room) go(new Writer().u8(2));
+        return;
+    }
   }
   private stall(op: Extract<Command, { type: 'stall' }>) {
     const { p } = this;
@@ -1234,6 +1277,9 @@ export class Adventure {
       case 'buddy':
         this.communityDirty = true;
         return this.buddy(msg);
+      case 'messenger':
+        this.communityDirty = true;
+        return this.messenger(msg);
       case 'stall':
         this.communityDirty = true;
         this.stall(msg);

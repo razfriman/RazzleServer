@@ -35,7 +35,13 @@ export function connect(port: number, timeout = 14000) {
 }
 
 /** Sign in (registering if asked), make a character if there is none, and enter the game. */
-export async function player(port: number, name: string, register: boolean, timeout?: number) {
+export async function player(
+  port: number,
+  name: string,
+  register: boolean,
+  timeout?: number,
+  channel = 0,
+) {
   const c = connect(port, timeout);
   await c.read('hello');
   c.send({ type: 'login', name, password: 'testing', register });
@@ -45,7 +51,7 @@ export async function player(port: number, name: string, register: boolean, time
     roster = await c.read('roster');
   }
   const id = roster.characters[0]!.id;
-  c.send({ type: 'enter', id, channel: 0 });
+  c.send({ type: 'enter', id, channel });
   const field = await c.read('field');
   return { ...c, id, field };
 }

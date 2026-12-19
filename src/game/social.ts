@@ -25,6 +25,31 @@ export class Social {
   private groups = new Map<number, Party>();
   private invitations = new Map<number, Invitation>();
   private rooms = new Map<number, Map<number, number>>();
+  /** The latest lines said in each messenger room, with who came and went. */
+  private logs = new WeakMap<Map<number, number>, string[]>();
+  private note(room: Map<number, number>, line: string) {
+    this.logs.set(room, [...(this.logs.get(room) ?? []), line].slice(-40));
+  }
+  /** Your messenger room as the browser shows it: who is in it, and what was said. */
+  messengerView(p: Player) {
+    const room = this.rooms.get(p.c.id);
+    if (!room) return;
+    return {
+      members: [...room]
+        .sort((a, b) => a[1] - b[1])
+        .flatMap(([id]) => {
+          const q = this.online.get(id);
+          return q ? [{ id, name: q.c.name, channel: q.channel.index + 1, me: id === p.c.id }] : [];
+        }),
+      lines: this.logs.get(room) ?? [],
+    };
+  }
+  /** Who asked you into their messenger, while the invitation stands. */
+  messengerInvite(p: Player) {
+    const invite = this.invites.get(p.c.id);
+    if (!invite || invite.until <= p.channel.now() || !this.rooms.has(invite.from)) return;
+    return { id: invite.id, from: this.online.get(invite.from)?.c.name ?? '' };
+  }
   private invites = new Map<number, Invitation>();
   private next = 1;
   party(p: Player) {
@@ -238,6 +263,8 @@ export class Social {
     const packet = message(2).i32(room.get(id)!);
     room.delete(id);
     this.rooms.delete(id);
+    const name = this.online.get(id)?.c.name;
+    if (name) this.note(room, name + ' left.');
     for (const other of room.keys()) this.online.get(other)?.send(packet);
   }
   messenger(p: Player, r: Reader) {
@@ -264,6 +291,7 @@ export class Social {
       }
       room.set(id, slot);
       this.rooms.set(id, room);
+      if (room.size > 1) this.note(room, p.c.name + ' joined.');
     } else if (op === 2) this.closeMessenger(id);
     else if (op === 3 && room && room.size < 3) {
       const contact = p.store.identity(p.c.world, r.string(12));
@@ -273,7 +301,9 @@ export class Social {
       q.send(message(3).string(p.c.name).u8(0).i32(id).u8(0));
     } else if (op === 5) this.invites.delete(id);
     else if (op === 6 && room && p.ready('messenger', 250)) {
-      const packet = message(6).string(p.c.name + ' : ' + r.string(160));
+      const line = p.c.name + ' : ' + r.string(160);
+      this.note(room, line);
+      const packet = message(6).string(line);
       for (const member of room.keys()) if (member !== id) this.online.get(member)?.send(packet);
     }
   }

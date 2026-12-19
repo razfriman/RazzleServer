@@ -516,6 +516,8 @@ export class Player {
         In.ChangeField,
         In.CommandWhisperFind,
         In.MobMovement,
+        // The messenger is its own window, usable while trading or minding a stall.
+        In.CuiMessenger,
       ].some((value) => value === op)
     )
       return this.stats();

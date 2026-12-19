@@ -216,6 +216,13 @@ export const command = z.discriminatedUnion('type', [
     quantity: z.int().min(1).max(32767).optional(),
     amount: z.int().min(1).max(2147483647).optional(),
   }),
+  // The messenger: a chat room of up to three players, across channels.
+  z.object({
+    type: z.literal('messenger'),
+    op: z.enum(['open', 'invite', 'accept', 'decline', 'say', 'leave']),
+    name: z.string().min(1).max(12).optional(),
+    text: z.string().min(1).max(160).optional(),
+  }),
   // Personal stalls in the Free Market: the seller sets up and opens one,
   // shoppers visit, buy and chat.
   z.object({
@@ -544,6 +551,12 @@ export interface Community {
   };
   /** The stall you run or are visiting. */
   stall?: StallView;
+  /** Your messenger room. */
+  messenger?: {
+    members: { id: number; name: string; channel: number; me: boolean }[];
+    lines: string[];
+  };
+  messengerInvite?: { from: string };
 }
 export interface StallView {
   owner: string;

@@ -287,6 +287,8 @@ function spec(kind: WinKey): Spec | undefined {
       return { build: () => questWindow(), at: [0.75, 0.18] };
     case 'friends':
       return { build: () => friendsWindow(), at: [0.22, 0.22] };
+    case 'messenger':
+      return { build: () => messengerWindow(), at: [0.7, 0.55] };
     case 'guild':
       return { build: () => guildWindow(), at: [0.3, 0.18] };
     case 'cash':
@@ -307,6 +309,7 @@ function openWindow(kind: WinKey, toggle = false) {
   if (!s) return kind === 'admin' && stats ? say('Only administrators can open that.') : undefined;
   if (toggle && desk.has(kind)) return desk.close(kind);
   if (kind === 'cash') send({ type: 'cash', op: 'open' });
+  if (kind === 'messenger' && !crowd?.messenger) send({ type: 'messenger', op: 'open' });
   signatures.set(kind, signature(kind));
   desk.show(kind, s);
 }
@@ -333,11 +336,13 @@ function signature(kind: string) {
     case 'quests':
       return JSON.stringify([questLog, questTab]);
     case 'friends': {
-      const { trade: _, stall: __, ...rest } = crowd ?? {};
+      const { trade: _, stall: __, messenger: ___, ...rest } = crowd ?? {};
       return JSON.stringify([rest, friendsTab]);
     }
     case 'trade':
       return JSON.stringify([crowd?.trade, s.items.filter((i) => i.slot > 0), s.meso, tradeTab]);
+    case 'messenger':
+      return JSON.stringify(crowd?.messenger ?? null);
     case 'stall':
       return JSON.stringify([crowd?.stall, naming, s.items.filter((i) => i.slot > 0), s.meso, tradeTab]);
     case 'guild':
@@ -390,6 +395,10 @@ function menu() {
     button('Settings', () => {
       close();
       openWindow('settings');
+    }),
+    button('Messenger', () => {
+      close();
+      openWindow('messenger');
     }),
     button('Return to town', () => {
       close();
@@ -1983,6 +1992,7 @@ let shopData: ShopMsg | undefined,
 desk.onClose = (kind) => {
   if ((kind === 'shop' || kind === 'storage') && !quietClose) action('cancel');
   if (kind === 'trade' && !quietClose && crowd?.trade) send({ type: 'trade', op: 'cancel' });
+  if (kind === 'messenger' && !quietClose && crowd?.messenger) send({ type: 'messenger', op: 'leave' });
   if (kind === 'stall') {
     naming = false;
     if (!quietClose && crowd?.stall) send({ type: 'stall', op: 'close' });
@@ -2209,6 +2219,15 @@ function community(msg: Community) {
     desk.close('trade');
     quietClose = false;
   }
+  // The messenger opens when you join a chat, and says what is new while it is closed.
+  if (msg.messenger && !before?.messenger && !desk.has('messenger')) openWindow('messenger');
+  else if (!msg.messenger && before?.messenger && desk.has('messenger')) {
+    quietClose = true;
+    desk.close('messenger');
+    quietClose = false;
+  }
+  for (const line of msg.messenger?.lines.slice(before?.messenger?.lines.length ?? 0) ?? [])
+    if (!desk.has('messenger') && !line.startsWith(stats?.name + ' : ')) log('Messenger · ' + line);
   // The stall window follows the stall you run or visit.
   if (msg.stall) {
     naming = false;
@@ -2243,6 +2262,7 @@ function invites() {
     crowd?.invite,
     crowd?.guildInvite,
     crowd?.trade?.state === 'invited' && crowd.trade.theirs?.name,
+    crowd?.messengerInvite?.from,
   ]);
   if (key === inviteKey) return;
   inviteKey = key;
@@ -2267,6 +2287,13 @@ function invites() {
       'Join',
       () => send({ type: 'guild', op: 'accept' }),
       () => send({ type: 'guild', op: 'decline' }),
+    );
+  if (crowd?.messengerInvite)
+    card(
+      crowd.messengerInvite.from + ' invited you to chat in the messenger.',
+      'Chat',
+      () => send({ type: 'messenger', op: 'accept' }),
+      () => send({ type: 'messenger', op: 'decline' }),
     );
   if (crowd?.trade?.state === 'invited')
     card(
@@ -2384,7 +2411,10 @@ function friendsWindow() {
               clientButton('Accept', () => send({ type: 'buddy', op: 'accept', id: b.id }), 'orange'),
               clientButton('Decline', () => send({ type: 'buddy', op: 'remove', id: b.id }), 'blue'),
             ]
-          : [clientButton('Remove', () => send({ type: 'buddy', op: 'remove', id: b.id }), 'blue')];
+          : [
+              ...(b.online ? [messengerButton(b.name)] : []),
+              clientButton('Remove', () => send({ type: 'buddy', op: 'remove', id: b.id }), 'blue'),
+            ];
       const row = person(b.name, sub, ...actions);
       row.classList.toggle('off', !b.online && !b.pending);
       row.classList.toggle('online', b.online);
@@ -2407,7 +2437,14 @@ function nearbyRow(m: Community['nearby'][number]) {
   const buddy = clientButton('Buddy', () => send({ type: 'buddy', op: 'add', id: m.id }), 'blue');
   buddy.disabled = !!isBuddy;
   const trade = clientButton('Trade', () => send({ type: 'trade', op: 'invite', id: m.id }), 'green');
-  return person(m.name, `Lv. ${m.level} ${jobName(m.job)}`, party, buddy, trade);
+  return person(
+    m.name,
+    `Lv. ${m.level} ${jobName(m.job)}`,
+    party,
+    buddy,
+    trade,
+    messengerButton(m.name),
+  );
 }
 /** A small card by a clicked player: party, buddy and trade. */
 function playerMenu(id: number, x: number, y: number) {
@@ -3334,6 +3371,66 @@ function swapWindow(s: Stats) {
     clientButton('Cancel', () => send({ type: 'trade', op: 'cancel' }), 'blue'),
   );
   w.append(yours, foot);
+  return w;
+}
+
+// ---- Messenger -----------------------------------------------------------------
+// A chat room of up to three players on any channel. Opening the window starts
+// one; invite people by name or with Chat beside a buddy or player nearby.
+function messengerButton(name: string) {
+  const b = clientButton('Chat', () => send({ type: 'messenger', op: 'invite', name }), 'blue');
+  b.title = 'Invite ' + name + ' to the messenger';
+  b.disabled =
+    (crowd?.messenger?.members.length ?? 0) >= 3 ||
+    !!crowd?.messenger?.members.some((m) => m.name === name);
+  return b;
+}
+function messengerWindow() {
+  const w = frame('w-messenger', 'Messenger');
+  const room = crowd?.messenger;
+  const people = node('div', '', 'people');
+  for (let i = 0; i < 3; i++) {
+    const m = room?.members[i];
+    const seat = node('div', '', 'seat' + (m ? '' : ' empty') + (m?.me ? ' me' : ''));
+    seat.append(node('i', m ? m.name.slice(0, 1).toUpperCase() : '+', 'face'));
+    seat.append(
+      node('b', m ? m.name : 'Open seat'),
+      node('small', m ? 'Ch. ' + m.channel : 'Invite below'),
+    );
+    people.append(seat);
+  }
+  const talk = node('div', '', 'well talk');
+  talk.dataset.scroll = 'messenger-talk';
+  for (const line of room?.lines ?? []) {
+    const p = node('p', line);
+    if (!line.includes(' : ')) p.className = 'event';
+    else if (line.startsWith((stats?.name ?? '') + ' : ')) p.className = 'mine';
+    talk.append(p);
+  }
+  if (!room?.lines.length)
+    talk.append(
+      node(
+        'p',
+        room && room.members.length > 1
+          ? 'Say hello.'
+          : 'Invite up to two friends to chat across channels.',
+        'hint',
+      ),
+    );
+  queueMicrotask(() => (talk.scrollTop = talk.scrollHeight));
+  const sayForm = nameForm(
+    'Say something',
+    'Say',
+    (text) => send({ type: 'messenger', op: 'say', text }),
+    160,
+  );
+  const foot = node('footer');
+  if ((room?.members.length ?? 0) < 3)
+    foot.append(
+      nameForm('Invite by name', 'Invite', (name) => send({ type: 'messenger', op: 'invite', name })),
+    );
+  foot.append(clientButton('Leave', () => desk.close('messenger'), 'blue'));
+  w.append(people, talk, sayForm, foot);
   return w;
 }
 

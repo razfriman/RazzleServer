@@ -5855,3 +5855,100 @@ svg.emblem {
 .w-stall footer .grow {
   flex: 1;
 }
+
+/* The messenger: three seats, the conversation, and a line to type in. */
+.w.w-messenger {
+  width: 400px;
+}
+.w-messenger .people {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.w-messenger .seat {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  padding: 8px 4px 6px;
+  border: 1px solid #d6dde8;
+  border-radius: 10px;
+  background: linear-gradient(#fff, #f1f5fa);
+  text-align: center;
+}
+.w-messenger .seat.me {
+  border-color: #ffc98a;
+  background: linear-gradient(#fffaf0, #ffefd6);
+}
+.w-messenger .seat.empty {
+  border-style: dashed;
+  background: transparent;
+  opacity: 0.7;
+}
+.w-messenger .face {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: linear-gradient(#8fb7ff, #4f7fd9);
+  color: #fff;
+  font:
+    900 16px/1 Nunito,
+    system-ui,
+    sans-serif;
+  font-style: normal;
+  text-shadow: 0 1px #2c4f96;
+}
+.w-messenger .seat.me .face {
+  background: linear-gradient(#ffb357, #f0811c);
+  text-shadow: 0 1px #8a3c06;
+}
+.w-messenger .seat.empty .face {
+  background: #e3e9f1;
+  color: #8a97ad;
+  text-shadow: none;
+}
+.w-messenger .seat b {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.w-messenger .seat small {
+  color: #6a7690;
+  font-weight: 700;
+}
+.w-messenger .talk {
+  display: grid;
+  align-content: start;
+  gap: 3px;
+  height: 180px;
+  padding: 6px 8px;
+  overflow-y: auto;
+}
+.w-messenger .talk p {
+  margin: 0;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.w-messenger .talk p.mine {
+  color: #a4480a;
+}
+.w-messenger .talk p.event {
+  color: #6a7690;
+  font-style: italic;
+  font-weight: 600;
+}
+.w-messenger > .byname {
+  margin-top: 6px;
+}
+.w-messenger > footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+.w-messenger > footer .byname {
+  flex: 1;
+}
