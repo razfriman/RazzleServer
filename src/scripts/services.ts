@@ -163,7 +163,22 @@ export function service(p: Player, key: string): Script | undefined {
   const destination = portals.get(key);
   if (destination !== undefined && p.data.maps.has(destination))
     return function* () {
-      if (yield confirm('Travel to ' + p.data.names.Maps[destination] + '?')) p.warp(destination);
+      // A few routes keep their fares and gates from the client's day.
+      const fare = key === 'florina2' ? 1500 : 0;
+      const level = key === 'goDungeon' ? 50 : 0;
+      if (p.c.level < level) {
+        yield say(`Only the strongest pass here. Come back at level ${level}.`);
+        return;
+      }
+      const where = p.data.names.Maps[destination];
+      if (
+        !(yield confirm(
+          fare ? `Travel to ${where} for ${fare.toLocaleString('en-US')} mesos?` : `Travel to ${where}?`,
+        ))
+      )
+        return;
+      if (fare && !p.money(-fare)) yield say(`The fare is ${fare.toLocaleString('en-US')} mesos.`);
+      else p.warp(destination);
     };
   if (key.startsWith('inside_') || key === '3jobExit')
     return function* () {
@@ -184,10 +199,19 @@ export function service(p: Player, key: string): Script | undefined {
     };
   if (key.startsWith('refine_') || key.startsWith('make_')) return refine(p);
   if (/^(skin|face|hair)_/.test(key)) return makeover(p, key);
-  if (key === 'minigame00' || key === 'holyStone' || key === 'bookPrize') return quiz;
+  if (key === 'minigame00') return quiz;
   if (key === 'begin7')
     return function* () {
-      if (yield confirm('Sail from Southperry to Lith Harbor?')) p.warp(104000000);
+      if (
+        !(yield confirm(
+          "Sail from Southperry to Victoria Island for 150 mesos? You can't come back to Maple Island.",
+        ))
+      )
+        return;
+      if (p.c.level < 7)
+        yield say('Train until level 7 first. Victoria Island is no place for beginners.');
+      else if (!p.money(-150)) yield say('The fare is 150 mesos.');
+      else p.warp(104000000);
     };
   if (key === 'subway_in' || key === 'subway_ticket')
     return function* () {

@@ -40,3 +40,9 @@ export function discard(p: Player, ids: number[]) {
     ids.map((id) => [id, held(p, id)] as [number, number]).filter(([, n]) => n > 0),
   );
 }
+
+/** Set a character flag and save it with the character. */
+export function mark(p: Player, key: string, value: number) {
+  p.c.flags[key] = value;
+  p.dirty = true;
+}

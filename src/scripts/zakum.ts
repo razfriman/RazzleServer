@@ -3,7 +3,7 @@
 // proofs and thirty gold teeth for Eyes of Fire. Dropping an Eye of Fire on
 // the altar raises Zakum (see game/reactors.ts). Our own script, after the v40 maps.
 import { choose, confirm, say, type Script } from './dialogue.ts';
-import { discard, exchange, held } from './exchange.ts';
+import { discard, exchange, held, mark } from './exchange.ts';
 import { award } from '../game/combat.ts';
 import type { Player } from '../game/player.ts';
 
@@ -100,7 +100,7 @@ function adobis(p: Player): Script {
         yield say('Make room in your etc. inventory first.');
         return;
       }
-      p.c.flags.zakumAltar = 1;
+      mark(p, 'zakumAltar', 1);
       yield say(
         "Here are your Eyes of Fire. Drop one on Zakum's altar and it will wake. The altar is open to you now; talk to me when you are ready.",
       );

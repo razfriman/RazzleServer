@@ -1,4 +1,7 @@
 import { zakum } from '../scripts/zakum.ts';
+import { crafting } from '../scripts/crafting.ts';
+import { island } from '../scripts/island.ts';
+import { gatherings } from '../scripts/gatherings.ts';
 import { aliases, labels, LiveSettings } from '../server/settings.ts';
 import { shopCommand, expireItems } from './shop.ts';
 import { prerequisite } from './skills.ts';
@@ -301,6 +304,9 @@ export class Player {
     const script =
       scripts.get(ctx.npc) ??
       zakum(this, ctx.script) ??
+      crafting(this, ctx.npc) ??
+      island(this, ctx.npc) ??
+      gatherings(this, ctx.script) ??
       specialNpc(this, ctx.script) ??
       questScript(this, ctx.npc) ??
       service(this, ctx.script) ??

@@ -1,6 +1,6 @@
 import type { Character } from './character.ts';
 import type { Player } from './player.ts';
-import { grant } from './inventory.ts';
+import { grant, remove } from './inventory.ts';
 import { Writer } from '../protocol/packet.ts';
 import { Out } from '../protocol/opcodes.ts';
 
@@ -74,6 +74,16 @@ export function advance(p: Player, id: number) {
   }
   const copy = structuredClone(c);
   const packets: Writer[] = [];
+  // The third job also asks for the Holy Stone's Necklace of Wisdom.
+  const necklace =
+    p.config.RequireJobTrials &&
+    job.level === 70 &&
+    copy.items.find((i) => i.id === 4031058 && i.slot > 0);
+  if (p.config.RequireJobTrials && job.level === 70 && !necklace) {
+    p.notice('Bring the Necklace of Wisdom from the Holy Stone first.');
+    return false;
+  }
+  if (necklace) packets.push(remove(copy, necklace, 1));
   for (const [item, amount] of job.kit) {
     const changes = grant(copy, p.data, item, amount);
     if (!changes) return false;
