@@ -5790,12 +5790,14 @@ svg.emblem {
 .w.w-stall {
   width: 540px;
 }
-.w-stall .cap {
+.w-stall .cap,
+.w-market .cap {
   display: grid;
   gap: 1px;
   justify-items: center;
 }
-.w-stall .cap small {
+.w-stall .cap small,
+.w-market .cap small {
   color: #6a7690;
   font:
     900 9px/1 Nunito,
@@ -5818,21 +5820,24 @@ svg.emblem {
   max-height: min(240px, calc((100vh - 420px) / var(--ui, 1)));
   min-height: 60px;
 }
-.w-stall .trow .note {
+.w-stall .trow .note,
+.w-market .trow .note {
   display: grid;
   justify-items: end;
   gap: 1px;
   margin-left: auto;
   text-align: right;
 }
-.w-stall .trow .note small {
+.w-stall .trow .note small,
+.w-market .trow .note small {
   color: #6a7690;
   font-weight: 800;
 }
 .w-stall .trow.sold {
   opacity: 0.55;
 }
-.w-stall .trow input.price-in {
+.w-stall .trow input.price-in,
+.w-market .trow input.price-in {
   width: 84px;
 }
 .w-stall .talk {
@@ -6225,4 +6230,102 @@ svg.emblem {
   border-color: #a4480a;
   background: linear-gradient(#ffb357, #f0811c);
   color: #fff;
+}
+
+/* The Trading Post: three modes over the trade window's rows. */
+.w.w-market {
+  width: 600px;
+}
+.w-market .modes {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 8px;
+  padding: 3px;
+  border-radius: 10px;
+  background: #dfe5f0;
+}
+.w-market .modes button {
+  flex: 1;
+  position: relative;
+  padding: 7px 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #4a5670;
+  font-weight: 900;
+}
+.w-market .modes button[aria-selected='true'] {
+  background: #fff;
+  color: #1f2a40;
+  box-shadow: 0 1px 2px #0002;
+}
+.w-market .modes .alert {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  margin-left: 6px;
+  padding: 0 4px;
+  border-radius: 9px;
+  background: #f0811c;
+  color: #fff;
+  font-size: 11px;
+}
+.w-market .searchbar {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.w-market .searchbar form {
+  display: flex;
+  gap: 6px;
+}
+.w-market .searchbar input {
+  flex: 1;
+}
+.w-market .list {
+  height: auto;
+  min-height: 120px;
+  max-height: min(380px, calc((100vh - 300px) / var(--ui, 1)));
+}
+.w-market .trow .pic {
+  position: relative;
+}
+.w-market .trow .pic .qty {
+  position: absolute;
+  right: 1px;
+  bottom: 0;
+  color: #fff;
+  font:
+    900 11px/1 Nunito,
+    system-ui,
+    sans-serif;
+  text-shadow:
+    0 0 2px #000,
+    0 0 2px #000;
+}
+.w-market .trow.sold {
+  background: #eef9e8;
+}
+.w-market .trow.returned {
+  background: #fff4e6;
+}
+.w-market .pager {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 800;
+  color: #4a5670;
+}
+.w-market .pager button {
+  min-width: 32px;
+}
+.w-market footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.w-market footer .grow {
+  flex: 1;
 }

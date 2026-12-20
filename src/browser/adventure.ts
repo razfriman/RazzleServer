@@ -20,6 +20,7 @@ import { REACH } from '../game/reactors.ts';
 import { moderate, online } from '../game/moderation.ts';
 import { permits, stallRefusal } from '../game/merchant.ts';
 import { gameSets, MiniGame, roomRefusal } from '../game/minigame.ts';
+import { buy, marketView, sell, settle } from '../game/market.ts';
 import { cashView, shopCommand } from '../game/shop.ts';
 import { expandCost, guildRules } from '../game/guilds.ts';
 /** Megaphones take a line of text; the last one reaches every channel. */
@@ -957,6 +958,8 @@ export class Adventure {
       }
     }
   }
+  /** The Trading Post tab, search and page last shown. */
+  private marketAt = { tab: 2, query: '', page: 0 };
   private readonly viewer = new Viewer();
   /** Send this player's frame; stamp identifies the tick so a field builds its entries once. */
   snapshot(stamp = -1) {
@@ -1330,6 +1333,31 @@ export class Adventure {
       case 'buddy':
         this.communityDirty = true;
         return this.buddy(msg);
+      case 'market': {
+        const view = this.marketAt;
+        const tabIndex = msg.tab ?? view.tab,
+          query = msg.query ?? (msg.tab !== undefined ? '' : view.query),
+          page =
+            msg.page ??
+            (msg.op === 'open' && (msg.tab !== undefined || msg.query !== undefined) ? 0 : view.page);
+        this.marketAt = { tab: tabIndex, query, page };
+        let refusal: string | undefined;
+        if (msg.op !== 'open') {
+          if (p.busy || !c.hp) return this.notice('Finish what you are doing first.');
+          if (msg.op === 'sell')
+            refusal = sell(
+              p,
+              msg.index !== undefined ? c.items[msg.index] : undefined,
+              msg.quantity ?? 1,
+              msg.price ?? 0,
+            );
+          else if (msg.id === undefined) return;
+          else refusal = msg.op === 'buy' ? buy(p, msg.id) : settle(p, msg.id);
+          if (refusal) this.notice(refusal);
+          else this.statsDirty = true;
+        }
+        return this.send({ type: 'market', ...marketView(p, tabIndex, query, page) });
+      }
       case 'messenger':
         this.communityDirty = true;
         return this.messenger(msg);

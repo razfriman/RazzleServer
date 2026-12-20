@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import type { Wallet } from '../game/shop.ts';
-import type { Character, Storage } from '../game/character.ts';
+import type { Character, Item, Storage } from '../game/character.ts';
 
 export interface Account {
   id: number;
@@ -110,6 +110,21 @@ function hash(password: string, salt: Uint8Array) {
   );
 }
 
+/** An item on the Trading Post. */
+export interface Listing {
+  id: number;
+  seller: number;
+  sellerName: string;
+  item: Item;
+  name: string;
+  price: number;
+  created: number;
+  expires: number;
+  /** Open for sale; sold, with mesos to collect; returned, to take back; or done. */
+  status: 'open' | 'sold' | 'returned' | 'done';
+  buyerName: string;
+  proceeds: number;
+}
 export class Store {
   private db: DatabaseSync;
   private pending = 0;
@@ -186,6 +201,16 @@ export class Store {
      created INTEGER NOT NULL, edited INTEGER NOT NULL DEFAULT 0
     ) STRICT;
     CREATE INDEX IF NOT EXISTS guild_board ON guild_posts(guild,parent,id);
+    CREATE TABLE IF NOT EXISTS market(
+     id INTEGER PRIMARY KEY, world INTEGER NOT NULL,
+     seller INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE, seller_name TEXT NOT NULL,
+     item INTEGER NOT NULL, name TEXT NOT NULL COLLATE NOCASE, tab INTEGER NOT NULL, state TEXT NOT NULL,
+     price INTEGER NOT NULL CHECK(price > 0), created INTEGER NOT NULL, expires INTEGER NOT NULL,
+     status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','sold','returned','done')),
+     buyer_name TEXT NOT NULL DEFAULT '', proceeds INTEGER NOT NULL DEFAULT 0, closed INTEGER NOT NULL DEFAULT 0
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS market_open ON market(world,status,tab,id);
+    CREATE INDEX IF NOT EXISTS market_seller ON market(seller,status);
     COMMIT;
     `);
     // Version 3 adds bans, mutes and resolved reports to older databases.
@@ -681,6 +706,124 @@ export class Store {
       .prepare('SELECT state FROM vaults WHERE account=? AND world=?')
       .get(c.account, c.world);
     return row ? JSON.parse(String(row.state)) : { meso: 0, items: [] };
+  }
+  // ---- The Trading Post: world-wide listings that outlast their seller's session. ----
+  private marketRow = (r: Record<string, unknown>): Listing => ({
+    id: Number(r.id),
+    seller: Number(r.seller),
+    sellerName: String(r.seller_name),
+    item: JSON.parse(String(r.state)) as Item,
+    name: String(r.name),
+    price: Number(r.price),
+    created: Number(r.created),
+    expires: Number(r.expires),
+    status: String(r.status) as Listing['status'],
+    buyerName: String(r.buyer_name),
+    proceeds: Number(r.proceeds),
+  });
+  /** Put an item up for sale: the seller's character, already without it, is saved with the listing. */
+  listForSale(c: Character, item: Item, name: string, price: number, now: number, days: number) {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.save(c);
+      const id = this.db
+        .prepare(
+          'INSERT INTO market(world,seller,seller_name,item,name,tab,state,price,created,expires) VALUES(?,?,?,?,?,?,?,?,?,?)',
+        )
+        .run(
+          c.world,
+          c.id,
+          c.name,
+          item.id,
+          name,
+          Math.floor(item.id / 1000000),
+          JSON.stringify(item),
+          price,
+          now,
+          now + days * 86400000,
+        ).lastInsertRowid;
+      this.db.exec('COMMIT');
+      return Number(id);
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+  /** Open listings in a world, newest first, by inventory tab and name. */
+  marketSearch(world: number, now: number, tab: number, query: string, page: number, size: number) {
+    this.expireListings(now);
+    const where = 'world=? AND status=? AND tab=? AND name LIKE ?';
+    const args = [world, 'open', tab, '%' + query.replace(/[%_]/g, '') + '%'] as const;
+    const total = Number(
+      this.db.prepare(`SELECT count(*) n FROM market WHERE ${where}`).get(...args)?.n,
+    );
+    const rows = this.db
+      .prepare(`SELECT * FROM market WHERE ${where} ORDER BY id DESC LIMIT ? OFFSET ?`)
+      .all(...args, size, page * size);
+    return { total, listings: rows.map(this.marketRow) };
+  }
+  /** Everything a character has listed that still needs them: open, sold and not collected, or returned. */
+  marketMine(seller: number, now: number) {
+    this.expireListings(now);
+    return this.db
+      .prepare(
+        "SELECT * FROM market WHERE seller=? AND status IN ('open','sold','returned') ORDER BY id DESC",
+      )
+      .all(seller)
+      .map(this.marketRow);
+  }
+  marketListing(id: number) {
+    const row = this.db.prepare('SELECT * FROM market WHERE id=?').get(id);
+    return row ? this.marketRow(row) : undefined;
+  }
+  /** Listings past their time go back to their sellers. */
+  private expireListings(now: number) {
+    this.db.prepare("UPDATE market SET status='returned' WHERE status='open' AND expires<=?").run(now);
+  }
+  /**
+   * Buy a listing: only if it is still open, in one transaction with the
+   * buyer's character, which already holds the item and has paid.
+   */
+  buyListing(id: number, buyer: Character, proceeds: number, now: number) {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const done = this.db
+        .prepare(
+          "UPDATE market SET status='sold', buyer_name=?, proceeds=?, closed=? WHERE id=? AND status='open' AND expires>?",
+        )
+        .run(buyer.name, proceeds, now, id, now).changes;
+      if (!done) {
+        this.db.exec('ROLLBACK');
+        return false;
+      }
+      this.save(buyer);
+      this.db.exec('COMMIT');
+      return true;
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+  /** Close a listing the seller takes back or collects, with the seller's updated character. */
+  settleListing(id: number, seller: Character, from: Listing['status'][], now: number) {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const done = this.db
+        .prepare(
+          `UPDATE market SET status='done', closed=? WHERE id=? AND seller=? AND status IN (${from.map(() => '?').join(',')})`,
+        )
+        .run(now, id, seller.id, ...from).changes;
+      if (!done) {
+        this.db.exec('ROLLBACK');
+        return false;
+      }
+      this.save(seller);
+      this.db.exec('COMMIT');
+      return true;
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
   }
   saveTrade(a: Character, b: Character) {
     this.db.exec('BEGIN IMMEDIATE');

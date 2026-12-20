@@ -1,3 +1,4 @@
+import type { marketView } from '../game/market.ts';
 import type { journal } from '../game/quests.ts';
 import type { Bonus } from '../game/data.ts';
 import { z } from 'zod';
@@ -215,6 +216,20 @@ export const command = z.discriminatedUnion('type', [
     index: id.optional(),
     quantity: z.int().min(1).max(32767).optional(),
     amount: z.int().min(1).max(2147483647).optional(),
+  }),
+  // The Trading Post: browse a tab, sell from the bag, buy, and collect or take back.
+  z.object({
+    type: z.literal('market'),
+    op: z.enum(['open', 'sell', 'buy', 'settle']),
+    tab: z.int().min(1).max(4).optional(),
+    query: z.string().max(30).optional(),
+    page: z.int().min(0).max(10000).optional(),
+    // Index into the stats item list, to sell.
+    index: id.optional(),
+    quantity: z.int().min(1).max(32767).optional(),
+    price: z.int().min(1).max(2147483647).optional(),
+    // A listing, to buy or settle.
+    id: id.optional(),
   }),
   // Omok and Match Cards rooms.
   z.object({
@@ -536,6 +551,7 @@ export type Event =
   | ({ type: 'quests' } & Journal)
   | { type: 'kicked' | 'broadcast'; text: string }
   | ({ type: 'cash' } & ReturnType<typeof cashView>)
+  | ({ type: 'market' } & ReturnType<typeof marketView>)
   | {
       type: 'moderation';
       players: ReturnType<typeof online>;
