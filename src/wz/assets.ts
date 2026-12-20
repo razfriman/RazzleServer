@@ -188,6 +188,20 @@ export class ClientAssets {
     }
     return this.descs.get(id);
   }
+  /** A skill's description and each level's effect text, from String/Skill.img. */
+  skillText(id: number) {
+    const entry = props(this.archive.image('String/Skill.img')?.get(String(id).padStart(7, '0')));
+    if (!entry) return;
+    const clean = (s: string | undefined) => s?.replaceAll('\\n', '\n').trim();
+    const levels: Record<number, string> = {};
+    for (const [k] of entry) {
+      const m = /^h(\d+)$/.exec(k);
+      const text = m && clean(str(entry, k));
+      if (m && text) levels[Number(m[1])] = text;
+    }
+    // Some skills give one template, "h", with #x style blanks; show it as is.
+    return { desc: clean(str(entry, 'desc'))?.replace(/^\[Master Level : \d+\]\s*/, ''), levels };
+  }
   private cached<T>(key: string, make: () => T): T {
     if (this.memo.has(key)) return this.memo.get(key) as T;
     const value = make();

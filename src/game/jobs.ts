@@ -57,8 +57,11 @@ export function promotions(current: number, family: number) {
 }
 export function canLearn(c: Character, id: number) {
   const required = Math.floor(id / 10000);
-  for (let job = c.job; job; job = jobs.get(job)?.parent ?? 0) if (job === required) return true;
-  return false;
+  // Down the job's line to the beginner, whose book every job keeps.
+  for (let job = c.job; ; job = jobs.get(job)?.parent ?? 0) {
+    if (job === required) return true;
+    if (!job) return false;
+  }
 }
 export function advance(p: Player, id: number) {
   const job = jobs.get(id),

@@ -389,6 +389,27 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
       });
       return res.end(JSON.stringify(detail));
     }
+    const skill = req.method === 'GET' && /^\/skill\/(\d{1,9})\.json$/.exec(url);
+    if (skill) {
+      const id = Number(skill[1]);
+      const levels = runtime.data.skills.get(id);
+      if (!levels) return res.writeHead(404).end();
+      const text = runtime.client?.skillText(id);
+      res.writeHead(200, {
+        'Content-Type': 'application/json',
+        'Cache-Control': 'private, max-age=3600',
+        ...security,
+      });
+      return res.end(
+        JSON.stringify({
+          id,
+          name: runtime.data.names.Skills[id] ?? 'Skill ' + id,
+          max: Object.keys(levels).length,
+          ...(text?.desc && { desc: text.desc }),
+          levels: text?.levels ?? {},
+        }),
+      );
+    }
     const asset = assets.get(url);
     if (req.method !== 'GET' || !asset) return res.writeHead(404).end();
     try {

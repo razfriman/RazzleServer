@@ -433,7 +433,34 @@ export interface Stats {
   dex: number;
   int: number;
   luk: number;
-  skills: { id: number; name: string; level: number; active: boolean; max: number }[];
+  skills: {
+    id: number;
+    name: string;
+    level: number;
+    active: boolean;
+    max: number;
+    /** The skills, with levels, this one needs first. */
+    req?: { id: number; name: string; level: number }[];
+    /** Why a point can't go in yet. */
+    locked?: string;
+  }[];
+  /** How much of each stat comes from equipment. */
+  bonus: { str: number; dex: number; int: number; luk: number };
+  /** The stat window's details: a basic hit's damage range and the combat stats. */
+  detail: {
+    attack: [number, number];
+    weaponAttack: number;
+    weaponDefense: number;
+    magic: number;
+    magicDefense: number;
+    accuracy: number;
+    avoid: number;
+    speed: number;
+    jump: number;
+    /** What one AP adds to Max HP and MP, least to most. */
+    apHp: [number, number];
+    apMp: [number, number];
+  };
   items: {
     name: string;
     slot: number;

@@ -1,3 +1,4 @@
+import { levelGrowth } from './ability.ts';
 import type { Data } from './data.ts';
 import type { Reader } from '../protocol/packet.ts';
 import { experience } from './experience.ts';
@@ -139,7 +140,17 @@ export function createCharacter(
     kills: 0,
   };
 }
-export function gainExp(c: Character, amount: number, multiple: boolean) {
+/**
+ * Add experience, levelling up as it fills. Each level brings 5 AP, 3 SP once a
+ * job is chosen, and the HP and MP growth that `grow` applies (a fixed middle
+ * of the ranges when it isn't given).
+ */
+export function gainExp(
+  c: Character,
+  amount: number,
+  multiple: boolean,
+  grow: (c: Character) => void = (x) => levelGrowth(x, undefined, () => 0.5),
+) {
   if (c.level >= 200) return;
   c.exp += amount;
   while (c.level < 200 && c.exp >= experience[c.level]!) {
@@ -147,14 +158,7 @@ export function gainExp(c: Character, amount: number, multiple: boolean) {
     c.level++;
     c.ap += 5;
     if (c.job) c.sp += 3;
-    c.maxHp = Math.min(
-      30000,
-      c.maxHp + (Math.floor(c.job / 100) === 1 ? 25 : Math.floor(c.job / 100) === 2 ? 12 : 16),
-    );
-    c.maxMp = Math.min(
-      30000,
-      c.maxMp + (Math.floor(c.job / 100) === 2 ? 24 : 10) + Math.floor(c.int / 10),
-    );
+    grow(c);
     c.hp = c.maxHp;
     c.mp = c.maxMp;
     if (!multiple) {

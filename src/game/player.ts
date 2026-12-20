@@ -4,7 +4,7 @@ import { island } from '../scripts/island.ts';
 import { gatherings } from '../scripts/gatherings.ts';
 import { aliases, labels, LiveSettings } from '../server/settings.ts';
 import { shopCommand, expireItems } from './shop.ts';
-import { prerequisite } from './skills.ts';
+import { apGrowth, healthCap, skillRefusal, statCap } from './ability.ts';
 import { Companions } from './companions.ts';
 import { type Instance, privateMap } from './instance.ts';
 import { specialNpc, recoverTrip, tickTravel } from './travel.ts';
@@ -453,18 +453,26 @@ export class Player {
     const key = (['str', 'dex', 'int', 'luk', 'maxHp', 'maxMp'] as const).find(
       (key) => statBits[key] === bit,
     );
-    if (!key || !this.c.ap) return this.stats();
-    const health = key === 'maxHp' || key === 'maxMp';
-    if (this.c[key] >= (health ? 29990 : 999)) return this.stats();
-    this.c[key] += health ? 10 : 1;
-    this.c.ap--;
+    const { c } = this;
+    if (!key || c.ap < 1) return this.stats();
+    if (key === 'maxHp' || key === 'maxMp') {
+      if (c[key] >= healthCap) return this.stats();
+      c[key] = Math.min(healthCap, c[key] + apGrowth(c, this.data, key, this.channel.random));
+    } else {
+      if (c[key] >= statCap) return this.stats();
+      c[key]++;
+    }
+    c.ap--;
     this.stats(key, 'ap');
   }
   skill(id: number) {
     const levels = this.data.skills.get(id),
       next = (this.c.skills[id] ?? 0) + 1;
-    if (!prerequisite(this, id) || !canLearn(this.c, id) || !levels?.[next] || this.c.sp < 1)
+    const refusal = skillRefusal(this.c, this.data, id, (x) => canLearn(this.c, x));
+    if (refusal || !levels) {
+      if (refusal) this.notice(refusal);
       return this.stats();
+    }
     this.c.skills[id] = next;
     this.c.sp--;
     this.stats('sp');

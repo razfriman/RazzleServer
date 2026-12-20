@@ -1,3 +1,4 @@
+import { levelGrowth } from './ability.ts';
 import { Reader, Writer } from '../protocol/packet.ts';
 import { In, Out } from '../protocol/opcodes.ts';
 import { gainExp } from './character.ts';
@@ -12,7 +13,7 @@ import type { Player } from './player.ts';
 export function award(p: Player, amount: number) {
   const { c, field } = p;
   const level = c.level;
-  gainExp(c, amount, p.config.EnableMultiLeveling);
+  gainExp(c, amount, p.config.EnableMultiLeveling, (x) => levelGrowth(x, p.data, p.channel.random));
   if (c.level !== level) {
     p.stats('level', 'hp', 'maxHp', 'mp', 'maxMp', 'exp', 'ap', 'sp');
     field.broadcast(new Writer(Out.RemotePlayerEffect).i32(c.id).u8(0), p);

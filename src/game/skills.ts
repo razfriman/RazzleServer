@@ -4,24 +4,11 @@ import type { Item } from './character.ts';
 import type { Skill } from './data.ts';
 import { equipped } from './equipment.ts';
 import { remove } from './inventory.ts';
+import { requirements } from './ability.ts';
 
-const prerequisites = new Map<number, [number, number]>([
-  [1000001, [1000000, 5]],
-  [1001005, [1001004, 1]],
-  [2000001, [2000000, 5]],
-  [2001005, [2001004, 1]],
-  [3001005, [3001004, 1]],
-  [4001003, [4001002, 3]],
-  [2301003, [2301002, 5]],
-  [2301004, [2301003, 5]],
-  [3101004, [3101002, 5]],
-  [3201004, [3201002, 5]],
-  [4100001, [4100000, 3]],
-  [4201005, [4200000, 1]],
-]);
+/** Whether the skills the client lists before this one are high enough. */
 export function prerequisite(p: Player, id: number) {
-  const req = prerequisites.get(id);
-  return !req || (p.c.skills[req[0]] ?? 0) >= req[1];
+  return requirements(p.data, id).every(([req, need]) => (p.c.skills[req] ?? 0) >= need);
 }
 export const summons = new Set([2311006, 3111002, 3211002, 3111005, 3211005]);
 export const partyBuffs = new Set([2301004, 2311003, 4101004, 4201003, 1301007]);

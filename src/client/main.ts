@@ -15,7 +15,7 @@ import { setVolume, sfx, soundOn, tone, toggle, volume } from './sound.ts';
 import * as art from './art.ts';
 import { Lobby, type Step } from './lobby.ts';
 import { Desk, type Spec } from './desk.ts';
-import { attachTip, detail } from './tooltip.ts';
+import { attachSkillTip, attachTip, detail } from './tooltip.ts';
 import { Minimap } from './minimap.ts';
 import { emblemSvg, marks, palette, shapes } from './emblem.ts';
 import { Weather } from './weather.ts';
@@ -336,10 +336,10 @@ function signature(kind: string) {
       return JSON.stringify([s.items.filter((i) => i.slot < 0), look]);
     case 'stats': {
       const { skills: _, items: __, admin: ___, ...rest } = s;
-      return JSON.stringify([rest, look]);
+      return JSON.stringify([rest, look, statDetail, crowd?.guild?.name]);
     }
     case 'skills':
-      return JSON.stringify([s.skills, s.sp, s.job, keyVersion, pending]);
+      return JSON.stringify([s.skills, s.sp, s.job, keyVersion, pending, skillBook]);
     case 'quests':
       return JSON.stringify([questLog, questTab]);
     case 'friends': {
@@ -1153,13 +1153,18 @@ function inventoryWindow(s: Stats) {
 const statKeys = ['str', 'dex', 'int', 'luk', 'maxHp', 'maxMp'] as const;
 // The character stat window: a portrait card, gauges and ability tiles. It
 // follows the client's pink and green labels at twice the client's size.
+let statDetail = false;
 function statWindow(s: Stats) {
   const w = frame('w-stat', 'Character Stat');
-  const raise = (key: (typeof statKeys)[number], name: string) => {
+  const raise = (key: (typeof statKeys)[number], name: string, capped: boolean, gain?: string) => {
     const up = button('', () => send({ type: 'stat', key }), 'up');
     up.setAttribute('aria-label', 'Raise ' + name);
-    up.title = s.ap ? 'Spend 1 AP on ' + name : 'No ability points';
-    up.disabled = !s.ap;
+    up.title = !s.ap
+      ? 'No ability points'
+      : capped
+        ? name + ' is at its limit'
+        : 'Spend 1 AP on ' + name + (gain ? ' (' + gain + ')' : '');
+    up.disabled = !s.ap || capped;
     return up;
   };
   const card = node('div', '', 'card');
@@ -1174,13 +1179,15 @@ function statWindow(s: Stats) {
   who.append(node('b', s.name, 'name'), node('span', jobs[s.job] ?? 'Job ' + s.job, 'job'), level);
   const facts = node('dl');
   for (const [k, v] of [
-    ['Guild', '-'],
+    ['Guild', crowd?.guild?.name ?? '-'],
     ['Fame', String(s.fame)],
   ])
     facts.append(node('dt', k), node('dd', v));
   who.append(facts);
   card.append(face, who);
   const gauges = node('div', '', 'gauges');
+  const range = ([lo, hi]: [number, number], what: string) =>
+    (lo === hi ? '+' + lo : `+${lo}–${hi}`) + ' ' + what;
   const gauge = (
     k: string,
     label: string,
@@ -1194,7 +1201,15 @@ function statWindow(s: Stats) {
     bar.style.setProperty('--fill', (max > 0 ? Math.min(1, value / max) * 100 : 0) + '%');
     bar.append(node('span', text));
     g.append(node('b', label), bar);
-    if (key) g.append(raise(key, label));
+    if (key)
+      g.append(
+        raise(
+          key,
+          'Max ' + label,
+          max >= 30000,
+          range(key === 'maxHp' ? s.detail.apHp : s.detail.apMp, 'Max ' + label),
+        ),
+      );
     gauges.append(g);
   };
   gauge('hp', 'HP', s.hp, s.maxHp, `${s.hp} / ${s.maxHp}`, 'maxHp');
@@ -1202,19 +1217,59 @@ function statWindow(s: Stats) {
   const pct = s.next > 0 ? ((s.exp / s.next) * 100).toFixed(2) : '0.00';
   gauge('exp', 'EXP', s.exp, s.next, `${s.exp} / ${s.next} (${pct}%)`);
   const tiles = node('div', '', 'abilities');
-  for (const [key, name, value] of [
-    ['str', 'STR', s.str],
-    ['dex', 'DEX', s.dex],
-    ['int', 'INT', s.int],
-    ['luk', 'LUK', s.luk],
+  for (const [key, name] of [
+    ['str', 'STR'],
+    ['dex', 'DEX'],
+    ['int', 'INT'],
+    ['luk', 'LUK'],
   ] as const) {
+    const base = s[key],
+      extra = s.bonus[key];
     const t = node('div', '', 'tile');
-    t.append(node('b', name), node('output', String(value)), raise(key, name));
+    // As in the game: the total, with the base and equipment's part beside it.
+    const value = node('output', String(base + extra));
+    if (extra) value.append(node('small', `(${base}${extra > 0 ? '+' : ''}${extra})`));
+    t.append(node('b', name), value, raise(key, name, base >= 999));
     tiles.append(t);
   }
   const foot = node('footer');
-  foot.append(node('b', 'Ability Point'), node('output', String(s.ap), 'box' + (s.ap ? ' lit' : '')));
+  const more = button(
+    statDetail ? 'Detail ◂' : 'Detail ▸',
+    () => {
+      statDetail = !statDetail;
+      refreshWindows('stats');
+    },
+    'detail-toggle',
+  );
+  more.setAttribute('aria-expanded', String(statDetail));
+  foot.append(
+    node('b', 'Ability Point'),
+    node('output', String(s.ap), 'box' + (s.ap ? ' lit' : '')),
+    more,
+  );
   w.append(card, gauges, node('h3', 'Abilities'), tiles, foot);
+  if (statDetail) {
+    const d = s.detail;
+    const grid = node('dl', '', 'details');
+    for (const [k, v] of [
+      [
+        'Attack',
+        d.attack[1] ? `${d.attack[0].toLocaleString()} ~ ${d.attack[1].toLocaleString()}` : '-',
+      ],
+      ['Weapon Def.', String(d.weaponDefense)],
+      ['Magic', String(d.magic)],
+      ['Magic Def.', String(d.magicDefense)],
+      ['Accuracy', String(d.accuracy)],
+      ['Avoidability', String(d.avoid)],
+      ['Speed', d.speed + '%'],
+      ['Jump', d.jump + '%'],
+    ]) {
+      const row = node('div');
+      row.append(node('dt', k), node('dd', v));
+      grid.append(row);
+    }
+    w.append(grid);
+  }
   return w;
 }
 // Draw the player's standing look at twice the field size into a square canvas.
@@ -1234,10 +1289,22 @@ function drawPortrait(canvas: HTMLCanvasElement, look: string, attempt = 0) {
 }
 const skillIcon = (id: number) =>
   `Skill/${String(Math.floor(id / 10000)).padStart(3, '0')}.img/skill/${String(id).padStart(7, '0')}/icon`;
+/** The skill book showing: undefined follows the current job. */
+let skillBook: number | undefined;
+let skillBookJob = -1;
+const bookTier = (book: number) =>
+  book === 0 ? 'Beginner' : book % 100 === 0 ? '1st' : book % 10 === 0 ? '2nd' : '3rd';
 function skillWindow(s: Stats) {
   const w = frame('w-skill', 'Skills');
+  // As in the game, one book per job advancement, opening on the current job's.
+  const books = [...new Set(s.skills.map((k) => Math.floor(k.id / 10000)))].sort((a, b) => a - b);
+  if (skillBookJob !== s.job) {
+    skillBookJob = s.job;
+    skillBook = undefined;
+  }
+  const book = skillBook !== undefined && books.includes(skillBook) ? skillBook : (books.at(-1) ?? 0);
   const card = node('div', '', 'well job');
-  const job = jobs[s.job] ?? 'Job ' + s.job;
+  const job = jobs[book] ?? jobs[s.job] ?? 'Job ' + s.job;
   card.append(node('span', job.slice(0, 1), 'crest'));
   const who = node('div');
   who.append(
@@ -1245,8 +1312,22 @@ function skillWindow(s: Stats) {
     node('small', s.skills.length ? 'Drag a skill onto a key, or use Set key' : 'No skills yet'),
   );
   card.append(who);
+  w.append(card);
+  if (books.length > 1) {
+    const tabs = node('div', '', 'tabs books');
+    for (const b of books) {
+      const t = button('', () => {
+        skillBook = b;
+        refreshWindows('skills');
+      });
+      t.append(node('b', bookTier(b)), node('small', jobs[b] ?? (b ? 'Job ' + b : 'Beginner')));
+      t.setAttribute('aria-selected', String(b === book));
+      tabs.append(t);
+    }
+    w.append(tabs);
+  }
   const list = node('div', '', 'well skills');
-  list.dataset.scroll = 'skills';
+  list.dataset.scroll = 'skills-' + book;
   if (!s.skills.length) {
     const empty = node('div', '', 'empty');
     empty.append(
@@ -1258,12 +1339,14 @@ function skillWindow(s: Stats) {
     );
     list.append(empty);
   }
-  for (const k of s.skills) {
+  for (const k of s.skills.filter((x) => Math.floor(x.id / 10000) === book)) {
     const r = node('div', '', 'skill');
     const binding: Binding = { t: 'skill', id: k.id };
     const keys = k.active && k.level ? boundKeys(binding) : [];
     r.classList.toggle('bound', keys.length > 0);
     r.classList.toggle('passive', !k.active);
+    r.classList.toggle('unlearned', !k.level);
+    r.classList.toggle('locked', !!k.locked);
     const icon = node('span', '', 'icon');
     icon.append(picture(skillIcon(k.id)));
     if (keys.length) icon.append(node('kbd', keys[0]));
@@ -1273,9 +1356,26 @@ function skillWindow(s: Stats) {
     text.append(
       node('b', k.name),
       bar,
-      node('small', `Level ${k.level} / ${k.max}${k.active ? '' : ' · passive'}`),
+      node('small', k.locked ?? `Lv. ${k.level} / ${k.max}${k.active ? '' : ' · passive'}`),
     );
     r.append(icon, text);
+    attachSkillTip(
+      r,
+      () => {
+        const now = stats?.skills.find((x) => x.id === k.id) ?? k;
+        return {
+          id: now.id,
+          level: now.level,
+          active: now.active,
+          req: now.req?.map((q) => ({
+            name: q.name,
+            level: q.level,
+            met: (stats?.skills.find((x) => x.id === q.id)?.level ?? 0) >= q.level,
+          })),
+        };
+      },
+      (id, into) => into.append(picture(skillIcon(id))),
+    );
     if (k.active && k.level) {
       carry(icon, binding);
       const waiting = pending && keyset.same(pending, binding);
@@ -1291,8 +1391,9 @@ function skillWindow(s: Stats) {
     }
     const up = button('', () => send({ type: 'learn', id: k.id }), 'up');
     up.setAttribute('aria-label', 'Raise ' + k.name);
-    up.title = k.level >= k.max ? 'Mastered' : s.sp ? 'Spend 1 SP' : 'No skill points';
-    up.disabled = !s.sp || k.level >= k.max;
+    up.title =
+      k.level >= k.max ? 'Mastered' : k.locked ? k.locked : s.sp ? 'Spend 1 SP' : 'No skill points';
+    up.disabled = !s.sp || k.level >= k.max || !!k.locked;
     r.append(up);
     list.append(r);
   }
@@ -1303,7 +1404,7 @@ function skillWindow(s: Stats) {
     node('span', '', 'grow'),
     clientButton('Macros', () => openWindow('macros'), 'blue'),
   );
-  w.append(card, list, foot);
+  w.append(list, foot);
   return w;
 }
 // The quest log: what is in progress with its goals, and what is open to start.

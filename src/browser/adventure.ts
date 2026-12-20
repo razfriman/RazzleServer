@@ -6,6 +6,7 @@ import { In, Out } from '../protocol/opcodes.ts';
 import { statBits } from '../protocol/character.ts';
 import { Reader, Writer } from '../protocol/packet.ts';
 import { canLearn } from '../game/jobs.ts';
+import { apRange, hitRoll, rangedWeapon, requirements, weaponBase } from '../game/ability.ts';
 import { journal } from '../game/quests.ts';
 import { Motion, terrain, walls } from './physics.ts';
 import { equipped } from '../game/equipment.ts';
@@ -390,14 +391,32 @@ export class Adventure {
       skills: this.skillIds.map((id) => {
         const levels = data.skills.get(id)!;
         const level = c.skills[id] ?? 0;
+        const req = requirements(data, id);
+        const locked = req.find(([r, need]) => (c.skills[r] ?? 0) < need);
         return {
           id,
           name: data.names.Skills[id] ?? String(id),
           level,
           active: Math.trunc(id / 1000) % 10 !== 0,
           max: Object.keys(levels).length,
+          ...(req.length && {
+            req: req.map(([r, need]) => ({
+              id: r,
+              name: data.names.Skills[r] ?? String(r),
+              level: need,
+            })),
+          }),
+          // Why a point can't go in now, beyond having no SP or mastering it.
+          ...(locked
+            ? {
+                locked: `Needs ${data.names.Skills[locked[0]] ?? 'skill ' + locked[0]} level ${locked[1]}`,
+              }
+            : id < 10000 && c.job
+              ? { locked: 'Beginner skills are raised before the first job' }
+              : {}),
         };
       }),
+      ...this.abilities(),
       name,
       level,
       job,
@@ -438,6 +457,39 @@ export class Adventure {
     }
   }
   private lastJournal = '';
+  /** Equipment's share of each stat, and the stat window's details. */
+  private abilities() {
+    const { p } = this,
+      { c, data } = p;
+    const bonus = {
+      str: equipped(p, 'Strength'),
+      dex: equipped(p, 'Dexterity'),
+      int: equipped(p, 'Intelligence'),
+      luk: equipped(p, 'Luck'),
+    };
+    const weapon = c.items.find((i) => i.slot === -11)?.id;
+    const dex = c.dex + bonus.dex,
+      luk = c.luk + bonus.luk;
+    const base = weapon
+      ? weaponBase({ str: c.str + bonus.str, dex, luk }, data, weapon, rangedWeapon(weapon))
+      : 0;
+    return {
+      bonus,
+      detail: {
+        attack: [Math.ceil(base * hitRoll[0]), Math.ceil(base * hitRoll[1])] as [number, number],
+        weaponAttack: equipped(p, 'WeaponAttack'),
+        weaponDefense: equipped(p, 'WeaponDefense'),
+        magic: c.int + bonus.int + equipped(p, 'MagicAttack'),
+        magicDefense: equipped(p, 'MagicDefense'),
+        accuracy: Math.floor(dex * 0.8 + luk * 0.5) + equipped(p, 'Accuracy'),
+        avoid: Math.floor(dex * 0.25 + luk * 0.5) + equipped(p, 'Avoidability'),
+        speed: Math.min(140, 100 + equipped(p, 'Speed')),
+        jump: Math.min(123, 100 + equipped(p, 'Jump')),
+        apHp: apRange(c, data, 'maxHp'),
+        apMp: apRange(c, data, 'maxMp'),
+      },
+    };
+  }
   // Party, buddies, nearby players and trade go out when they change. Buddies
   // come from the database, so they are read every two seconds or after a change.
   private lastCommunity = '';
@@ -1122,14 +1174,23 @@ export class Adventure {
     if (ammo) swing.i16(ammo.slot).u8(0);
     const before = mob?.hp ?? 0;
     if (mob) {
-      const power = data.items.get(weapon.id)?.WeaponAttack ?? 1;
       const main = magic
         ? c.int * 1.7
-        : (((ranged ? Math.max(c.dex, c.luk) : c.str) * 4 + c.dex) * power) / 100;
+        : weaponBase(
+            {
+              str: c.str + equipped(this.p, 'Strength'),
+              dex: c.dex + equipped(this.p, 'Dexterity'),
+              luk: c.luk + equipped(this.p, 'Luck'),
+            },
+            data,
+            weapon.id,
+            ranged,
+          );
       const base = (main * (skill?.MagicAttack ?? skill?.Damage ?? 100)) / 100;
       swing.i32(mob.oid).zeros(14);
+      const [low, high] = hitRoll;
       for (let hit = 0; hit < hits; hit++)
-        swing.u32(Math.ceil(base * (0.8 + this.p.channel.random() * 0.5)));
+        swing.u32(Math.ceil(base * (low + this.p.channel.random() * (high - low))));
     }
     this.packet(
       magic ? In.AttackMagic : ranged ? In.AttackRanged : In.AttackMelee,

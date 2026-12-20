@@ -169,3 +169,89 @@ export function attachTip(
   target.addEventListener('pointerdown', hide);
   target.addEventListener('dragstart', hide);
 }
+
+// ---- Skills: the description, then this level's and the next level's effect. ----
+interface SkillText {
+  id: number;
+  name: string;
+  max: number;
+  desc?: string;
+  levels: Record<number, string>;
+}
+const skillCache = new Map<number, Promise<SkillText | undefined>>();
+function skillText(id: number) {
+  let found = skillCache.get(id);
+  if (!found) {
+    found = fetch('/skill/' + id + '.json')
+      .then((r) => (r.ok ? (r.json() as Promise<SkillText>) : undefined))
+      .catch(() => undefined);
+    skillCache.set(id, found);
+  }
+  return found;
+}
+export interface SkillState {
+  id: number;
+  level: number;
+  active: boolean;
+  req?: { name: string; level: number; met: boolean }[];
+}
+export function attachSkillTip(
+  target: HTMLElement,
+  skill: () => SkillState | undefined,
+  icon: (id: number, into: HTMLElement) => void,
+) {
+  const show = () => {
+    const k = skill();
+    if (!k) return;
+    owner = target;
+    void skillText(k.id).then((d) => {
+      if (owner !== target || !d || !target.isConnected) return;
+      const head = el('header');
+      head.append(
+        el('b', d.name),
+        el('small', (k.active ? 'Active' : 'Passive') + ' · Master level ' + d.max),
+      );
+      const body = el('div', '', 'body');
+      const pic = el('span', '', 'pic');
+      icon(k.id, pic);
+      body.append(pic);
+      if (k.req?.length) {
+        const req = el('dl', '', 'req');
+        for (const r of k.req) {
+          const row = el('div', '', r.met ? '' : 'unmet');
+          row.append(el('dt', 'Req ' + r.name), el('dd', 'Lv. ' + r.level));
+          req.append(row);
+        }
+        body.append(req);
+      }
+      tip.replaceChildren(head, body);
+      if (d.desc) tip.append(el('p', d.desc, 'desc'));
+      const lines = el('ul', '', 'lines levels');
+      const now = k.level && d.levels[k.level];
+      const next = k.level < d.max && d.levels[k.level + 1];
+      if (now) {
+        const li = el('li');
+        li.append(el('b', '[Current Level: ' + k.level + ']'), el('span', now));
+        lines.append(li);
+      }
+      if (next) {
+        const li = el('li', '', 'next');
+        li.append(el('b', '[Next Level: ' + (k.level + 1) + ']'), el('span', next));
+        lines.append(li);
+      }
+      if (lines.childElementCount) tip.append(lines);
+      tip.hidden = false;
+      place(target);
+      requestAnimationFrame(watch);
+    });
+  };
+  const hide = () => {
+    if (owner === target) hideTip();
+  };
+  target.addEventListener('pointerenter', show);
+  target.addEventListener('focus', show);
+  target.addEventListener('pointerleave', hide);
+  target.addEventListener('blur', hide);
+  target.addEventListener('pointerdown', hide);
+  target.addEventListener('dragstart', hide);
+}

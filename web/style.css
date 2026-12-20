@@ -6515,3 +6515,132 @@ svg.emblem {
 .w-skill footer .grow {
   flex: 1;
 }
+
+/* Stat window: totals with their base and equipment parts, and details. */
+.w-stat .tile output {
+  display: grid;
+  justify-items: center;
+  line-height: 1;
+}
+.w-stat .tile output small {
+  margin-top: 2px;
+  color: #4f7a12;
+  font-size: 11px;
+  font-weight: 800;
+}
+.w-stat > footer .detail-toggle,
+.w-stat > footer .detail-toggle:hover,
+.w-stat > footer .detail-toggle:active {
+  margin-left: 10px;
+  min-height: 26px;
+  padding: 0 10px;
+  border: 1px solid #6c7a12;
+  border-radius: 7px;
+  background: linear-gradient(#cbd75a, #a5b52a);
+  box-shadow: inset 0 1px #eef3b5;
+  color: #fff;
+  font:
+    900 11px/1 Nunito,
+    system-ui,
+    sans-serif;
+  letter-spacing: 0.04em;
+  text-shadow: 0 1px #4b550b;
+  text-transform: uppercase;
+  transform: none;
+}
+.w-stat .details {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 12px;
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  border: 1px solid #d8dccb;
+  border-radius: 8px;
+  background: linear-gradient(#ffffff, #f1f4e6);
+}
+.w-stat .details div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 0;
+  border-bottom: 1px dashed #dfe3d2;
+}
+.w-stat .details dt {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #59647a;
+  font-size: 12px;
+  text-shadow: none;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.w-stat .details dd {
+  margin: 0;
+  color: #101a33;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Skill window: one tab per job book, and greyed skills not yet open. */
+.w-skill .books {
+  display: flex;
+  gap: 4px;
+  margin: 8px 0;
+}
+.w-skill .books button,
+.w-skill .books button:hover,
+.w-skill .books button:active {
+  flex: 1;
+  display: grid;
+  gap: 2px;
+  padding: 6px 4px;
+  border: 1px solid #c4cbd6;
+  border-radius: 8px;
+  background: linear-gradient(#ffffff, #eef1f6);
+  box-shadow: none;
+  color: #59647a;
+  transform: none;
+}
+.w-skill .books b {
+  font:
+    900 12px/1 Nunito,
+    system-ui,
+    sans-serif;
+}
+.w-skill .books small {
+  overflow: hidden;
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.w-skill .books button[aria-selected='true'] {
+  border-color: #a4480a;
+  background: linear-gradient(#ffb357, #f0811c);
+  color: #fff;
+  text-shadow: 0 1px #8a3c06;
+}
+.w-skill .skill.unlearned .icon img {
+  filter: grayscale(1);
+  opacity: 0.55;
+}
+.w-skill .skill.locked .text small {
+  color: #b5482a;
+  font-weight: 800;
+}
+
+/* Skill tooltips: this level's and the next level's effect. */
+#tip .levels li {
+  display: grid;
+  gap: 2px;
+  margin-top: 4px;
+}
+#tip .levels li b {
+  color: #ffd27a;
+  font-size: 11px;
+}
+#tip .levels li.next b {
+  color: #9fd1ff;
+}

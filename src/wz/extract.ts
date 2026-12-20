@@ -449,6 +449,21 @@ const skillStats: [string, string][] = [
   ['jump', 'Jump'],
   ['moneyCon', 'CostMeso'],
 ];
+/** Each skill's prerequisites from its req node: skill id to the level it needs. */
+function skillRequirements(a: WzSource) {
+  const out: Record<number, Record<number, number>> = {};
+  for (const image of a.list('Skill')?.images ?? []) {
+    if (!/^\d+\.img$/.test(image)) continue;
+    for (const [k, v] of props(a.image('Skill/' + image)?.get('skill'))) {
+      const req = props(props(v).get('req'));
+      if (!req?.size) continue;
+      const need: Record<number, number> = {};
+      for (const [id, level] of req) if (Number(level) > 0) need[Number(id)] = Number(level);
+      if (Object.keys(need).length) out[Number(k)] = need;
+    }
+  }
+  return out;
+}
 function skills(a: WzSource) {
   const out: Record<number, Json> = {};
   for (const image of a.list('Skill')?.images ?? []) {
@@ -558,7 +573,7 @@ export function extract(a: WzSource, baseFolder?: string): Extracted {
     Mobs: { Data: mobs },
     Items: { Data: items(a) },
     Npcs: { Data: npcs(a, base('Npcs')) },
-    Skills: { Data: skills(a) },
+    Skills: { Data: skills(a), Requirements: skillRequirements(a) },
     MobSkills: { Data: mobSkills(a) },
     Strings: strings(a),
   };

@@ -227,6 +227,11 @@ export function loadData(folder: string) {
     mobs: table<MobInfo>('Mobs'),
     mobSkills: table<Record<number, MobSkill>>('MobSkills'),
     skills: table<Record<number, Skill>>('Skills'),
+    skillReqs: new Map(
+      Object.entries(
+        read<{ Requirements?: Record<string, Record<number, number>> }>('Skills').Requirements ?? {},
+      ).map(([k, v]) => [Number(k), v]),
+    ),
     creation,
     forbidden: new Set(creation.ForbiddenNames.map((x) => x.toLowerCase())),
     names,
