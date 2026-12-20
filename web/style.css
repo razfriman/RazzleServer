@@ -2011,6 +2011,33 @@ kbd {
 .client dialog.win .row:last-of-type {
   border-bottom: 0;
 }
+/* How to play: keys in a column as wide as the longest, names beside them. */
+.client dialog.win .keylist {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  align-items: center;
+  gap: 4px 14px;
+  padding: 4px 0 8px;
+}
+.client dialog.win .keylist > span {
+  min-height: 30px;
+  display: flex;
+  align-items: center;
+}
+.client dialog.win .keylist > kbd {
+  justify-self: stretch;
+  margin-left: 8px;
+  text-align: center;
+}
+.client dialog.win .keylist > span {
+  font-weight: 800;
+}
+/* Tall panels scroll inside the window instead of running off the screen. */
+.client dialog.win.plain > #content {
+  max-height: calc((100dvh - 110px) / var(--ui, 1));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 .client dialog.win kbd {
   justify-self: start;
   padding: 2px 7px;

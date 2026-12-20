@@ -451,23 +451,22 @@ function help() {
     ['Enter', 'Chat'],
     ['Esc', 'Close a window, or the menu'],
   ];
+  // Controls and windows only: skills, items and macros are in Key setting.
   const seen = new Map<string, string[]>();
   for (const row of keyset.layout.flat().concat('ControlRight', 'F1')) {
     const b = keymap.get(row);
-    if (!b) continue;
+    if (!b || (b.t !== 'act' && b.t !== 'win')) continue;
     const name = nameOf(b);
     seen.set(name, [...(seen.get(name) ?? []), keyset.label(row)]);
   }
   for (const [name, keys] of seen) rows.push([[...new Set(keys)].join(' / '), name]);
-  for (const [key, text] of rows) {
-    const row = node('div', '', 'row');
-    row.append(node('kbd', key), node('span', text));
-    content.append(row);
-  }
+  const list = node('div', '', 'keylist');
+  for (const [key, text] of rows) list.append(node('kbd', key), node('span', text));
   content.append(
+    list,
     node(
       'p',
-      'Click a villager to talk. Change any key in Key setting, or drag potions and skills onto the quick slots.',
+      'Click a villager to talk. Skills, potions and macros on your keys are listed in Key setting; drag them onto the quick slots too.',
     ),
     button('Key setting', () => {
       close();
