@@ -5,7 +5,7 @@
 import type { Player } from '../game/player.ts';
 import { canLearn, jobList } from '../game/jobs.ts';
 import { damageMob } from '../game/combat.ts';
-import { zakumArms } from '../game/reactorscripts.ts';
+import { zakumParts } from '../game/reactorscripts.ts';
 import { Out } from '../protocol/opcodes.ts';
 import { Writer } from '../protocol/packet.ts';
 import { permanent, type Stat } from '../protocol/character.ts';
@@ -54,10 +54,10 @@ export class AdminTools {
         let made = 0;
         for (let i = 0; i < count; i++) {
           const at = { x: p.body.position.x + (i - (count - 1) / 2) * 24, y: p.body.position.y };
-          if (!p.field.summon(id, at, p.body.foothold)) continue;
+          // Zakum's body comes with its eight arms, as from the altar, which go first to sit behind it.
+          const parts = id === 8800000 ? zakumParts : [id];
+          if (!parts.map((part) => p.field.summon(part, at, p.body.foothold)).at(-1)) continue;
           made++;
-          // Zakum's body comes with its eight arms, as from the altar.
-          if (id === 8800000) for (const arm of zakumArms) p.field.summon(arm, at, p.body.foothold);
         }
         return this.notice(
           made ? `Spawned ${made} × ${data.names.Mobs[id] ?? id}.` : 'This map is full of monsters.',

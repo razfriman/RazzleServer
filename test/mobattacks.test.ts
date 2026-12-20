@@ -4,6 +4,7 @@ import { afflict, mobDamage, mobMind, type MobShow } from '../src/game/mobai.ts'
 import { attackLimit, cast } from '../src/game/skills.ts';
 import { award, damageMob, hurt } from '../src/game/combat.ts';
 import { Effect } from '../src/game/buffs.ts';
+import { zakumParts } from '../src/game/reactorscripts.ts';
 import type { Mob } from '../src/game/field.ts';
 import { world } from './world.ts';
 
@@ -203,4 +204,23 @@ test('Mana Reflection returns magic blows only, and Power Guard physical ones', 
   assert.equal(m.hp, m.info.MaxHealth);
   hurt(p, m, 50, 0, 0, false, true);
   assert.equal(m.info.MaxHealth - m.hp, Math.floor((50 * mana) / 100));
+});
+
+test("An administrator in god mode takes no blows and no ailments, and Zakum's arms spawn behind him", async (t) => {
+  const { p, f, foe, run } = await arena(t, 'Untouchable');
+  p.invulnerable = true;
+  const mano = foe(2220000, 60);
+  mano.info = { ...mano.info, Skills: [{ MapleId: 126, Level: 7 }] };
+  const pixie = foe(3230200, 150);
+  pixie.info = { ...pixie.info, Skills: [] };
+  run(6000);
+  assert.equal(p.c.hp, p.c.maxHp);
+  assert.equal(p.ailing(126), undefined);
+  // The client draws a later monster over an earlier one: the arms go first.
+  for (const m of [...f.mobs.values()]) f.mobs.delete(m.oid);
+  for (const id of zakumParts) f.summon(id, p.body.position, p.body.foothold);
+  assert.deepEqual(
+    [...f.mobs.values()].map((m) => m.spawn.MapleId),
+    [8800003, 8800004, 8800005, 8800006, 8800007, 8800008, 8800009, 8800010, 8800000],
+  );
 });

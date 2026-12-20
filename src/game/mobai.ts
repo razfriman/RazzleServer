@@ -347,7 +347,8 @@ function land(f: Field, m: Mob, b: Busy, now: number, look: Look) {
   } else {
     show.hits = [];
     for (const q of f.players.values()) {
-      if (!alive(q) || !within(m, b.left, box, q.body.position)) continue;
+      // An administrator in god mode is out of reach of every skill.
+      if (!alive(q) || q.invulnerable || !within(m, b.left, box, q.body.position)) continue;
       if (id === 129) {
         banish(f, m, q);
         continue;
@@ -449,7 +450,7 @@ function mists(f: Field, now: number) {
       continue;
     }
     for (const q of f.players.values()) {
-      if (!alive(q) || q.buffs.active(2321005)) continue;
+      if (!alive(q) || q.invulnerable || q.buffs.active(2321005)) continue;
       const dx = q.body.position.x - mist.x,
         dy = q.body.position.y - mist.y;
       if (dx < mist.left || dx > mist.right || dy < mist.top || dy > mist.bottom + 10) continue;

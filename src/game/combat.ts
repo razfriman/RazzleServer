@@ -277,7 +277,7 @@ export function hurt(
   knock = true,
   magic = false,
 ) {
-  if (p.buffs.value(0x400) || !p.c.hp) return -1;
+  if (p.buffs.value(0x400) || !p.c.hp || p.invulnerable) return -1;
   const now = p.channel.now();
   if (inSmoke(p, now)) return -1;
   // A blinded monster's touch often misses.

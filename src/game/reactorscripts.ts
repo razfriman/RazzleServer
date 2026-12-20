@@ -7,6 +7,12 @@ import type { ReactorAction } from './reactors.ts';
 
 /** Zakum's eight arms, raised with his body. */
 export const zakumArms = [8800003, 8800004, 8800005, 8800006, 8800007, 8800008, 8800009, 8800010];
+/**
+ * Zakum's parts in spawn order. The client draws a later monster over an earlier one (Horntail's
+ * own data revives its tails and wings first and its heads last), so the arms come before the
+ * body to sit behind it.
+ */
+export const zakumParts = [...zakumArms, 8800000];
 
 type Outcome = ReactorAction extends infer A ? (A extends unknown ? Omit<A, 'state'> : never) : never;
 /** An item; with `chance` N it drops one time in N, before the world's drop rate. */
@@ -40,7 +46,7 @@ const deadMine: Record<number, Outcome[]> = {
   2112013: [mesos(125, 175)],
   2112014: [item(4001018)],
   // Zakum's altar: the Eye of Fire brings Zakum's body and its eight arms.
-  2111001: [8800000, ...zakumArms].map((id) => mob(id, 1, { x: -10, y: -204 })),
+  2111001: zakumParts.map((id) => mob(id, 1, { x: -10, y: -204 })),
 };
 
 // Boxes, flowers and pots around the world, with the quest items found in them.
