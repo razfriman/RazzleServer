@@ -139,6 +139,7 @@ export class Reactors {
         ? field.channel.now() + (r.spawn.delay ?? RESET) / rate
         : Infinity;
     field.quest?.reactor?.(p, field, r);
+    field.channel.events.reactor(field, r);
     const { x, y } = r.spawn;
     const at = { x, y };
     let spread = 0;

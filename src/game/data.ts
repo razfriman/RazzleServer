@@ -54,6 +54,8 @@ export interface MapInfo {
   Bgm?: string;
   /** Rectangles party quests check players against, such as box tops. */
   Areas?: { X1: number; Y1: number; X2: number; Y2: number }[];
+  /** Named rectangles, as the OX Quiz's `o` and `x` sides. */
+  Zones?: Record<string, { X1: number; Y1: number; X2: number; Y2: number }>;
   /** A Monster Carnival battle field's rules. */
   Carnival?: CarnivalField;
 }

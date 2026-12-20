@@ -1,5 +1,6 @@
 import type { LiveSettings } from '../server/settings.ts';
 import { FieldEvent, tickMonster } from './events.ts';
+import { EventHost } from './gmevents.ts';
 import { Social } from './social.ts';
 import type { Instance } from './instance.ts';
 import type { Item } from './character.ts';
@@ -144,6 +145,8 @@ export class Channel {
   readonly data: Data;
   readonly loot: LootTable;
   readonly instances = new Set<Instance>();
+  /** The game master event open on this channel, if any. */
+  readonly events: EventHost = new EventHost(this);
   readonly social: Social;
   readonly now: () => number;
   readonly random: () => number;
@@ -176,6 +179,7 @@ export class Channel {
   }
   tick(now: number) {
     for (const instance of this.instances) instance.tick(now);
+    this.events.tick(now);
     for (const [id, f] of this.fields) {
       if (!f.players.size && now - f.emptySince > 120000 && !f.waiting.size && !f.doors.size)
         this.fields.delete(id);

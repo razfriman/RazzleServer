@@ -38,6 +38,7 @@ import type { Trade } from './trade.ts';
 import { canLearn, advance } from './jobs.ts';
 import { moderationCommand, moderationCommands } from './moderation.ts';
 import { Buffs } from './buffs.ts';
+import { eventCommand } from './gmevents.ts';
 
 interface Dependencies {
   config: Config;
@@ -335,7 +336,14 @@ export class Player {
         )
           this.notice('That destination is unavailable in this map set.');
         const scripted = portal?.DestinationMapId === 999999999 && portalScripts[portal.Script ?? ''];
-        if (portal && this.instance?.portal) {
+        // A game master event's gates and towers decide first.
+        const evented =
+          portal && !this.instance && !this.inTransit
+            ? this.channel.events.portal(this, portal)
+            : undefined;
+        if (evented !== undefined) {
+          if (evented) return;
+        } else if (portal && this.instance?.portal) {
           if (!this.inTransit && this.instance.portal(this, portal)) return;
         } else if (scripted && !this.inTransit) {
           if (scripted(this)) return;
@@ -474,6 +482,7 @@ export class Player {
     if (this.admin && moderationCommands.includes(cmd ?? ''))
       return moderationCommand(this, cmd!, text.slice(1).split(/\s+/).slice(1));
     if (cmd === 'coconut' && this.admin) return this.field.event.start(this);
+    if (cmd === 'event' && this.admin) return this.notice(eventCommand(this.channel.events, arg));
     if (cmd === 'reset' && this.admin) return this.field.event.stop(false);
     if (cmd === 'leave' && this.instance) return this.leaveInstance();
     if (cmd === 'party' && arg === 'leave')

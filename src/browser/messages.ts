@@ -1,4 +1,5 @@
 import type { CarnivalView } from '../game/carnival.ts';
+import type { QuizView } from '../game/gmevents.ts';
 import type { marketView } from '../game/market.ts';
 import type { MobShow } from '../game/mobai.ts';
 import type { journal } from '../game/quests.ts';
@@ -645,6 +646,8 @@ export type Event =
   | ({ type: 'quests' } & Journal)
   /** The Monster Carnival match the player is in; with no view, they've left it. */
   | { type: 'carnival'; view?: CarnivalView }
+  /** The OX Quiz's question card; none once the quiz is over. */
+  | { type: 'quiz'; view?: QuizView }
   | { type: 'kicked' | 'broadcast'; text: string }
   | ({ type: 'cash' } & ReturnType<typeof cashView>)
   | ({ type: 'market' } & ReturnType<typeof marketView>)

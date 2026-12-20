@@ -10,6 +10,7 @@ import type {
   MapView,
 } from '../browser/messages.ts';
 import type { CarnivalView } from '../game/carnival.ts';
+import type { QuizView } from '../game/gmevents.ts';
 import { hero } from './sprites.ts';
 import { Scene } from './scene.ts';
 import { music, setVolume, sfx, soundOn, tone, toggle, volume } from './sound.ts';
@@ -1552,6 +1553,37 @@ function carnival(view: CarnivalView | undefined) {
     quietClose = false;
   } else refreshWindows('carnival');
 }
+/** The OX Quiz's question, under the clock: O on the left is true, X on the right false. */
+function quizCard(view: QuizView | undefined) {
+  let card = document.getElementById('quiz-card');
+  if (!view) return card?.remove();
+  if (!card) {
+    card = node('div');
+    card.id = 'quiz-card';
+    card.setAttribute('role', 'status');
+    card.setAttribute('aria-live', 'polite');
+    document.getElementById('clock')!.after(card);
+  }
+  const sides = node('div', '', 'sides');
+  const o = node(
+    'span',
+    '',
+    'o' + (view.answer === true ? ' right' : view.answer === false ? ' wrong' : ''),
+  );
+  o.append(node('b', 'O'), node('small', 'True · left'));
+  const x = node(
+    'span',
+    '',
+    'x' + (view.answer === false ? ' right' : view.answer === true ? ' wrong' : ''),
+  );
+  x.append(node('b', 'X'), node('small', 'False · right'));
+  sides.append(o, x);
+  card.replaceChildren(
+    node('div', `Question ${view.number} of ${view.total}`, 'count'),
+    node('p', view.text, 'text'),
+    sides,
+  );
+}
 function carnivalBar(view: CarnivalView | undefined) {
   let bar = document.getElementById('carnival-bar');
   if (!view) return bar?.remove();
@@ -2028,6 +2060,9 @@ function receive(msg: Message) {
       break;
     case 'carnival':
       carnival(msg.view);
+      break;
+    case 'quiz':
+      quizCard(msg.view);
       break;
     case 'community':
       community(msg);
@@ -5425,6 +5460,23 @@ function serverTab(): HTMLElement[] {
     clientButton('Set', () => setting('TickerMessage', ticker.value)),
     clientButton('Clear', () => setting('TickerMessage', ''), 'blue'),
   );
+  // Game master events on this channel: open one, then start or stop it.
+  const command = (text: string) => send({ type: 'chat', text: '!' + text });
+  const open = node('div', '', 'line');
+  open.append(node('span', 'Open', 'hint'));
+  for (const [kind, name] of [
+    ['ola', 'Ola Ola'],
+    ['fitness', 'Fitness Test'],
+    ['ox', 'OX Quiz'],
+    ['jewel', 'Find the Jewel'],
+  ] as const)
+    open.append(clientButton(name, () => command('event ' + kind), 'blue'));
+  const run = node('div', '', 'line');
+  run.append(
+    node('span', 'Players join through Paul, Jean, Martin or Tony.', 'hint'),
+    clientButton('Start', () => command('event start')),
+    clientButton('Stop', () => command('event stop'), 'blue'),
+  );
   const rules: HTMLElement[] = [];
   for (const [key, name, about] of [
     ['EnableCharacterCreation', 'Character creation', 'Players in this world can make new characters.'],
@@ -5449,6 +5501,9 @@ function serverTab(): HTMLElement[] {
     all,
     node('h3', 'Ticker'),
     tick,
+    node('h3', 'Events'),
+    open,
+    run,
     node('h3', 'Rules'),
     ...rules,
   ];

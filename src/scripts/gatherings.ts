@@ -1,9 +1,13 @@
-// Event hosts: the entrance brothers who take players to Coconut Season and
-// remember where they came from, the exit guide who sends them home, and the
-// helpers around the event grounds. Also the Holy Stone's test of wisdom.
+// Event hosts: the entrance brothers who take players to the game master's
+// events and Coconut Season and remember where they came from, the prize giver
+// and the exit guide who sends them home, and the helpers around the event
+// grounds. Also the Holy Stone's test of wisdom.
 import { choose, confirm, say, type Script } from './dialogue.ts';
 import { exchange, held, mark } from './exchange.ts';
 import type { Player } from '../game/player.ts';
+import { eventKinds, eventSpecs, ScrollOfSecrets } from '../game/gmevents.ts';
+
+const capital = (s: string) => s[0]!.toUpperCase() + s.slice(1);
 
 export const Grounds = {
   coconut: 109080000,
@@ -18,22 +22,67 @@ const MagicBox = 4031017,
   Necklace = 4031058;
 const jewels = [4021000, 4021001, 4021002, 4021003, 4021004, 4021005, 4021006, 4021007, 4021008];
 
-/** Paul, Jean, Martin and Tony: take players to the event grounds. */
+/** Paul, Jean, Martin and Tony: take players to the open event, or to Coconut Season. */
 function entrance(p: Player): Script {
   return function* () {
+    const host = p.channel.events;
+    const open = host.phase === 'open' ? host.spec : undefined;
+    const options = [
+      ...(open ? [`Take me to ${open.title}!`] : []),
+      'Coconut Season',
+      'Tell me about the events.',
+    ];
     const pick: number = yield choose(
-      'Hello! I take adventurers to the event grounds. Where would you like to go?',
-      ['Coconut Season', 'What happens at Coconut Season?'],
+      open
+        ? `Hello! ${capital(open.title)} is about to begin on this channel. Want to join?`
+        : host.phase === 'running'
+          ? `${capital(host.spec!.title)} is under way. You'll have to catch the next one! Where else can I take you?`
+          : 'Hello! I take adventurers to the event grounds. Where would you like to go?',
+      options,
     );
-    if (pick === 1) {
+    const choice = options[pick];
+    if (choice === 'Tell me about the events.') {
+      const which: number = yield choose('Which one?', [
+        ...eventKinds.map((k) => capital(eventSpecs[k].title)),
+        'Coconut Season',
+      ]);
+      const kind = eventKinds[which];
       yield say(
-        'Two teams race to knock down the most coconuts before time runs out. When a game master starts the round, hit the coconuts with your weapon. The winning team earns experience.',
+        kind
+          ? eventSpecs[kind].about
+          : 'Two teams race to knock down the most coconuts before time runs out. When a game master starts the round, hit the coconuts with your weapon. The winning team earns experience.',
       );
       return;
     }
-    if (!(yield confirm('Go to Coconut Season? Pietra at the exit will bring you back here.'))) return;
-    mark(p, 'eventReturn', p.c.map);
-    p.warp(Grounds.coconut);
+    if (choice === 'Coconut Season') {
+      if (!(yield confirm('Go to Coconut Season? Pietra at the exit will bring you back here.'))) return;
+      mark(p, 'eventReturn', p.c.map);
+      p.warp(Grounds.coconut);
+      return;
+    }
+    const from = p.c.map;
+    const why = host.join(p);
+    if (why) yield say(why);
+    else mark(p, 'eventReturn', from);
+  };
+}
+/** Pietro: the winners' prize, the Scroll of Secrets. */
+function pietro(p: Player): Script {
+  return function* () {
+    if (!p.channel.events.claim(p)) {
+      yield say('Only the winners of an event earn a prize here. Pietra will see you home.');
+      p.warp(Grounds.exit);
+      return;
+    }
+    yield say(
+      "Congratulations on winning! Here's your prize: the #bScroll of Secrets#k. Nobody can read it but #bGeanie#k in Ludibrium, so take it to her.",
+    );
+    if (!p.give(ScrollOfSecrets, 1)) {
+      p.channel.events.unclaim(p);
+      yield say('Make room in your etc. inventory first, then talk to me again.');
+      return;
+    }
+    p.warp(Grounds.exit);
   };
 }
 /** Pietra: send players back to where they entered from. */
@@ -222,12 +271,7 @@ export function gatherings(p: Player, key: string): Script | undefined {
     case 'Event06':
       return exit(p);
     case 'Event02':
-      return function* () {
-        yield say(
-          'Congratulations, winners! Your prize is the experience you earned. Pietra will see you home.',
-        );
-        p.warp(Grounds.exit);
-      };
+      return pietro(p);
     case 'Event09':
       return harry(p);
     case 'Event03':

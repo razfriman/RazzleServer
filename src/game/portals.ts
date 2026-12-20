@@ -12,4 +12,6 @@ export const portalScripts: Record<string, (p: Player) => boolean> = {
   hontale_morph: kerobensWatch,
   hontale_morph2: (p) => (p.warp(CaveOfLife.nest, 'st00'), true),
   hontale_out1: (p) => (p.warp(CaveOfLife.squad, 'sp'), true),
+  // Ola Ola's towers: the event host decides, so with no event running they stay shut.
+  rand_ola: (p) => (p.notice("The event hasn't started yet."), false),
 };

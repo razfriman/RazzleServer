@@ -550,6 +550,15 @@ export class Adventure {
   private lastJournal = '';
   private lastCarnival = '';
   private carnivalAt = 0;
+  private lastQuiz = '';
+  /** The OX Quiz's question card, sent when it changes. */
+  private quiz() {
+    const view = this.p.channel.events.quizView(this.p);
+    const text = JSON.stringify({ type: 'quiz', view });
+    if (text === this.lastQuiz || (!view && !this.lastQuiz)) return;
+    this.lastQuiz = view ? text : '';
+    this.send({ type: 'quiz', view }, text);
+  }
   /** The Carnival window's state, sent when it changes. */
   private carnival() {
     const run = this.p.instance;
@@ -1150,6 +1159,7 @@ export class Adventure {
     if (now >= this.carnivalAt) {
       this.carnivalAt = now + 500;
       this.carnival();
+      this.quiz();
     }
     const p = this.p,
       m = this.motion;
