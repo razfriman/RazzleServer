@@ -5,7 +5,7 @@
 // "Reactor", naming an entry in Reactor/Reactor.img with its outcomes spelled out.)
 import { isProps, type WzSource, type Props, type Value } from './archive.ts';
 import type { ReactorAction, ReactorKind, ReactorSpawn, ReactorState } from '../game/reactors.ts';
-import { reactorScripts } from '../game/reactorscripts.ts';
+import { reactorOutcomes } from '../game/reactorscripts.ts';
 
 const num = (p: Props | undefined, k: string, fallback = 0) => {
   const v = p?.get(k);
@@ -65,12 +65,14 @@ export function readReactorKind(archive: WzSource, path: string): ReactorKind | 
     states[Number(k)] = state;
   }
   const actions: ReactorAction[] = [];
-  // A v55 reactor names a script, whose outcome comes when it reaches its last state.
+  // A v55 reactor names a script, whose outcome comes when it reaches its last
+  // state. The outcomes are keyed by the reactor's own ID, not the shared one.
   const script = top.get('action');
+  const id = Number(/Reactor\/(\d+)\.img$/.exec(own.path)?.[1]);
   if (typeof script === 'string') {
     const last = states.findIndex((s) => s?.end);
     const at = last >= 0 ? last : states.length - 1;
-    for (const o of reactorScripts[script] ?? []) actions.push({ ...o, state: at } as ReactorAction);
+    for (const o of reactorOutcomes[id] ?? []) actions.push({ ...o, state: at } as ReactorAction);
     return { path: root.path, states, actions, script };
   }
   const list = node(archive.find(`${root.path}/action`)?.value);

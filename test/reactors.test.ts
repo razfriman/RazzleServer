@@ -107,6 +107,58 @@ test('an Eye of Fire dropped on the altar raises Zakum, whose body is shielded b
   assert.equal(find(p.c, 4, 1), undefined);
 });
 
+test('a shell drops mesos in its range and its items by chance, at the world drop rate', async (t) => {
+  const { add, channel } = await world(t);
+  const shell: ReactorKind = {
+    path: 'Reactor/2302000.img',
+    states: [
+      { hit: 1, end: false, hitFrames: true },
+      { end: true, hitFrames: false },
+    ],
+    actions: [
+      { state: 1, kind: 'meso', amount: 75, max: 90, chance: 2 },
+      { state: 1, kind: 'item', item: 2000001, count: 1, chance: 3 },
+    ],
+  };
+  channel.reactors = (map) =>
+    map === 230010400 ? [{ kind: shell, x: 0, y: 0, flip: false, layer: 0 }] : [];
+  const p = await add('Diver');
+  const open = (roll: number) => {
+    t.mock.method(Math, 'random', () => roll);
+    if (p.field.id !== 230010400) p.warp(230010400);
+    // Each try opens a fresh shell on an empty floor.
+    const [r] = p.field.reactors.list.values();
+    Object.assign(r!, { state: 0, resetAt: 0, readyAt: 0 });
+    p.field.drops.clear();
+    p.body.position = { x: -40, y: 0 };
+    p.field.reactors.strike(p, false, 130);
+    t.mock.restoreAll();
+    return [...p.field.drops.values()];
+  };
+  channel.world.DropRate = 1;
+  channel.world.MesoRate = 1;
+  assert.deepEqual(open(0.99), [], 'unlucky: nothing');
+  const drops = open(0);
+  assert.equal(drops.find((d) => !d.item)?.amount, 75);
+  assert(drops.some((d) => d.item === 2000001));
+  // At three times the drop rate, a one-in-three item always drops.
+  channel.world.DropRate = 3;
+  assert(open(0.99).some((d) => d.item === 2000001));
+});
+
+test('every reactor outcome names an item, monster and map the game has', async () => {
+  const { reactorOutcomes } = await import('../src/game/reactorscripts.ts');
+  const { data } = await import('./world.ts');
+  assert(Object.keys(reactorOutcomes).length >= 57);
+  for (const [id, list] of Object.entries(reactorOutcomes))
+    for (const o of list) {
+      if (o.kind === 'item') assert(data.items.has(o.item), `${id}: item ${o.item}`);
+      if (o.kind === 'mob') assert(data.mobs.has(o.mob), `${id}: monster ${o.mob}`);
+      if (o.kind === 'warp')
+        for (const m of o.maps ?? [o.map]) assert(data.maps.has(m), `${id}: map ${m}`);
+    }
+});
+
 test('reactor lists are independent per field and need no archive', async (t) => {
   const { channel } = await world(t);
   const field = channel.field(100000000)!;

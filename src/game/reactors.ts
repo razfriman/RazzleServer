@@ -15,10 +15,10 @@ export interface ReactorState {
   hitFrames: boolean;
 }
 export type ReactorAction = { state: number } & (
-  | { kind: 'warp'; map: number }
+  | { kind: 'warp'; map: number; /** Pick one of these at random. */ maps?: number[] }
   | { kind: 'mob'; mob: number; count: number; at?: Point }
-  | { kind: 'item'; item: number; count: number }
-  | { kind: 'meso'; amount: number }
+  | { kind: 'item'; item: number; count: number; /** One time in this many. */ chance?: number }
+  | { kind: 'meso'; amount: number; /** Up to this many. */ max?: number; chance?: number }
   | { kind: 'portal'; portal: string; open: boolean }
 );
 export interface ReactorKind {
@@ -116,8 +116,11 @@ export class Reactors {
     const at = { x, y };
     let spread = 0;
     const place = () => ({ x: x + (spread++ % 2 ? 1 : -1) * Math.ceil(spread / 2) * 25, y });
+    const world = field.channel.world;
+    const lucky = (chance?: number) => !chance || Math.random() * chance < world.DropRate;
     for (const a of r.spawn.kind.actions) {
       if (a.state !== r.state) continue;
+      if ((a.kind === 'item' || a.kind === 'meso') && !lucky(a.chance)) continue;
       if (a.kind === 'item')
         for (let i = 0; i < a.count; i++) field.drop(p.c.id, 0, place(), a.item, 1, undefined, at);
       else if (a.kind === 'meso')
@@ -126,13 +129,20 @@ export class Reactors {
           0,
           place(),
           0,
-          Math.ceil(a.amount * field.channel.world.MesoRate),
+          Math.ceil(
+            (a.amount + Math.floor(Math.random() * ((a.max ?? a.amount) - a.amount + 1))) *
+              world.MesoRate,
+          ),
           undefined,
           at,
         );
       else if (a.kind === 'mob')
         for (let i = 0; i < a.count; i++) field.summon(a.mob, a.at ?? { x, y: y - 10 }, 0);
-      else if (a.kind === 'warp' && field.channel.data.maps.has(a.map)) p.warp(a.map);
+      else if (a.kind === 'warp') {
+        const choices = (a.maps ?? [a.map]).filter((m) => field.channel.data.maps.has(m));
+        const to = choices[Math.floor(Math.random() * choices.length)];
+        if (to !== undefined) p.warp(to);
+      }
     }
   }
   /** Reset finished reactors whose time has come. Altars wait until their monsters are gone. */
