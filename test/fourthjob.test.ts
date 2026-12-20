@@ -93,7 +93,7 @@ test("Maple Warrior, Infinity and Hero's Will work as the fourth job's buffs", a
   cast(p, 2121000, 20);
   assert.equal(c.mp, mp);
   // Hero's Will cures a seal, the one skill a seal can't stop.
-  p.silencedUntil = p.channel.now() + 60000;
+  p.ailments.set(120, { until: p.channel.now() + 60000, level: 1, x: 0 });
   await next();
   cast(p, 2121008, 1);
   assert.equal(p.silencedUntil, 0);

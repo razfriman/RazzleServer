@@ -319,6 +319,15 @@ export class ProbeHub {
         mp: p.c.mp,
         position: at(p.body.position),
         buffs: p.buffs.list(),
+        // Monster skills holding the character: seconds left, level and x.
+        ailments: Object.fromEntries(
+          [...p.ailments]
+            .filter(([, a]) => a.until > p.channel.now())
+            .map(([id, a]) => [
+              id,
+              { left: Math.round((a.until - p.channel.now()) / 1000), level: a.level, x: a.x },
+            ]),
+        ),
         cooldowns: Object.fromEntries(
           [...p.cooldowns].map(([id, until]) => [
             id,
@@ -340,8 +349,17 @@ export class ProbeHub {
             template: m.spawn.MapleId,
             name: p.data.names.Mobs[m.spawn.MapleId],
             hp: m.hp,
+            mp: m.mp,
             ...at(m.position),
             friendly: m.friendly || undefined,
+            // What it is in the middle of, its power-ups and who summoned it.
+            busy: m.busy && m.busy.until > p.channel.now() ? m.busy.act : undefined,
+            boosts: m.boosts?.size
+              ? Object.fromEntries(
+                  [...m.boosts].filter(([, b]) => b.until > p.channel.now()).map(([id, b]) => [id, b.x]),
+                )
+              : undefined,
+            summoner: m.summoner,
           })),
           drops: [...f.drops.values()].map((d) => ({
             id: d.oid,

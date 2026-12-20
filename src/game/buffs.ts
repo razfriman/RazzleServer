@@ -197,9 +197,8 @@ export class Buffs {
       case 2121002:
       case 2221002:
       case 2321002:
-        return this.apply(id, duration, {
-          [Effect.manaReflection]: (s.Probability ?? 100) * 1000 + (s.ParameterA ?? 0),
-        });
+        // Its chance is read from the skill when a blow lands: the value goes to the client as 16 bits.
+        return this.apply(id, duration, { [Effect.manaReflection]: s.ParameterA ?? 0 });
       case 3121007:
         return this.apply(id, duration, { [Effect.hamstring]: level });
       case 3221006:

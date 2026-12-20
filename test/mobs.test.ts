@@ -84,7 +84,8 @@ test('a hit monster flinches, then follows its attacker', () => {
     (id) => (id === 7 ? attacker : undefined),
   );
   let now = run(herd, [m], 0, 500);
-  m.hitAt = now;
+  // A blow hard enough to knock it back.
+  m.hitAt = m.knockAt = now;
   m.hitBy = 7;
   now = run(herd, [m], now, 100);
   assert.equal(act(m.stance), 'hit');

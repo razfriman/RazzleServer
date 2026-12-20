@@ -1,5 +1,4 @@
 import type { Field, Mob } from './field.ts';
-import { near } from './field.ts';
 import { Writer, type Reader } from '../protocol/packet.ts';
 import { Out } from '../protocol/opcodes.ts';
 import type { Player } from './player.ts';
@@ -15,35 +14,13 @@ export function tickMonster(f: Field, m: Mob, now: number) {
     m.hp -= damage;
     f.broadcast(new Writer(Out.MobChangeHealth).i32(m.oid).u8(0).i32(damage).zeros(16));
   }
-  if ((m.frozenUntil ?? 0) > now || !m.damage.size || !m.info.Skills?.length || (m.nextSkill ?? 0) > now)
-    return;
-  const ability = m.info.Skills[Math.floor(f.channel.random() * m.info.Skills.length)]!;
-  const id = ability.MapleId,
-    skill = f.channel.data.mobSkills.get(id)?.[ability.Level];
-  m.nextSkill = now + 10000;
-  if (!skill || m.hp * 100 > m.info.MaxHealth * (skill.PercentageLimitHp ?? 100)) return;
-  m.nextSkill = now + Math.max(5, skill.Cooldown ?? 15) * 1000;
-  const until = now + 1000 * Math.min(60, skill.Duration ?? 10);
-  if (id === 114) {
-    const hp = Math.min(m.info.MaxHealth - m.hp, Math.max(0, skill.ParameterA ?? 0));
-    m.hp += hp;
-    f.broadcast(new Writer(Out.MobChangeHealth).i32(m.oid).u8(0).i32(-hp).zeros(16));
-  } else if (id === 200) {
-    for (const mob of skill.Summons) f.summon(mob, m.position, m.foothold);
-  } else if (id === 140 || id === 141) {
-    m.guard = id;
-    m.guardUntil = until;
-  } else
-    for (const q of f.players.values()) {
-      if (!q.c.hp || !near(m.position, q.body.position, 500)) continue;
-      // A Bishop's Holy Shield keeps every ailment off.
-      if (q.buffs.active(2321005)) continue;
-      if (id === 120) q.silencedUntil = until;
-      else if (id === 121) q.blindUntil = until;
-      else if (id === 125) q.poisonUntil = until;
-      else continue;
-      q.notice(id === 120 ? 'Silenced!' : id === 121 ? 'Blinded!' : 'Poisoned!');
-    }
+  // Its MP comes back by its recovery every ten seconds.
+  if (
+    m.info.ManaRecovery &&
+    (m.mp ?? 0) < (m.info.MaxMana ?? m.info.Mana ?? 0) &&
+    Math.floor(now / 1000) % 10 === 0
+  )
+    m.mp = Math.min(m.info.MaxMana ?? m.info.Mana ?? 0, (m.mp ?? 0) + m.info.ManaRecovery);
 }
 
 export class FieldEvent {

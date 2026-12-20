@@ -247,10 +247,19 @@ function mob(id: number, img: Props, linked?: Props): Json {
       RangeLt: point(range.get('lt')),
       RangeRb: point(range.get('rb')),
       Magic: flag(a, 'magic'),
-      SkillId: num(a, 'disease'),
-      SkillLevel: num(a, 'disease') ? num(a, 'level') : undefined,
+      // One v55 monster spells it 'desease'.
+      SkillId: num(a, 'disease') ?? num(a, 'desease'),
+      SkillLevel: (num(a, 'disease') ?? num(a, 'desease')) ? num(a, 'level') : undefined,
+      // When the blow lands after the attack starts, and how fast its ball flies.
+      AttackAfter: num(a, 'attackAfter'),
+      BulletSpeed: num(a, 'bulletSpeed'),
+      IsBall: a.has('ball') || undefined,
+      IsDeadly: flag(a, 'deadlyAttack') || undefined,
+      MpBurn: num(a, 'mpBurn'),
+      IsKnockback: flag(a, 'knockback') || undefined,
     });
   }
+  const banMap = props(props(props(info.get('ban')).get('banMap')).get('0'));
   const revive = [...props(info.get('revive'))]
     .filter(([k]) => /^\d+$/.test(k))
     .sort(([x], [y]) => Number(x) - Number(y))
@@ -283,9 +292,14 @@ function mob(id: number, img: Props, linked?: Props): Json {
     Link: num(info, 'link') || undefined,
     IsBodyAttack: flag(info, 'bodyAttack'),
     IsPushed: flag(info, 'pushed'),
+    // The least damage one blow must do to knock the monster back.
+    Pushed: num(info, 'pushed'),
     IsUndead: flag(info, 'undead'),
     IsFlies: img.has('fly') || info.has('flySpeed'),
     IsFirstAttack: flag(info, 'firstAttack'),
+    // Banish sends players here.
+    BanMap: num(banMap, 'field'),
+    BanPortal: text(banMap, 'portal') || undefined,
     IsSelfDestruction: info.has('selfDestruction'),
     IsBoss: flag(info, 'boss'),
     IsNoRegen: flag(info, 'noregen'),

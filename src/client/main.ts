@@ -1797,6 +1797,9 @@ function receive(msg: Message) {
     case 'pop':
       scene.pop(msg.text, msg.text === 'BLOCK' ? '#9fd8ff' : '#ffffff');
       break;
+    case 'mob':
+      scene.mobAction(msg);
+      break;
     case 'strike':
       scene.strike(msg.id, msg.skill, msg.left, msg.targets);
       break;
@@ -4886,7 +4889,11 @@ function adminWindow(s: Stats) {
     refreshAction();
     if (tab !== 'warp') act.append(node('span', '×', 'times'), count);
     act.append(go);
-    if (tab === 'spawn') act.append(clientButton('Defeat all here', () => admin('clearMobs'), 'blue'));
+    if (tab === 'spawn')
+      act.append(
+        clientButton('Defeat all here', () => admin('clearMobs'), 'blue'),
+        clientButton('Provoke nearby', () => admin('provoke'), 'blue'),
+      );
     body.append(act);
     if (tab === 'items') {
       const meso = number(10000, -2147483648, 2147483647, 'Mesos');

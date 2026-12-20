@@ -50,7 +50,7 @@ Accounts and characters are kept, so a client with the same name comes back as i
 | `GET /debug/probe1/events?since=0&types=notice,stats&limit=50` | What the server sent, oldest first, and a `next` cursor |
 | `GET /debug/probe1/watch?hz=2`            | The state again and again, as server-sent events            |
 | `GET /debug/probe1/screenshot`            | A PNG                                                       |
-| `GET /debug/server/Probe1`                | The server's own view of a character, by name: position, HP and MP, buffs, skill cooldowns, the whole field and its party quest |
+| `GET /debug/server/Probe1`                | The server's own view of a character, by name: position, HP and MP, buffs, ailments, skill cooldowns, the whole field (each monster's MP, current attack or skill, power-ups and summoner) and its party quest |
 
 The state has these parts:
 

@@ -94,6 +94,9 @@ export const scene = (id: number) => load<MapScene>(`/wz/map/${id}.json`);
 export const login = () => load<MapScene>('/wz/login.json');
 /** The frames of any animation or canvas, such as "UI/Login.img/CharSelect/effect/0". */
 export const frames = (src: string) => load<Sprite[]>(`/wz/frames/${path(src)}.json`);
+/** The same frames, once they have loaded (an empty list when the client has none). */
+export const framesReady = async (src: string) =>
+  (await ready<Sprite[]>(`/wz/frames/${path(src)}.json`)) ?? [];
 export const life = (kind: 'mob' | 'npc', id: number) =>
   load<Record<string, Sprite[]>>(`/wz/${kind}/${id}.json`);
 export const icon = (id: number) => load<Sprite[]>(`/wz/icon/${id}.json`);

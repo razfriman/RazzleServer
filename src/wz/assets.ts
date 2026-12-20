@@ -507,15 +507,27 @@ export class ClientAssets {
   }
 
   /** A monster's speed stats and which movement animations it has. */
-  mobGait(id: number): { speed: number; flySpeed: number; actions: string[] } | undefined {
+  mobGait(
+    id: number,
+  ):
+    | { speed: number; flySpeed: number; actions: string[]; spans: Record<string, number>; art: string }
+    | undefined {
     return this.cached('gait/' + id, () => {
-      const info = props(this.archive.image(`Mob/${pad(id, 7)}.img`)?.get('info'));
+      const img = this.archive.image(`Mob/${pad(id, 7)}.img`);
+      const info = props(img?.get('info'));
       const anim = this.life('mob', id);
       if (!info && !anim) return;
+      // How long each action plays, and the image its art comes from, following a link.
+      const spans: Record<string, number> = {};
+      for (const [action, frames] of Object.entries(anim ?? {}))
+        spans[action] = frames.reduce((sum, f) => sum + (f.delay ?? 100), 0);
+      const link = str(info, 'link');
       return {
         speed: num(info, 'speed'),
         flySpeed: num(info, 'flySpeed'),
         actions: Object.keys(anim ?? {}),
+        spans,
+        art: `Mob/${pad(link ? Number(link) : id, 7)}.img`,
       };
     });
   }

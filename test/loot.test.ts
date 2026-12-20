@@ -25,6 +25,9 @@ test(
     p.warp(104040000);
     await looter.read('field');
     const field = p.field;
+    // Its monsters would knock a level 1 player about: clear them away.
+    field.respawn = false;
+    for (const m of [...field.mobs.values()]) field.mobs.delete(m.oid);
     const held = (id: number) =>
       p.c.items.filter((i) => i.id === id && i.slot > 0).reduce((n, i) => n + i.quantity, 0);
 

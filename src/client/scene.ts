@@ -5,8 +5,17 @@ import { music, sfx } from './sound.ts';
 import type { Minimap } from './minimap.ts';
 import { drawEmblem } from './emblem.ts';
 import type { Sprite } from '../wz/assets.ts';
-const mobSound = (template: number, kind: 'Damage' | 'Die') =>
-  `Mob/${String(template).padStart(7, '0')}/${kind}`;
+import type { MobShow } from '../game/mobai.ts';
+const mobSound = (template: number, kind: string) => `Mob/${String(template).padStart(7, '0')}/${kind}`;
+/** Where a monster skill's art lives, by its level. */
+const mobSkillArt = (skill: number, level: number) => `Skill/MobSkill.img/${skill}/level/${level}`;
+/** A monster skill holding a player: its art loops over them. */
+function ailments(c: Pen, list: [number, number][], x: number, y: number, now: number) {
+  for (const [skill, level] of list) {
+    const frames = art.frames(`${mobSkillArt(skill, level)}/affected`);
+    if (frames?.length) art.animate(c, frames, now, x, y - 70, false);
+  }
+}
 type Pen = CanvasRenderingContext2D;
 function label(c: Pen, text: string, x: number, y: number, fg = '#fff', bg = '#152538dc') {
   c.font = '900 14px Nunito, sans-serif';
@@ -247,6 +256,8 @@ interface MobState {
   /** The action the server reports and when it began, to start its animation. */
   act: Mob['act'];
   since: number;
+  /** The least damage that makes it flinch. */
+  pushed: number;
 }
 const hatTiming = new WeakMap<Sprite[], Sprite[]>();
 /** A pet's hat frames with the pet's own frame timing, made once per pair. */
@@ -457,6 +468,7 @@ export class Scene {
           template: m.template,
           act: m.act,
           since: now - m.id * 131,
+          pushed: m.pushed ?? 1,
         });
         continue;
       }
@@ -465,8 +477,10 @@ export class Scene {
         prev.act = m.act;
         prev.since = now;
       }
-      if (m.hp < prev.hp) {
+      // A blow below its knockback threshold doesn't make it flinch, nor does one mid-attack.
+      if (m.hp < prev.hp && prev.hp - m.hp >= prev.pushed && !/^(attack|skill)/.test(m.act))
         prev.hit = now;
+      if (m.hp < prev.hp) {
         sfx(mobSound(m.template, 'Damage'));
       }
       prev.x = m.x;
@@ -627,10 +641,14 @@ export class Scene {
       return;
     }
     if (m.kind === 'mist') {
-      // The client's eleven smoke puffs, scattered over the ground it covers, drifting.
+      // The client's eleven smoke or poison puffs, scattered over the ground it covers, drifting.
       const half = m.hat ?? 200;
+      const tile =
+        m.template === 131
+          ? `${mobSkillArt(131, m.level ?? 1)}/tile`
+          : 'Skill/422.img/skill/4221006/tile';
       for (let i = 0; i < 16; i++) {
-        const frames = art.frames(`Skill/422.img/skill/4221006/tile/${i % 11}`);
+        const frames = art.frames(`${tile}/${i % 11}`);
         if (!frames?.length) continue;
         const px = x - half + 30 + ((i * 97) % (2 * half - 60)) + Math.sin(now / 900 + i) * 6;
         const py = y - 15 - ((i * 53) % 120) + Math.cos(now / 1100 + i) * 4;
@@ -708,6 +726,7 @@ export class Scene {
         guild: p.guild?.[0],
         look: p.look,
         ...(p.orbs && { orbs: p.orbs }),
+        ...(p.ailments && { ailments: p.ailments }),
       })),
       mobs: (v?.mobs ?? []).map(({ p, x, y }) => ({
         id: p.id,
@@ -753,6 +772,65 @@ export class Scene {
       effects: this.effects.length,
       popups: this.pops.map((p) => ({ text: p.text, ...at(p.at.x, p.at.y) })),
     };
+  }
+  /**
+   * A monster's attack or skill. Its pose comes in the frames; this plays its
+   * effect, flies its ball to land on time, and on landing bursts its hit on
+   * each player struck, or shows a skill on the monsters it strengthened.
+   */
+  mobAction(e: MobShow) {
+    const now = performance.now();
+    const state = this.mobs.get(e.id);
+    if (!state) return;
+    const from = { x: state.x, y: state.y };
+    const flip = !e.left;
+    const base = e.art ?? `Mob/${String(e.template).padStart(7, '0')}.img`;
+    const add = (src: string, make: (frames: art.Sprite[]) => (typeof this.effects)[number]) => {
+      const ready = art.frames(src);
+      if (ready) {
+        if (ready.length) this.effects.push(make(ready));
+      } else void art.framesReady(src).then((f) => f.length && this.effects.push(make(f)));
+    };
+    if (e.attack) {
+      const info = `${base}/attack${e.attack}/info`;
+      if (e.at > 0) {
+        sfx(mobSound(e.template, `Attack${e.attack}`));
+        add(`${info}/effect`, (frames) => ({ frames, start: now, at: from, flip }));
+        const target = e.target !== undefined ? this.positions.get(e.target) : undefined;
+        if (e.ball && target) {
+          const travel = Math.max(80, e.flight ?? e.at * 0.5);
+          add(`${info}/ball`, (frames) => ({
+            frames,
+            start: now + e.at - travel,
+            at: { x: from.x, y: from.y - 30 },
+            to: { x: target.x, y: target.y - 30 },
+            travel,
+            flip,
+          }));
+        }
+        return;
+      }
+      for (const h of e.hits ?? []) {
+        const at = this.positions.get(h.id);
+        if (!at || h.damage < 0) continue;
+        sfx(mobSound(e.template, `CharDam${e.attack}`));
+        add(`${info}/hit`, (frames) => ({ frames, start: now, at: { ...at }, follow: h.id, flip }));
+        // Your own damage shows from your HP; others' shows here.
+        if (h.id !== this.field?.self && h.damage > 0)
+          this.pops.push({ text: String(h.damage), color: '#c9a3ff', at: { ...at }, start: now });
+      }
+      return;
+    }
+    if (!e.skill) return;
+    const skill = mobSkillArt(e.skill, e.level ?? 1);
+    if (e.at > 0) {
+      add(`${skill}/effect`, (frames) => ({ frames, start: now, at: from, flip }));
+      return;
+    }
+    for (const id of e.mobs ?? []) {
+      const m = this.mobs.get(id);
+      if (m) add(`${skill}/mob`, (frames) => ({ frames, start: now, at: { x: m.x, y: m.y }, flip }));
+    }
   }
   pop(text: string, color = '#ffe473', at?: Point) {
     const pos = at ?? this.positions.get(this.field?.self ?? -1);
@@ -932,6 +1010,7 @@ export class Scene {
         const first = Object.values(anim)[0]!;
         const frames =
           hurt ||
+          (/^(attack|skill)/.test(state.act) && anim[state.act]) ||
           (state.act === 'hit' && anim.hit1) ||
           (state.act === 'move' && (anim.move || anim.fly)) ||
           (state.act === 'jump' && (anim.jump || anim.move)) ||
@@ -1016,6 +1095,7 @@ export class Scene {
             : now + p.id * 53;
         if (art.drawLook(c, look, action, time, x, y, !p.left, !attacking)) {
           if (p.orbs) comboOrbs(c, p.orbs, x, y, now);
+          if (p.ailments) ailments(c, p.ailments, x, y, now);
           tag(c, p.name, x, y + 4, p.id === me.id ? '#fff' : '#94f3ff');
           if (p.guild) guildTag(c, p.guild, x, y + 22);
           continue;
@@ -1081,7 +1161,9 @@ export class Scene {
       c.font = '900 13px Nunito, sans-serif';
       c.textAlign = 'center';
       c.fillStyle = '#ffd66b';
-      c.fillText(boss.name + '  ·  ' + Math.ceil((boss.hp / boss.max) * 100) + '%', bx, by + 9);
+      // Bosses have millions of HP, so show hundredths, rounded down: a hit always shows.
+      const share = Math.max(0, Math.floor((boss.hp / boss.max) * 10000) / 100);
+      c.fillText(boss.name + '  ·  ' + (share >= 100 ? '100' : share.toFixed(2)) + '%', bx, by + 9);
       hpBar(c, bx, by + 17, boss.hp / boss.max, bw);
     }
   };

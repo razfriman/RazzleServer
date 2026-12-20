@@ -1,4 +1,5 @@
 import { townNpc } from '../scripts/towns.ts';
+import type { MobShow } from './mobai.ts';
 import { partyNpc } from '../scripts/partyquests.ts';
 import { zakum } from '../scripts/zakum.ts';
 import { crafting } from '../scripts/crafting.ts';
@@ -50,22 +51,51 @@ interface Dependencies {
   /** Until when the account may not chat (epoch ms). */
   muted?: number;
 }
+export interface Ailment {
+  until: number;
+  level: number;
+  x: number;
+  /** Where the monster that seduced the player stands. */
+  from?: number;
+}
 export class Player {
   readonly companions = new Companions(this);
   /** Show the player their summon's hit; set by the browser session. */
   summonHit?: (at: { x: number; y: number }, damage: number, skill: number) => void;
   /** Show the player a word over their head, such as a blocked hit; set by the browser session. */
   pop?: (text: string) => void;
+  /** Show the player a monster's attack or skill; set by the browser session. */
+  show?: (event: MobShow) => void;
   /** Knock the player back from a blow at this point; set by the browser session. */
   knock?: (from: { x: number; y: number }) => void;
   /** When each skill with a cooldown may be used again (channel ms). */
   readonly cooldowns = new Map<number, number>();
-  silencedUntil = 0;
+  /**
+   * Monster skills holding the player, by mob skill id (120 seal, 121 darkness,
+   * 122 weakness, 123 stun, 124 curse, 125 poison, 126 slow, 128 seduce): until
+   * when, at which level, its x value, and for a seduction where the monster stands.
+   */
+  readonly ailments = new Map<number, Ailment>();
+  /** The ailment, while it lasts. */
+  ailing(id: number) {
+    const a = this.ailments.get(id);
+    if (a && a.until > this.channel.now()) return a;
+    if (a) this.ailments.delete(id);
+  }
+  /** Lift every ailment, or those given. */
+  cure(ids?: number[]) {
+    for (const id of ids ?? [...this.ailments.keys()]) this.ailments.delete(id);
+  }
+  get silencedUntil() {
+    return this.ailing(120)?.until ?? 0;
+  }
+  get blindUntil() {
+    return this.ailing(121)?.until ?? 0;
+  }
   /** Chat is blocked until this time (epoch ms) when an administrator mutes the account. */
   mutedUntil = 0;
   readonly kick: (text: string) => void;
-  blindUntil = 0;
-  poisonUntil = 0;
+  private nextPoison = 0;
   readonly buffs = new Buffs(this);
   readonly c: Character;
   readonly config: Config;
@@ -224,21 +254,20 @@ export class Player {
       // Some event maps name themselves as their return map; their scripts move players on.
       const back = info.ForcedReturnMapId ?? info.ReturnMapId ?? 0;
       if (back !== this.field.id) this.warp(back);
-    } else if (
-      (info.DecreaseHp || this.poisonUntil > now) &&
-      now >= this.nextDamage &&
-      this.c.hp > 0 &&
-      !this.invulnerable
-    ) {
+    } else if (info.DecreaseHp && now >= this.nextDamage && this.c.hp > 0 && !this.invulnerable) {
       this.nextDamage = now + 10000;
       // The map's protective item, worn, keeps its air from hurting.
       const shielded =
         !!info.ProtectItem && this.c.items.some((i) => i.slot < 0 && i.id === info.ProtectItem);
       const drain = shielded ? 0 : (info.DecreaseHp ?? 0);
-      this.c.hp = Math.max(
-        0,
-        this.c.hp - drain - (this.poisonUntil > now ? Math.ceil(this.c.maxHp / 20) : 0),
-      );
+      this.c.hp = Math.max(0, this.c.hp - drain);
+      this.stats('hp');
+    }
+    // Poison takes its x in HP each second, but never the last one.
+    const poison = this.ailing(125);
+    if (poison && this.c.hp > 1 && now >= this.nextPoison && !this.invulnerable) {
+      this.nextPoison = now + 1000;
+      this.c.hp = Math.max(1, this.c.hp - poison.x);
       this.stats('hp');
     }
     this.flush();

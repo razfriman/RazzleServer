@@ -5,7 +5,20 @@ import type { Frame, FrameWire } from '../browser/messages.ts';
 
 /** Action codes in a wire frame: the index into these lists. The server encodes with them too. */
 export const playerActs = ['stand', 'jump', 'ladder', 'rope', 'prone', 'dead'] as const;
-export const mobActs = ['stand', 'move', 'jump', 'hit'] as const;
+export const mobActs = [
+  'stand',
+  'move',
+  'jump',
+  'hit',
+  'attack1',
+  'attack2',
+  'attack3',
+  'attack4',
+  'skill1',
+  'skill2',
+  'skill3',
+  'skill4',
+] as const;
 export const petActs = ['stand0', 'move', 'jump', 'hang', 'rest0'] as const;
 export const summonActs = ['stand', 'fly', 'attack1', 'summoned'] as const;
 const companionKinds = ['pet', 'summon', 'door', 'stall', 'game', 'mist'] as const;
@@ -47,6 +60,7 @@ export class Expander {
         act: playerActs[act] ?? 'stand',
         left: left === 1,
         ...(orbs && { orbs }),
+        ...(info[4] && { ailments: info[4] }),
       });
     }
     for (const [id, x, y, hp, act, left] of w.m) {
@@ -64,6 +78,7 @@ export class Expander {
         act: mobActs[act] ?? 'stand',
         left: left === 1,
         ...(info[3] === 1 && { boss: true as const }),
+        ...(info[4] && { pushed: info[4] }),
       });
     }
     for (const id of w.d) {
@@ -86,7 +101,7 @@ export class Expander {
       const info = w.ci?.[id] ?? this.companions.get(id);
       if (!info) continue;
       companions.set(id, info);
-      const [kind, template, name, hat] = info;
+      const [kind, template, name, hat, level] = info;
       frame.companions.push({
         id,
         x,
@@ -95,6 +110,7 @@ export class Expander {
         template,
         name,
         ...(hat && { hat }),
+        ...(level && { level }),
         act:
           kind === 0
             ? (petActs[act] ?? 'stand0')

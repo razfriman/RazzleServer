@@ -13,6 +13,7 @@ import type { Player } from './player.ts';
 import type { World } from '../config.ts';
 import type { LootTable } from './loot.ts';
 import { Reactors, type ReactorSpawn } from './reactors.ts';
+import type { Busy, MobShow } from './mobai.ts';
 
 export const near = (a: Point, b: Point, radius: number) => Math.hypot(a.x - b.x, a.y - b.y) <= radius;
 export interface Mob extends Body {
@@ -25,6 +26,8 @@ export interface Mob extends Body {
   /** When it was last hit and by which character, for the controller to react. */
   hitAt?: number;
   hitBy?: number;
+  /** When a blow last hit hard enough to knock it back. */
+  knockAt?: number;
   poisonUntil?: number;
   poisonDamage?: number;
   lastTick?: number;
@@ -43,6 +46,17 @@ export interface Mob extends Body {
   taunt?: number;
   /** A monster the party protects, such as the Moon Bunny: players cannot hurt it, nor it them. */
   friendly?: boolean;
+  /** Its MP, for its attacks and skills; full when it spawns. */
+  mp?: number;
+  /** An attack or skill it is in the middle of: it stands still until then. */
+  busy?: Busy;
+  nextAttack?: number;
+  /** When each of its skills may be used again. */
+  skillReady?: Map<number, number>;
+  /** Its own and its neighbours' power-ups, by mob skill (100 to 103): the percent, until when. */
+  boosts?: Map<number, { x: number; until: number }>;
+  /** The monster that summoned it. */
+  summoner?: number;
 }
 export interface Mist {
   x: number;
@@ -55,6 +69,9 @@ export interface Mist {
   until: number;
   /** The caster's party, when the caster is in one. */
   party?: number;
+  /** A monster's poison mist: the HP it takes each second, and its skill level. */
+  poison?: number;
+  level?: number;
 }
 export interface Drop {
   oid: number;
@@ -245,11 +262,14 @@ export class Field {
     if (this.controller === p) this.assign(this.players.values().next().value);
     if (!this.players.size) this.emptySince = this.channel.now();
   }
+  /** Bring a monster here, unless the field is full; the monster, if it came. */
   summon(id: number, position: Point, foothold: number) {
-    if (this.mobs.size >= this.info.SpawnPoints.length + 60 || !this.channel.data.mobs.has(id))
-      return false;
-    this.spawn({ MapleId: id, Position: { X: position.x, Y: position.y }, Foothold: foothold });
-    return true;
+    if (this.mobs.size >= this.info.SpawnPoints.length + 60 || !this.channel.data.mobs.has(id)) return;
+    return this.spawn({ MapleId: id, Position: { X: position.x, Y: position.y }, Foothold: foothold });
+  }
+  /** Show every player here a monster's attack or skill. */
+  show(event: MobShow) {
+    for (const q of this.players.values()) q.show?.(event);
   }
   spawn(spawn: Spawn) {
     const info = this.channel.data.mobs.get(spawn.MapleId);
@@ -267,6 +287,7 @@ export class Field {
     this.mobs.set(mob.oid, mob);
     if (this.players.size) this.broadcast(mobPacket(mob, false, true));
     this.controller?.send(mobPacket(mob, true));
+    return mob;
   }
   kill(m: Mob) {
     this.mobs.delete(m.oid);
@@ -371,7 +392,7 @@ export class Field {
     this.reactors.tick(now);
     if (this.players.size)
       for (const m of this.mobs.values())
-        if (m.poisonUntil || m.info.Skills?.length) tickMonster(this, m, now);
+        if (m.poisonUntil || m.info.ManaRecovery) tickMonster(this, m, now);
     if (this.musicUntil && this.musicUntil <= now) {
       this.musicUntil = 0;
       this.broadcast(new Writer(Out.JukeboxEffect).i32(0));

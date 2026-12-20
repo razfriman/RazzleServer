@@ -34,12 +34,29 @@ export function gait(speed = 0, flySpeed = 0, actions: string[] = ['stand', 'mov
   };
 }
 
-// The client's mob stances: action * 2, plus 1 when facing left.
-export const actions = { move: 1, stand: 2, jump: 3, hit: 4 } as const;
+// The client's mob stances: action * 2, plus 1 when facing left. Attacks and
+// skills follow the client's four basic actions.
+export const actions = {
+  move: 1,
+  stand: 2,
+  jump: 3,
+  hit: 4,
+  attack1: 5,
+  attack2: 6,
+  attack3: 7,
+  attack4: 8,
+  skill1: 9,
+  skill2: 10,
+  skill3: 11,
+  skill4: 12,
+} as const;
 export type MobAct = keyof typeof actions;
+const named = Object.fromEntries(Object.entries(actions).map(([k, v]) => [v, k])) as Record<
+  number,
+  MobAct
+>;
 export function act(stance: number): MobAct {
-  const code = stance >> 1;
-  return code === 1 ? 'move' : code === 3 ? 'jump' : code === 4 ? 'hit' : 'stand';
+  return named[stance >> 1] ?? 'stand';
 }
 
 /** Per-monster controller state, kept by whoever controls the field. */
@@ -117,8 +134,19 @@ export class Herd {
         g = { ...g, speed: g.speed * share, flySpeed: g.flySpeed * share };
       }
       const frozen = (m.frozenUntil ?? 0) > now;
-      if ((m.hitAt ?? 0) > b.hitAt) this.flinch(m, b, now);
-      if (frozen) {
+      // While it attacks or casts, it stands and faces its target, whatever hits it.
+      const busy = m.busy && now < m.busy.still ? m.busy : undefined;
+      if (busy) {
+        b.act = busy.act as MobAct;
+        b.left = busy.left;
+        b.vx = 0;
+        b.until = busy.still;
+        b.hitAt = Math.max(b.hitAt, m.knockAt ?? 0);
+        // Only a blow as hard as the monster's knockback threshold makes it flinch.
+      } else if ((m.knockAt ?? 0) > b.hitAt) this.flinch(m, b, g, now);
+      if (busy) {
+        // It stands where it is.
+      } else if (frozen) {
         b.vx = 0;
         b.until = Math.max(b.until, now);
       } else if (b.act === 'hit') {
@@ -145,7 +173,7 @@ export class Herd {
         left: !!(m.stance & 1),
         until: now + random(300, 1600),
         foothold: floor?.id ?? m.foothold,
-        hitAt: m.hitAt ?? 0,
+        hitAt: m.knockAt ?? 0,
         bumps: 0,
       };
       this.brains.set(m.oid, b);
@@ -158,13 +186,14 @@ export class Herd {
   }
 
   // A hit monster flinches away from its attacker, then turns to follow it.
-  private flinch(m: Mob, b: Brain, now: number) {
-    b.hitAt = m.hitAt ?? now;
+  private flinch(m: Mob, b: Brain, g: Gait, now: number) {
+    b.hitAt = m.knockAt ?? now;
     const from = m.hitBy !== undefined ? this.target(m.hitBy) : undefined;
     const away = from ? (from.x < b.x ? 1 : -1) : b.left ? 1 : -1;
     b.act = 'hit';
-    b.left = away > 0;
-    b.vx = away * knockSpeed;
+    if (!m.info.IsNoFlip) b.left = away > 0;
+    // A monster that can't walk or fly, like Zakum, stays where it stands.
+    b.vx = g.move || g.fly ? away * knockSpeed : 0;
     b.until = now + hitTime;
   }
 

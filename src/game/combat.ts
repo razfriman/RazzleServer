@@ -66,7 +66,8 @@ function defeat(finalHit: Player, m: Mob) {
     }
   }
   for (const [p, share] of shares) {
-    const amount = Math.floor(share * (1 + p.buffs.active(2311003) / 100));
+    // A monster's curse halves what the player earns.
+    const amount = Math.floor(share * (1 + p.buffs.active(2311003) / 100) * (p.ailing(124) ? 0.5 : 1));
     if (amount > 0) award(p, Math.min(2147483647, amount));
     if (p !== finalHit) p.flush();
   }
@@ -239,6 +240,7 @@ export function damageMob(p: Player, mob: Mob, total: number) {
   mob.hp -= total;
   mob.hitAt = p.channel.now();
   mob.hitBy = p.c.id;
+  if (total >= (mob.info.Pushed ?? 1)) mob.knockAt = mob.hitAt;
   if (mob.hp <= 0) defeat(p, mob);
 }
 export function takeDamage(p: Player, r: Reader) {
@@ -259,41 +261,59 @@ export function takeDamage(p: Player, r: Reader) {
     !p.ready('damage', 500)
   )
     return;
-  if (p.buffs.value(0x400)) return;
+  hurt(p, m, Math.min(amount, Math.max(10, (m.info.WeaponAttack ?? 100) * 3)), type, stance);
+}
+/**
+ * A monster's blow or touch lands on the player: everything that dodges,
+ * blocks, returns or softens it, then the damage and a knockback. The damage
+ * taken, or -1 when the blow missed or was blocked.
+ */
+export function hurt(
+  p: Player,
+  m: Mob,
+  amount: number,
+  type = 255,
+  stance = 0,
+  knock = true,
+  magic = false,
+) {
+  if (p.buffs.value(0x400) || !p.c.hp) return -1;
   const now = p.channel.now();
-  if (inSmoke(p, now)) return;
+  if (inSmoke(p, now)) return -1;
   // A blinded monster's touch often misses.
-  if ((m.blindUntil ?? 0) > now && p.channel.random() * 100 < (m.blindness ?? 0)) return p.pop?.('MISS');
+  if ((m.blindUntil ?? 0) > now && p.channel.random() * 100 < (m.blindness ?? 0)) return miss(p, 'MISS');
   const own = (id: number) => p.data.skills.get(id)?.[p.c.skills[id] ?? 0];
   // Shadow Shifter: a fourth-job thief sometimes slips the blow entirely.
   const shifter = own(p.c.job === 412 ? 4120002 : 4220002);
-  if (shifter?.Probability && p.channel.random() * 100 < shifter.Probability) return p.pop?.('MISS');
+  if (shifter?.Probability && p.channel.random() * 100 < shifter.Probability) return miss(p, 'MISS');
   // Guardian: a Hero's or Paladin's shield sometimes blocks it, stunning the monster.
   const guardian = own(p.c.job === 112 ? 1120005 : 1220006);
   const shield = p.c.items.some((i) => i.slot === -10 && Math.trunc(i.id / 10000) === 109);
   if (guardian?.Probability && shield && p.channel.random() * 1000 < guardian.Probability) {
     if (!m.info.IsBoss)
       m.frozenUntil = Math.max(m.frozenUntil ?? 0, now + (guardian.BuffTime ?? 2) * 1000);
-    return p.pop?.('BLOCK');
+    return miss(p, 'BLOCK');
   }
   // Achilles: a fourth-job warrior takes a share less.
   const achilles = [1120004, 1220005, 1320005]
     .map((id) => p.data.skills.get(id)?.[p.c.skills[id] ?? 0]?.ParameterA)
     .find(Boolean);
-  const incoming = Math.floor(
-    (Math.min(amount, Math.max(10, (m.info.WeaponAttack ?? 100) * 3)) * (achilles ?? 1000)) / 1000,
-  );
-  // Power Guard turns part of the blow back on the monster, up to a tenth of
-  // its HP, and takes that much off; Mana Reflection, by its chance, returns
-  // a multiple of it, up to a fifth.
-  const guard = p.buffs.value(Effect.powerGuard);
+  const incoming = Math.floor((amount * (achilles ?? 1000)) / 1000);
+  // Power Guard turns part of a physical blow back on the monster, up to a
+  // tenth of its HP, and takes that much off; Mana Reflection, by its chance,
+  // returns a multiple of a magic one, up to a fifth.
+  const guard = magic ? 0 : p.buffs.value(Effect.powerGuard);
   const bounced = guard
     ? Math.min(Math.floor((incoming * guard) / 100), Math.floor(m.info.MaxHealth / 10))
     : 0;
-  const mana = p.buffs.value(Effect.manaReflection);
+  const mana = magic ? p.buffs.value(Effect.manaReflection) : 0;
+  const reflector = mana ? p.buffs.source(Effect.manaReflection) : undefined;
+  const chance = reflector
+    ? (p.data.skills.get(reflector)?.[p.c.skills[reflector] ?? 0]?.Probability ?? 100)
+    : 0;
   const reflected =
-    mana && p.channel.random() * 100 < Math.floor(mana / 1000)
-      ? Math.min(Math.floor((incoming * (mana % 1000)) / 100), Math.floor(m.info.MaxHealth / 5))
+    mana && p.channel.random() * 100 < chance
+      ? Math.min(Math.floor((incoming * mana) / 100), Math.floor(m.info.MaxHealth / 5))
       : 0;
   if (bounced + reflected > 0) damageMob(p, m, bounced + reflected);
   const absorbed = Math.min(p.c.mp, Math.floor(((incoming - bounced) * p.buffs.value(0x200)) / 100));
@@ -309,8 +329,8 @@ export function takeDamage(p: Player, r: Reader) {
       .i32(p.c.id)
       .u8(type)
       .i32(damage)
-      .i32(oid)
-      .i32(id)
+      .i32(m.oid)
+      .i32(m.spawn.MapleId)
       .u8(stance)
       .bool(false)
       .i32(damage),
@@ -320,11 +340,17 @@ export function takeDamage(p: Player, r: Reader) {
     p.closeInteraction();
     p.buffs.clear();
     p.companions.close();
-    return;
+    p.cure();
+    return damage;
   }
   // The blow knocks the player back, unless Power Stance holds them.
   const held = p.buffs.value(Effect.powerStance);
-  if (!(held && p.channel.random() * 100 < held)) p.knock?.(m.position);
+  if (knock && !(held && p.channel.random() * 100 < held)) p.knock?.(m.position);
+  return damage;
+}
+function miss(p: Player, word: string) {
+  p.pop?.(word);
+  return -1;
 }
 /** Whether the player stands in their own or their party's smokescreen. */
 export function inSmoke(p: Player, now: number) {

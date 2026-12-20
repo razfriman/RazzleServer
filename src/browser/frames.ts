@@ -70,13 +70,20 @@ export function fieldFrame(field: Field, data: Data, stamp: number): FieldFrame 
     const e = g?.emblem;
     const guild = g && (e ? [g.name, e.shape, e.back, e.mark, e.color] : [g.name]);
     const orbs = q.buffs.value(Effect.combo) - 1;
+    // A monster's hold on the player shows over them while it lasts.
+    const ailing: [number, number][] = [];
+    for (const [id, a] of q.ailments) if (a.until > now) ailing.push([id, a.level]);
     players.push({
       id: c.id,
       x,
       y,
       row: `[${c.id},${x},${y},${playerAct(b.stance, c.hp > 0)},${b.stance & 1}${orbs > 0 ? ',' + orbs : ''}]`,
       info: JSON.stringify(
-        guild ? [c.name, appearance(c), lookKey(c), guild] : [c.name, appearance(c), lookKey(c)],
+        ailing.length
+          ? [c.name, appearance(c), lookKey(c), guild ?? 0, ailing]
+          : guild
+            ? [c.name, appearance(c), lookKey(c), guild]
+            : [c.name, appearance(c), lookKey(c)],
       ),
     });
   }
@@ -94,6 +101,7 @@ export function fieldFrame(field: Field, data: Data, stamp: number): FieldFrame 
         data.names.Mobs[template] ?? 'Monster',
         m.info.MaxHealth,
         m.info.IsBoss ? 1 : 0,
+        ...(m.info.Pushed && m.info.Pushed > 1 ? [m.info.Pushed] : []),
       ]),
     });
   }
@@ -138,7 +146,12 @@ export function fieldFrame(field: Field, data: Data, stamp: number): FieldFrame 
       x: mist.x,
       y: mist.y,
       row: `[${id},${mist.x},${mist.y},0,0]`,
-      info: JSON.stringify([5, 4221006, '', Math.round((mist.right - mist.left) / 2)]),
+      // A monster's poison mist has its skill (131) and level; a Shadower's smokescreen, its own skill.
+      info: JSON.stringify(
+        mist.poison
+          ? [5, 131, '', Math.round((mist.right - mist.left) / 2), mist.level ?? 1]
+          : [5, 4221006, '', Math.round((mist.right - mist.left) / 2)],
+      ),
     });
   }
   for (const [owner, stall] of field.stalls) {

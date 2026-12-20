@@ -28,6 +28,7 @@ import type { ClientAssets } from '../wz/assets.ts';
 import { Herd, gait } from './mobs.ts';
 import { AdminTools } from './admin.ts';
 import { damageMob } from '../game/combat.ts';
+import { mobDamage, mobMind } from '../game/mobai.ts';
 import type { Field, Mob } from '../game/field.ts';
 import { REACH } from '../game/reactors.ts';
 import { moderate, online } from '../game/moderation.ts';
@@ -63,6 +64,9 @@ export class Adventure {
   private statsDirty = true;
   private lastHit = 0;
   private herd!: Herd;
+  /** The way the player is pressing to walk, and whether a monster's hold overrides it. */
+  private wanted = 0;
+  private held = false;
   private readonly tools: AdminTools;
   private nextLoot = 0;
   /** Drops this player just failed to take (a full bag), skipped until the time given. */
@@ -80,6 +84,7 @@ export class Adventure {
     player.summonHit = (at, damage, skill) => this.send({ type: 'summonHit', at, damage, skill });
     player.pop = (text) => this.send({ type: 'pop', text });
     player.knock = (from) => this.motion.knock(from.x);
+    player.show = (event) => this.send(event);
   }
   /** When the last notice went out, so a refused portal that already said why says nothing more. */
   private noticedAt = 0;
@@ -1111,7 +1116,9 @@ export class Adventure {
   private patrol() {
     const p = this.p;
     if (p.field.controller !== p) return;
-    this.herd.step(p.field.mobs.values(), p.channel.now(), 1 / 30);
+    const now = p.channel.now();
+    this.herd.step(p.field.mobs.values(), now, 1 / 30);
+    mobMind(p.field, now, (id) => this.client?.mobGait(id));
   }
   step(now: number) {
     this.patrol();
@@ -1125,6 +1132,19 @@ export class Adventure {
     // Equipment raises speed and jump within the client's caps.
     m.speed = Math.min(140, Math.max(100, 100 + equipped(p, 'Speed')));
     m.jumpPower = Math.min(123, Math.max(100, 100 + equipped(p, 'Jump')));
+    // A monster's hold: a stun roots the player, a seduction walks them toward
+    // the monster, and a slow drags their feet to a fifth of their speed.
+    const stun = p.ailing(123),
+      seduce = p.ailing(128),
+      slow = p.ailing(126);
+    if (stun) m.dir = 0;
+    else if (seduce) m.dir = (seduce.from ?? m.x) < m.x ? -1 : 1;
+    if (stun || seduce) this.held = true;
+    else if (this.held) {
+      this.held = false;
+      m.dir = this.wanted;
+    }
+    if (slow) m.speed = Math.max(20, Math.round((m.speed * (100 - slow.x)) / 100));
     m.step(1 / 30);
     p.companions.follow(1 / 30, this.map.lines);
     const pos = { x: Math.round(m.x), y: Math.round(m.y) },
@@ -1154,13 +1174,14 @@ export class Adventure {
       );
     if (now - this.lastHit > 1500 && !(p.admin && this.tools.flags.godMode)) {
       const mob = nearest(p.field.mobs.values(), pos, (t) => t.position, 50);
-      if (mob && !mob.friendly) {
+      // Monsters without a body attack, such as Zakum's arms, don't hurt by touch.
+      if (mob && !mob.friendly && mob.info.IsBodyAttack) {
         this.lastHit = now;
         this.packet(
           In.TakeDamage,
           new Writer()
             .u8(255)
-            .i32(Math.max(1, Math.ceil((mob.info.WeaponAttack ?? 8) / 4)))
+            .i32(mobDamage(p, mob, mob.info.WeaponAttack ?? 8, false))
             .u8(0)
             .i32(mob.oid)
             .i32(mob.spawn.MapleId)
@@ -1393,9 +1414,11 @@ export class Adventure {
       { c, body } = p;
     switch (msg.type) {
       case 'walk':
-        this.motion.dir = p.merchant?.owner === p || p.game ? 0 : msg.dir;
+        this.wanted = p.merchant?.owner === p || p.game ? 0 : msg.dir;
+        if (!this.held) this.motion.dir = this.wanted;
         return;
       case 'climb':
+        if (p.ailing(123) || p.ailing(128)) return;
         this.motion.vdir = msg.dir;
         this.motion.grab();
         return;
@@ -1415,6 +1438,7 @@ export class Adventure {
         return;
       }
       case 'cast': {
+        if (p.ailing(123)) return this.notice('You are stunned.');
         const level = c.skills[msg.id];
         if (!level || !canLearn(c, msg.id)) return;
         const skill = p.data.skills.get(msg.id)?.[level];
@@ -1616,11 +1640,14 @@ export class Adventure {
         break;
       }
       case 'attack':
+        if (p.ailing(123)) return this.notice('You are stunned.');
         this.strike();
         break;
       case 'jump':
       case 'drop': {
         if (p.merchant?.owner === p || p.game) break;
+        // Weakness, a stun or a seduction keeps the player's feet on the ground.
+        if (p.ailing(122) || p.ailing(123) || p.ailing(128)) break;
         const before = this.motion.vy;
         this.motion.jump(msg.key === 'drop');
         if (this.motion.vy < before) this.send({ type: 'sound', name: 'Game/Jump' });

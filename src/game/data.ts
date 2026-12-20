@@ -67,12 +67,43 @@ export interface NpcInfo {
   StorageCost?: number;
   ShopItems: Offer[];
 }
-interface MobSkill {
+export interface MobSkill {
   PercentageLimitHp?: number;
   Duration?: number;
   Cooldown?: number;
   ParameterA?: number;
+  ParameterB?: number;
+  MpCost?: number;
+  /** The chance, in percent, that it takes hold of each player in its area. */
+  Chance?: number;
+  Lt?: { X?: number; Y?: number };
+  Rb?: { X?: number; Y?: number };
+  SummonLimit?: number;
   Summons: number[];
+}
+/** One of a monster's attacks, from its Mob.img attackN/info. */
+export interface MobAttack {
+  Id: number;
+  MpConsume?: number;
+  PaDamage?: number;
+  /** 0 a blow in front, 1 an area around a point, 2 a thrown ball, 3 and 4 wide areas. */
+  Type?: number;
+  ElemAttr?: string;
+  RangeR?: number;
+  RangeSp?: { X?: number; Y?: number };
+  RangeLt?: { X?: number; Y?: number };
+  RangeRb?: { X?: number; Y?: number };
+  Magic?: boolean;
+  /** A monster skill its blow passes on, such as stun or poison. */
+  SkillId?: number;
+  SkillLevel?: number;
+  AttackAfter?: number;
+  BulletSpeed?: number;
+  IsBall?: boolean;
+  /** Leaves the player with 1 HP and 1 MP. */
+  IsDeadly?: boolean;
+  MpBurn?: number;
+  IsKnockback?: boolean;
 }
 export interface MobInfo {
   Level: number;
@@ -82,9 +113,22 @@ export interface MobInfo {
   WeaponAttack?: number;
   DeathSummons?: number[];
   ElementAttribute?: string;
-  Skills?: { MapleId: number; Level: number }[];
+  Skills?: { MapleId: number; Level: number; Action?: number; EffectDelay?: number }[];
+  Attacks?: Record<string, MobAttack>;
+  MagicAttack?: number;
+  MaxMana?: number;
+  ManaRecovery?: number;
+  /** Hurts players by touch. */
+  IsBodyAttack?: boolean;
+  /** Attacks players on sight, not only once hit. */
+  IsFirstAttack?: boolean;
+  BanMap?: number;
+  BanPortal?: string;
   HealthRecovery?: number;
   IsBoss?: boolean;
+  IsNoFlip?: boolean;
+  /** The least damage one blow must do to knock it back. */
+  Pushed?: number;
   WeaponDefense?: number;
   MagicDefense?: number;
   Avoidability?: number;

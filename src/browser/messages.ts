@@ -1,4 +1,5 @@
 import type { marketView } from '../game/market.ts';
+import type { MobShow } from '../game/mobai.ts';
 import type { journal } from '../game/quests.ts';
 import type { Bonus } from '../game/data.ts';
 import { z } from 'zod';
@@ -62,6 +63,7 @@ export const adminOps = [
   'maxOut',
   'heal',
   'clearMobs',
+  'provoke',
   'flag',
   'teleport',
   'quest',
@@ -349,7 +351,23 @@ export interface Actor extends Point {
   left: boolean;
   /** Combo orbs circling a Crusader or Hero. */
   orbs?: number;
+  /** Monster skills holding the player, as [mob skill, level]: their art plays over them. */
+  ailments?: [number, number][];
 }
+/** A monster's action, as the client names its animations. */
+export type MobActName =
+  | 'stand'
+  | 'move'
+  | 'jump'
+  | 'hit'
+  | 'attack1'
+  | 'attack2'
+  | 'attack3'
+  | 'attack4'
+  | 'skill1'
+  | 'skill2'
+  | 'skill3'
+  | 'skill4';
 export interface MapView {
   type: 'field';
   id: number;
@@ -376,10 +394,12 @@ export interface Frame {
     name: string;
     hp: number;
     max: number;
-    act: 'stand' | 'move' | 'jump' | 'hit';
+    act: MobActName;
     left: boolean;
     /** Bosses get a bar across the top of the screen. */
     boss?: true;
+    /** The least damage one blow must do to make it flinch. */
+    pushed?: number;
   })[];
   /** A new drop carries the point it was released from, and mesos their amount. */
   drops: (Point & { id: number; item: number; from?: Point; meso?: number })[];
@@ -393,8 +413,10 @@ export interface Companion extends Point {
   template: number;
   /** A pet's name, or a stall's title. */
   name: string;
-  /** The hat a pet wears, by item id; for a smokescreen, half its width. */
+  /** The hat a pet wears, by item id; for a mist, half its width. */
   hat?: number;
+  /** A monster's poison mist: its skill level, for its art. */
+  level?: number;
   /** The animation: a pet's or summon's action, a door's "town" or "field", a stall's number of customers, or a game room's players (2 while playing: "play"). */
   act: string;
   left: boolean;
@@ -416,12 +438,12 @@ export interface FrameWire {
   /** Pets, summons and doors: id, x, y, act code, facing left (1) or right (0). Absent when none. */
   c?: [number, number, number, number, 0 | 1][];
   /** New ones: kind (0 pet, 1 summon, 2 door, 3 stall), item, skill or permit id, and a pet's name or stall's title. */
-  ci?: Record<number, [0 | 1 | 2 | 3 | 4 | 5, number, string, number?]>;
+  ci?: Record<number, [0 | 1 | 2 | 3 | 4 | 5, number, string, number?, number?]>;
   /** New or changed players: name, style, look. */
   /** Name, hair style, look key and, for a guild member, [guild name, emblem shape, back, mark, colour]. */
-  pi?: Record<number, [string, number, string, GuildTag?]>;
-  /** New monsters: template, name, max HP, boss (1) or not (0). */
-  mi?: Record<number, [number, string, number, 0 | 1]>;
+  pi?: Record<number, [string, number, string, (GuildTag | 0)?, [number, number][]?]>;
+  /** New monsters: template, name, max HP, boss (1) or not (0), and the blow that makes it flinch. */
+  mi?: Record<number, [number, string, number, 0 | 1, number?]>;
   /** New drops: x, y, item, mesos (0 for an item), and the release point while it flies. */
   di?: Record<
     number,
@@ -573,6 +595,8 @@ export type Event =
   | { type: 'summonHit'; at: Point; damage: number; skill: number }
   /** A word over the player's own head, such as MISS or BLOCK. */
   | { type: 'pop'; text: string }
+  /** A monster's attack or skill, as it starts and as it lands. */
+  | MobShow
   /** Every reactor on the map, sent when the map loads and whenever one changes. */
   | { type: 'reactors'; list: ReactorView[] }
   /** A client sound effect such as "Game/Jump", from Sound/Game.img. */

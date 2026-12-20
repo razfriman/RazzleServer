@@ -1,4 +1,5 @@
 import type { Player } from './player.ts';
+import { mobGuard } from './mobai.ts';
 import { near, type Mob } from './field.ts';
 import type { Item } from './character.ts';
 import type { Skill } from './data.ts';
@@ -118,9 +119,8 @@ export function cast(p: Player, id: number, level: number) {
       if (q !== p) q.flush();
     }
   } else if (herosWill.has(id)) {
-    p.silencedUntil = 0;
-    p.blindUntil = 0;
-    p.poisonUntil = 0;
+    // Hero's Will frees the player from every monster's hold.
+    p.cure();
   } else if (id === 2321006) {
     // Resurrection brings back a fallen party member close by.
     const fallen = p.social
@@ -131,11 +131,8 @@ export function cast(p: Player, id: number, level: number) {
     fallen.stats('hp');
     fallen.flush();
   } else if (id === 2311001) {
-    for (const q of targets(p)) {
-      q.silencedUntil = 0;
-      q.blindUntil = 0;
-      q.poisonUntil = 0;
-    }
+    // Dispel lifts seals, darkness, weakness, curses, poison and slows, not a stun or seduction.
+    for (const q of targets(p)) q.cure([120, 121, 122, 124, 125, 126]);
   } else if (magnets.has(id)) {
     // Monster Magnet pulls the nearest monster ahead, bosses excepted, up to the caster.
     const m = ahead(p, s.Range ?? 200, (m) => !m.info.IsBoss);
@@ -263,7 +260,11 @@ export function attackLimit(
   const resistance = element && attr.includes(element) ? attr[attr.indexOf(element) + 1] : undefined;
   const factor = resistance === '1' ? 0 : resistance === '2' ? 0.5 : resistance === '3' ? 1.5 : 1;
   if ((m.guardUntil ?? 0) > p.channel.now() && m.guard === (skill?.MagicAttack ? 141 : 140)) return 1;
-  return Math.ceil(Math.max(1, base * multi * damageBonus(p, id) - defense * taunted * 0.25) * factor);
+  // A monster's defence power-up lets through only its share.
+  const guarded = mobGuard(m, !!skill?.MagicAttack, p.channel.now());
+  return Math.ceil(
+    Math.max(1, base * multi * damageBonus(p, id) * guarded - defense * taunted * 0.25) * factor,
+  );
 }
 /**
  * What the warriors' own powers add to a blow, as a multiplier: the combo

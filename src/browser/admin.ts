@@ -5,6 +5,7 @@
 import type { Player } from '../game/player.ts';
 import { canLearn, jobList } from '../game/jobs.ts';
 import { damageMob } from '../game/combat.ts';
+import { zakumArms } from '../game/reactorscripts.ts';
 import { Out } from '../protocol/opcodes.ts';
 import { Writer } from '../protocol/packet.ts';
 import { permanent, type Stat } from '../protocol/character.ts';
@@ -53,7 +54,10 @@ export class AdminTools {
         let made = 0;
         for (let i = 0; i < count; i++) {
           const at = { x: p.body.position.x + (i - (count - 1) / 2) * 24, y: p.body.position.y };
-          if (p.field.summon(id, at, p.body.foothold)) made++;
+          if (!p.field.summon(id, at, p.body.foothold)) continue;
+          made++;
+          // Zakum's body comes with its eight arms, as from the altar.
+          if (id === 8800000) for (const arm of zakumArms) p.field.summon(arm, at, p.body.foothold);
         }
         return this.notice(
           made ? `Spawned ${made} × ${data.names.Mobs[id] ?? id}.` : 'This map is full of monsters.',
@@ -170,6 +174,18 @@ export class AdminTools {
         const mobs = [...p.field.mobs.values()];
         for (const m of mobs) damageMob(p, m, m.hp);
         return this.notice(`Defeated ${mobs.length} monsters.`);
+      }
+      case 'provoke': {
+        // Monsters near the administrator turn on them, as if hit, without being hurt.
+        const now = p.channel.now();
+        let n = 0;
+        for (const m of p.field.mobs.values())
+          if (!m.friendly && Math.abs(m.position.x - p.body.position.x) < 600) {
+            m.hitBy = p.c.id;
+            m.hitAt = now;
+            n++;
+          }
+        return this.notice(`Provoked ${n} monsters.`);
       }
       case 'flag': {
         const key = msg.key;
