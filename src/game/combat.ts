@@ -56,6 +56,8 @@ function defeat(finalHit: Player, m: Mob) {
   onKill(owner, m.spawn.MapleId);
   owner.dirty = true;
   if (owner !== finalHit) owner.flush();
+  // A party quest stage may hold back its monsters' loot.
+  if (!field.loot) return;
   const drops = rollLoot(
     channel.loot,
     m.spawn.MapleId,

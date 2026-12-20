@@ -12,6 +12,7 @@ import {
   rubian,
   sharenClothes,
 } from '../src/game/partyquest.ts';
+import { apq, apqItems, apqMobs, gates } from '../src/game/amoria.ts';
 import { held } from '../src/scripts/exchange.ts';
 import type { Player } from '../src/game/player.ts';
 import type { ReactorSpawn } from '../src/game/reactors.ts';
@@ -628,4 +629,191 @@ test('Guild quest is called off when too few of the guild join in strategy time'
   advance(181000);
   assert(!a.instance && !b.instance && a.c.map === 101030104);
   assert.equal(channel.instances.size, 0);
+});
+
+test('Amorian Challenge: both genders, the mirror, ropes, switches, gates and the Geist Balrog', async (t) => {
+  const { players, channel, advance } = await team(t, 6, 45, apq.entrance);
+  const [a, b] = players as [Player, Player];
+  // The fifth stage's seven gates, four hits each, as the client places them.
+  const gateAt = [-8189, -6387, -4590, -901, 3596, 6300, 7198];
+  channel.reactors = (map) =>
+    map !== apq.hearts
+      ? []
+      : gateAt.map((x, i) => ({
+          kind: {
+            path: 'Reactor/6702001.img',
+            states: [
+              ...[1, 2, 3, 4].map((hit) => ({ end: false, hitFrames: hit === 1 || hit === 4, hit })),
+              { end: false, hitFrames: false },
+            ],
+            actions: [],
+          },
+          x,
+          y: 435,
+          flip: false,
+          layer: 0,
+          name: `gate0${i}`,
+        }));
+  // Amos wants at least one lady and one gentleman.
+  for (const p of players) p.c.gender = 0;
+  talk(a, 9201048);
+  pick(a, 0);
+  assert.equal(a.c.map, apq.entrance);
+  b.c.gender = 1;
+  talk(a, 9201048);
+  pick(a, 0);
+  assert(players.every((p) => p.c.map === apq.mirror && p.instance instanceof PartyQuest));
+  const pq = a.instance as PartyQuest;
+  const mirror = a.field;
+  assert(mirror.mobs.size > 50, `the mirror stage has its monsters (${mirror.mobs.size})`);
+  assert(!mirror.loot, 'the first stages drop nothing, so Cupid Code Pieces wait for the fourth');
+  // Each gender has its own side.
+  portal(a, 'female00');
+  assert.notEqual(
+    a.body.position.y,
+    mirror.info.Portals.find((x) => x.Label === 'female01')!.Position!.Y,
+  );
+  portal(b, 'female00');
+  assert.equal(b.c.map, apq.mirror);
+  // Monsters stay dead; with the stage empty, the Glimmer Man calls the Magik Fierry.
+  for (const m of [...mirror.mobs.values()]) mirror.kill(m);
+  advance(60000);
+  assert.equal(mirror.mobs.size, 0);
+  talk(a, 9201047);
+  const fierry = [...mirror.mobs.values()].find((m) => m.spawn.MapleId === apqMobs.fierry);
+  assert(fierry);
+  assert(mirror.loot, 'the Fierry drops its hammer');
+  // Its Wing Hammer breaks the mirror into a shard.
+  assert(a.give(apqItems.hammer, 1));
+  const glass = [...mirror.reactors.list.values()][0];
+  if (glass)
+    assert(mirror.reactors.dropped(a, apqItems.hammer, 1, { x: glass.spawn.x, y: glass.spawn.y }));
+  assert(a.give(apqItems.shard, 1));
+  talk(a, 9201047);
+  assert.equal(held(a, apqItems.shard), 0);
+  talk(a, 9201044);
+  assert(pq.cleared.has(1));
+  // Only the chosen gate leads on.
+  const gate = pq.state.gate!;
+  portal(a, `go0${(gate + 1) % 3}`);
+  assert.equal(a.c.map, apq.mirror);
+  for (const p of players) portal(p, `go0${gate}`);
+  const ropesMap = apq.strings[gate]!;
+  assert(players.every((p) => p.c.map === ropesMap));
+  // The ropes: five members hanging in the right numbers.
+  const ropes = a.field;
+  const stand = (p: Player, area: number) => {
+    const r = p.field.info.Areas![area]!;
+    p.body.position = { x: Math.round((r.X1 + r.X2) / 2), y: Math.round((r.Y1 + r.Y2) / 2) };
+  };
+  const away = (p: Player) => (p.body.position = { x: 586, y: -843 });
+  players.forEach(away);
+  talk(a, 9201044);
+  assert(!pq.cleared.has(2), 'an empty answer starts the stage');
+  const place = (counts: number[], from = 1) => {
+    let i = from;
+    counts.forEach((n, area) => {
+      for (let k = 0; k < n; k++) stand(players[i++]!, area);
+    });
+  };
+  // The first try sets the answer; then guess wrong until the tries run out.
+  place([4, 1, 0]);
+  talk(a, 9201044);
+  const ropeAnswer = [0, 1, 2].map((i) => pq.state[`rope${i}`]!).join();
+  players.forEach(away);
+  place(ropeAnswer === '5,0,0' ? [4, 1, 0] : [5, 0, 0]);
+  for (let i = 1; i < 7; i++) {
+    a.body.position = { x: 357, y: -847 };
+    talk(a, 9201044);
+  }
+  assert(ropes.mobs.size > 0, 'seven wrong tries call monsters');
+  for (const m of [...ropes.mobs.values()]) ropes.kill(m);
+  players.forEach(away);
+  talk(a, 9201044);
+  place([0, 1, 2].map((i) => pq.state[`rope${i}`]!));
+  a.body.position = { x: 357, y: -847 };
+  talk(a, 9201044);
+  assert(pq.cleared.has(2));
+  for (const p of players) portal(p, 'next00');
+  assert(players.every((p) => p.c.map === apq.switcher));
+  // The switches: five members on five of the nine.
+  const sw = a.field;
+  place([1, 1, 1, 1, 1, 0, 0, 0, 0]);
+  talk(a, 9201044);
+  for (const m of [...sw.mobs.values()]) sw.kill(m);
+  players.forEach(away);
+  const answer = Array.from({ length: 9 }, (_, i) => pq.state[`switch${i}`]!);
+  const wrong = answer.map((n) => 1 - n);
+  wrong[answer.indexOf(1)] = 1;
+  place(wrong);
+  a.body.position = { x: 1042, y: 82 };
+  talk(a, 9201044);
+  assert.equal(sw.mobs.size, 1, 'one slime for the one member on a right switch');
+  for (const m of [...sw.mobs.values()]) sw.kill(m);
+  players.forEach(away);
+  place(answer);
+  talk(a, 9201044);
+  assert(pq.cleared.has(3));
+  for (const p of players) portal(p, 'next00');
+  assert(players.every((p) => p.c.map === apq.standing));
+  // Fifty Cupid Code Pieces; the gate run gets four minutes and the rest of the clock is kept.
+  assert(a.give(apqItems.code, 50));
+  const before = pq.seconds;
+  talk(a, 9201045);
+  assert(pq.cleared.has(4));
+  assert.equal(pq.seconds, 240);
+  for (const p of players) portal(p, 'next00');
+  const hearts = a.field;
+  assert.equal(hearts.id, apq.hearts);
+  // A closed gate keeps members back; every gate must be broken, and everyone gathered.
+  portal(a, 'gt00PCS');
+  assert.notEqual(
+    Math.round(a.body.position.x),
+    hearts.info.Portals.find((x) => x.Label === 'gt00PIB')!.Position!.X,
+  );
+  for (const p of players) stand(p, 2);
+  talk(a, 9201045);
+  assert(!pq.cleared.has(5));
+  for (const name of gates) hearts.reactors.force(hearts.reactors.named(name)!, 4);
+  portal(a, 'gt00PCS');
+  for (const p of players) stand(p, 2);
+  a.body.position = { ...a.body.position };
+  const [npc] = [...hearts.npcs].find(([, n]) => n.MapleId === 9201045)!;
+  handle(a, new Writer(In.NpcSelect).i32(npc));
+  assert(pq.cleared.has(5));
+  assert(pq.seconds > before - 60, 'the kept time comes back');
+  talk(a, 9201045);
+  assert(players.every((p) => p.c.map === apq.love));
+  // The Geist Balrog waits; its fang ends the challenge, then the vault opens for a minute.
+  assert([...a.field.mobs.values()].some((m) => m.spawn.MapleId === apqMobs.balrog));
+  assert(a.give(apqItems.fang, 1));
+  a.body.position = { x: 224, y: -9 };
+  const [amos] = [...a.field.npcs].find(([, n]) => n.MapleId === 9201045)!;
+  handle(a, new Writer(In.NpcSelect).i32(amos));
+  assert(pq.cleared.has(6) && pq.finished);
+  handle(a, new Writer(In.NpcSelect).i32(amos));
+  assert(players.every((p) => p.c.map === apq.vault));
+  assert.equal(pq.seconds, 60);
+  advance(61000);
+  assert(players.every((p) => p.c.map === apq.exit && !p.instance));
+  assert.equal(held(a, apqItems.fang), 0);
+  assert.equal(channel.instances.size, 0);
+});
+
+test('Amorian Challenge tickets: ten Lip Lock Keys buy one, and it opens the entrance', async (t) => {
+  const { players } = await team(t, 1, 45, apq.training);
+  const [a] = players as [Player];
+  talk(a, 9201043);
+  pick(a, 1);
+  assert.equal(held(a, apqItems.ticket), 0, 'no keys, no ticket');
+  assert(a.give(apqItems.lipKey, 10));
+  talk(a, 9201043);
+  pick(a, 1);
+  assert.equal(held(a, apqItems.ticket), 1);
+  assert.equal(held(a, apqItems.lipKey), 0);
+  talk(a, 9201043);
+  pick(a, 0);
+  yes(a);
+  assert.equal(a.c.map, apq.entrance);
+  assert.equal(held(a, apqItems.ticket), 0);
 });

@@ -53,8 +53,11 @@ let frames = 0,
   fps = 0;
 
 /** Note a message from the server; frames are counted, not kept. */
+/** The party as the server last described it, or null outside one. */
+let party: unknown = null;
 export function record(msg: Message) {
   counts[msg.type] = (counts[msg.type] ?? 0) + 1;
+  if (msg.type === 'community') party = (msg as { party?: unknown }).party ?? null;
   if (!hooks) return;
   if (msg.type !== 'frame') {
     log.push({ n: ++count, t: Date.now(), type: msg.type, msg });
@@ -252,6 +255,7 @@ function state() {
     connected: h.connected(),
     fps,
     me: g.stats,
+    party,
     field: h.scene.probe(),
     ui: ui(),
     received: { ...counts },
@@ -326,8 +330,16 @@ function test(expr: string) {
   ) => unknown;
 }
 /** Run actions in order; each one's result, or the first failure with its place in the list. */
+/**
+ * Messages a batch of actions has already waited for: a `message` action takes
+ * the first one of its type that arrived since the batch began and that no
+ * earlier action took, so a warp that lands while a click is still running
+ * still counts.
+ */
+let batchFrom = 0;
 async function act(actions: ProbeAction[]) {
   const results: unknown[] = [];
+  batchFrom = count;
   for (const [i, a] of actions.entries()) {
     try {
       results.push((await step(a)) ?? null);
@@ -384,7 +396,16 @@ async function step(a: ProbeAction): Promise<unknown> {
       await sleep(50);
     }
   }
-  if ('message' in a) return compact(await waitMessage(a.message, a.timeout));
+  if ('message' in a) {
+    const early = log.find((e) => e.n > batchFrom && e.type === a.message);
+    if (early) {
+      batchFrom = early.n;
+      return compact(early.msg as Message);
+    }
+    const m = await waitMessage(a.message, a.timeout);
+    batchFrom = count;
+    return compact(m);
+  }
   if ('walk' in a) {
     // Hold left or right until standing within reach of x.
     const within = a.within ?? 20;

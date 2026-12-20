@@ -181,7 +181,7 @@ export class Minimap {
   }
   private portals(c: CanvasRenderingContext2D, scene: MapScene | undefined, field: MapView) {
     c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    for (const p of scene?.portals ?? field.portals) {
+    for (const p of scene?.portals ?? field.portals.filter((x) => !x.hidden)) {
       const a = this.at(p);
       const glow = c.createRadialGradient(a.x, a.y - 4, 0, a.x, a.y - 4, 6);
       glow.addColorStop(0, '#9fe3ff');

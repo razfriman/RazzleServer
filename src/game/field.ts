@@ -157,6 +157,10 @@ export class Field {
   readonly reactors: Reactors;
   /** Spawn points whose monster was killed, with the time it died. */
   readonly waiting = new Map<Spawn, number>();
+  /** Whether the map's monsters come back; a party quest stage cleared by killing them all turns this off. */
+  respawn = true;
+  /** Whether the map's monsters drop anything; a party quest stage may hold their loot back. */
+  loot = true;
   /** When a spawn point's monster comes back, at the world's spawn rate. */
   private due(s: Spawn, died: number) {
     const rate = this.channel.world.SpawnRate;
@@ -240,7 +244,8 @@ export class Field {
     this.mobs.delete(m.oid);
     for (const id of m.info.DeathSummons ?? []) this.summon(id, m.position, m.foothold);
     this.broadcast(new Writer(Out.MobLeaveField).i32(m.oid).u8(1).zeros(16));
-    if (this.info.SpawnPoints.includes(m.spawn)) this.waiting.set(m.spawn, this.channel.now());
+    if (this.respawn && this.info.SpawnPoints.includes(m.spawn))
+      this.waiting.set(m.spawn, this.channel.now());
   }
   // Like the client, rest a drop on the first foothold at or below 50 units
   // above the release point, keeping the point when none lies beneath it.

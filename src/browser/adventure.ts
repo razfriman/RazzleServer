@@ -68,7 +68,10 @@ export class Adventure {
     this.tools = new AdminTools(player, send, (text) => this.notice(text));
     player.summonHit = (at, damage, skill) => this.send({ type: 'summonHit', at, damage, skill });
   }
+  /** When the last notice went out, so a refused portal that already said why says nothing more. */
+  private noticedAt = 0;
   private notice(text: string) {
+    this.noticedAt = Date.now();
     this.send({ type: 'notice', text });
   }
   /** Fill in the client's name codes: NPCs, maps, items, counts and the player. */
@@ -123,9 +126,16 @@ export class Adventure {
       lines,
       ladders,
       npcs: this.npcList(),
+      // Inside a party quest, scripted portals lead somewhere too: the quest decides where.
       portals: field.info.Portals.filter(
-        (t) => t.Label !== 'sp' && data.maps.has(t.DestinationMapId ?? 0),
-      ).map((t) => ({ ...point(t.Position), name: t.Label })),
+        (t) =>
+          t.Label !== 'sp' &&
+          (data.maps.has(t.DestinationMapId ?? 0) || (!!t.Script && !!this.p.instance?.portal)),
+      ).map((t) =>
+        data.maps.has(t.DestinationMapId ?? 0)
+          ? { ...point(t.Position), name: t.Label }
+          : { ...point(t.Position), name: t.Label, hidden: true as const },
+      ),
     };
     this.send(this.map);
   }
@@ -377,7 +387,7 @@ export class Adventure {
         break;
       }
       case Out.TransferFieldReqIgnored:
-        this.notice('This passage is closed.');
+        if (Date.now() - this.noticedAt > 100) this.notice('This passage is closed.');
         break;
       case Out.StatsChanged:
       case Out.InventoryOperation:

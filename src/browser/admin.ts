@@ -75,6 +75,11 @@ export class AdminTools {
         if (p.instance instanceof PartyQuest && p.instance.enter(p, msg.id ?? -1)) return;
         if (!data.maps.has(msg.id ?? -1) || !p.warp(msg.id!)) this.notice('Cannot warp there.');
         return;
+      case 'teleport':
+        // A point on the map the administrator stands in, its private copy included.
+        if (msg.x === undefined || msg.y === undefined) return this.notice('Give a point: x and y.');
+        p.warp(p.c.map, { x: msg.x, y: msg.y }, false, p.field);
+        return;
       case 'job': {
         const job = jobList().find((j) => j.id === msg.id);
         if (!job) return this.notice('No such job.');

@@ -692,7 +692,7 @@ export class Scene {
         ...(r.from >= 0 && now - r.since < 3000 && { struck: r.from }),
         ...at(r.x, r.y),
       })),
-      portals: field.portals.map((p) => ({ name: p.name, ...at(p.x, p.y) })),
+      portals: field.portals.map((p) => ({ name: p.name, ...at(p.x, p.y), hidden: p.hidden })),
       effects: this.effects.length,
       popups: this.pops.map((p) => ({ text: p.text, ...at(p.at.x, p.at.y) })),
     };
@@ -794,7 +794,8 @@ export class Scene {
         if (Math.hypot(p.x - me.x, p.y - me.y) < 90) label(c, '↑', p.x, p.y - 100, '#633719', '#ffe17b');
       }
     else
-      for (const { x, y, name } of field.portals) {
+      for (const { x, y, name, hidden } of field.portals) {
+        if (hidden) continue;
         c.save();
         c.translate(x, y - 29);
         for (let i = 0; i < 3; i++) {

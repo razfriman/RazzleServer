@@ -109,6 +109,8 @@ test(
     assert.equal(shot.status, 400);
     assert.match(((await shot.json()) as { error: string }).error, /No canvas/);
     assert.equal((await fetch(base + '/debug/nobody')).status, 404);
+    // The server's own view of a character answers only for characters online.
+    assert.equal((await fetch(base + '/debug/server/nobody')).status, 404);
     // A second page asking for a taken name gets a fresh one.
     const twin = await fakePage(host.port, 'fake');
     t.after(() => twin.ws.close());

@@ -31,6 +31,7 @@ Options for `spawn`:
 | `count`    | 1         | How many clients to start, up to 16 a call                             |
 | `name`     | `Probe`   | The character's name for one client, or a prefix to number for several |
 | `admin`    | true      | Whether the account is an administrator                                |
+| `gender`   | 0         | 0 for men, 1 for women, or `mixed` to alternate, for quests that need both |
 | `map`      | none      | A map to warp to once in the game                                      |
 | `headful`  | false     | Open visible Chrome windows instead                                    |
 | `width`, `height` | 1280×800 | The page size                                                   |
@@ -49,6 +50,7 @@ Accounts and characters are kept, so a client with the same name comes back as i
 | `GET /debug/probe1/events?since=0&types=notice,stats&limit=50` | What the server sent, oldest first, and a `next` cursor |
 | `GET /debug/probe1/watch?hz=2`            | The state again and again, as server-sent events            |
 | `GET /debug/probe1/screenshot`            | A PNG                                                       |
+| `GET /debug/server/Probe1`                | The server's own view of a character, by name: position, HP, the whole field and its party quest |
 
 The state has these parts:
 
@@ -62,7 +64,10 @@ The state has these parts:
   - the open dialog (an NPC's words and options), open windows with their text and controls, the focused element;
   - notices, the clock, the announcement, the ticker, chat lines;
   - on the login screens, each step's buttons and fields.
+- **`party`**: the party's members as the page last heard, or null.
 - **`fps`**, **`connected`** and how many messages of each type arrived (`received`).
+
+A page only hears about monsters and drops near its character, so a field's `mobs` is not the whole map. The server's view, `/debug/server/<name>`, has every monster, drop and reactor on the field, monsters waiting to respawn, whether the field respawns or drops loot, and the party quest's leader, members, cleared stages, seconds left and its `state` (the answers to its puzzles, for instance).
 
 Screenshots of headless clients started by the server show the whole page. For other pages they show the field canvas only, without windows or the status bar.
 
@@ -74,6 +79,7 @@ Screenshots of headless clients started by the server show the whole page. For o
 | ------------------------------------------ | ------------------------------------------------------------------------ |
 | `{"chat": "!map 100000000"}`               | Says something, so commands work                                         |
 | `{"admin": {"op": "spawn", "id": 100100}}` | An admin window operation                                                |
+| `{"admin": {"op": "teleport", "x": -629, "y": -1750}}` | Moves the character to a point on its map, such as onto a rope |
 | `{"send": {...}}`                          | Any raw game command                                                     |
 | `{"key": "KeyX", "ms": 80}`                | Presses and releases a key (`ArrowLeft`, `KeyZ`, `Space`, `Digit1` and so on) |
 | `{"keys": ["ArrowUp", "Space"]}`           | Holds several keys together                                              |
@@ -84,7 +90,7 @@ Screenshots of headless clients started by the server show the whole page. For o
 | `{"fill": "#message", "value": "hi"}`      | Types into a field                                                       |
 | `{"wait": 500}`                            | Waits, in milliseconds                                                   |
 | `{"until": "s.field.mobs.length === 0", "timeout": 5000}` | Waits until a JavaScript test of the state `s` holds   |
-| `{"message": "field"}`                     | Waits for the next message of that type from the server                  |
+| `{"message": "field"}`                     | Waits for the next message of that type from the server; one that arrived earlier in the same list counts |
 | `{"eval": "s.me.meso"}`                    | Answers any JavaScript expression of the state                           |
 | `{"state": true}`, `{"shot": true}`        | The state, or the field canvas as a data URL                             |
 | `{"play": {...}}`                          | Signs in, makes a character if needed and enters the game (used by `spawn`) |

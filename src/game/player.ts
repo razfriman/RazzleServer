@@ -444,10 +444,14 @@ export class Player {
           'item',
           `${quantity} × ${this.data.names.Items[Number(arg)] ?? arg}`,
         );
-    } else if (cmd === 'map' && this.admin && this.data.maps.has(Number(arg)))
+    } else if (cmd === 'map' && this.admin && this.data.maps.has(Number(arg))) {
       // An optional portal name picks where to arrive: !map 101030104 pt00.
-      this.warp(Number(arg), count || undefined);
-    else {
+      // Inside a party quest, a map of the quest is its private copy.
+      const portal = count || undefined;
+      if (this.instance?.enter?.(this, Number(arg), portal)) return;
+      if (!this.warp(Number(arg), portal))
+        this.notice(this.instance ? 'Leave the party quest first: !leave.' : 'Cannot warp there.');
+    } else {
       this.notice(
         ['town', 'where', 'quests', 'rates', 'party leave', 'leave', 'help']
           .map((cmd) => prefix + cmd)

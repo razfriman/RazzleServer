@@ -51,6 +51,13 @@ export interface QuestSpec {
   closed?(pq: PartyQuest, from: number, to: number): boolean;
   /** What happens when time runs out; ending the run by default. */
   timeout?(pq: PartyQuest): void;
+  /** Why a team that meets the size and levels still cannot start, such as needing both genders. */
+  rule?(group: Player[]): string | undefined;
+  /**
+   * Any portal in a quest map, before the usual rules: true when it moved the
+   * player, false to keep them where they are, undefined to carry on as usual.
+   */
+  route?(pq: PartyQuest, p: Player, portal: Portal): boolean | undefined;
   /** A member arrived in a quest map. */
   entered?(pq: PartyQuest, p: Player, map: number): void;
   /** Whether players may strike a reactor that has no hit of its own. */
@@ -97,6 +104,8 @@ export class PartyQuest implements Instance {
       return `This quest needs ${min === max ? min : `${min} to ${max}`} party members here.`;
     const off = group.find((q) => q.c.level < low || q.c.level > high);
     if (off && !p.admin) return `Every member must be level ${low} to ${high}; ${off.c.name} is not.`;
+    const rule = p.admin ? undefined : spec.rule?.(group);
+    if (rule) return rule;
     // A member reading an NPC's words is free; trading or shopping is not.
     if (group.some((q) => q.instance || q.inTransit || !q.c.hp || (q !== p && q.occupied)))
       return 'Every member must be here, alive and free.';
@@ -315,6 +324,8 @@ export class PartyQuest implements Instance {
   }
   /** Take a portal inside the quest; true when the quest handled it. */
   portal(p: Player, portal: Portal) {
+    const routed = this.spec.route?.(this, p, portal);
+    if (routed !== undefined) return routed;
     const to = portal.DestinationMapId ?? 999999999;
     if (to === 999999999)
       return portal.Script ? (this.spec.scripted?.(this, p, portal) ?? false) : false;

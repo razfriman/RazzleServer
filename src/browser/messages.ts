@@ -63,6 +63,7 @@ export const adminOps = [
   'heal',
   'clearMobs',
   'flag',
+  'teleport',
 ] as const;
 export const adminKeys = [
   'str',
@@ -168,6 +169,9 @@ export const command = z.discriminatedUnion('type', [
     on: z.boolean().optional(),
     kind: z.enum(searchKinds).optional(),
     query: z.string().trim().max(40).optional(),
+    /** A point on the current map, for teleport. */
+    x: z.int().min(-50000).max(50000).optional(),
+    y: z.int().min(-50000).max(50000).optional(),
   }),
   z.object({ type: z.literal('buy'), index: id, quantity: z.int().min(1).max(1000).optional() }),
   // Index into the stats item list.
@@ -352,7 +356,11 @@ export interface MapView {
   lines: Line[];
   ladders: Ladder[];
   npcs: (Point & { name: string; id: number; template: number; flip: boolean })[];
-  portals: (Point & { name: string })[];
+  /**
+   * Portals Up can take. Hidden ones are a party quest's scripted portals,
+   * which the map's art leaves out; the browser uses but never draws them.
+   */
+  portals: (Point & { name: string; hidden?: true })[];
 }
 export interface Frame {
   type: 'frame';

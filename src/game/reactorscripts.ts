@@ -134,6 +134,28 @@ const quests: Record<number, Outcome[]> = {
   9202008: [item(4001034)],
   // The Gargoyle's offering wakes eight Jr. Gargoyles, who carry Marks of Evil.
   9201000: [mob(9300033, 8, { x: -100, y: 50 })],
+  // The Amorian Challenge: the Wing Hammer breaks the Magik Mirror into a
+  // shard, and the boxes of Amos' vault hold capes, earrings, scrolls,
+  // potions, ores and the Amorian Relaxer.
+  6702000: [item(4031595)],
+  ...Object.fromEntries(
+    [6702003, 6702004, 6702005, 6702006, 6702007, 6702008, 6702009, 6702010, 6702011, 6702012].map(
+      (id) => [
+        id,
+        [
+          ...[2000005, 2020010, 2020013, 2020020, 2022015, 2022180, 4020007].map((x) => item(x, 5)),
+          ...[2022181, 2022182].map((x) => item(x, 10)),
+          item(2022179, 15),
+          ...[2040005, 2041035, 2041037, 2041039, 2041041, 4011006, 4021007, 4021008].map((x) =>
+            item(x, 20),
+          ),
+          ...[1032043, 1032044, 1032045].map((x) => item(x, 25)),
+          ...[1102099, 1102100].map((x) => item(x, 30)),
+          item(3010011, 50),
+        ],
+      ],
+    ),
+  ),
   // Ludibrium party quest: boxes that hold Passes of Dimension.
   2201001: [item(4001022)],
   2202003: [item(4001022)],

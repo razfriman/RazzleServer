@@ -43,6 +43,8 @@ export interface Instance {
   kill(p: Player, mob: number): void;
   /** Take a portal inside the instance; true when it moved the player. */
   portal?(p: Player, portal: Portal): boolean;
+  /** Move a member to one of the instance's own maps, as an administrator's warp; false when it has no such map. */
+  enter?(p: Player, map: number, portal?: number | string): boolean;
   /** One member leaves, by dying, quitting or logging off; the whole run ends when absent. */
   leave?(p: Player): void;
   /** A player dropped an item in one of the instance's maps; true when the instance took it. */

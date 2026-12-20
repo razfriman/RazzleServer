@@ -9,6 +9,7 @@
 // Everything is reached over HTTP under /debug, from this machine only:
 //   GET    /debug                  every client, in brief
 //   POST   /debug/spawn            start headless clients: { count, name, admin, map, headful, width, height }
+//   GET    /debug/server/:name     the server's own view of a character and its map
 //   GET    /debug/:id              one client's whole state; ?only=field,ui for some of it
 //   GET    /debug/:id/events       what the server sent it: ?since=n&types=stats,notice&limit=50
 //   POST   /debug/:id              run actions: one, a list, or { actions: [...] }
@@ -23,6 +24,7 @@ import { dirname, join } from 'node:path';
 import type { Duplex } from 'node:stream';
 import WebSocket, { WebSocketServer } from 'ws';
 import type { Runtime } from '../server/runtime.ts';
+import { PartyQuest } from '../game/partyquest.ts';
 
 /** What the list shows for each client, pushed by the page about once a second. */
 export interface ProbeSummary {
@@ -54,6 +56,8 @@ export interface SpawnOptions {
   /** A character name, or a prefix numbered when count is over one. */
   name?: string;
   admin?: boolean;
+  /** 0 for male, 1 for female, or 'mixed' to alternate, starting with male. New characters only. */
+  gender?: 0 | 1 | 'mixed';
   map?: number;
   headful?: boolean;
   width?: number;
@@ -244,7 +248,8 @@ export class ProbeHub {
       const signed = await store.login(account, password, true);
       if (typeof signed === 'number')
         throw new Error(`Probe account ${account} is unavailable (${signed})`);
-      store.configureAccount(account, 0, options.admin ?? true);
+      const gender = options.gender === 'mixed' ? i % 2 : (options.gender ?? 0);
+      store.configureAccount(account, gender, options.admin ?? true);
       const browser = await this.browser(!!options.headful);
       const context = await browser.newContext({
         viewport: { width: options.width ?? 1280, height: options.height ?? 800 },
@@ -292,6 +297,78 @@ export class ProbeHub {
     for (const c of this.clients.values()) c.socket.terminate();
     this.sockets.close();
   }
+  /**
+   * The server's own view of a character and its map: what the game holds,
+   * as against what the page was told. Works for any character online,
+   * whether a probe client plays it or not.
+   */
+  server(name: string) {
+    for (const ch of this.runtime.channels) {
+      const p = ch.social.named(name);
+      if (!p) continue;
+      const f = p.field;
+      const at = (x: { x: number; y: number }) => ({ x: Math.round(x.x), y: Math.round(x.y) });
+      const pq = p.instance instanceof PartyQuest ? p.instance : undefined;
+      return {
+        character: p.c.name,
+        channel: p.channel.index + 1,
+        level: p.c.level,
+        gender: p.c.gender,
+        admin: p.admin,
+        hp: p.c.hp,
+        position: at(p.body.position),
+        field: {
+          map: f.id,
+          private: !!f.quest,
+          respawn: f.respawn,
+          waitingSpawns: f.waiting.size,
+          players: [...f.players.values()].map((q) => ({
+            name: q.c.name,
+            ...at(q.body.position),
+            hp: q.c.hp,
+          })),
+          mobs: [...f.mobs.values()].map((m) => ({
+            id: m.oid,
+            template: m.spawn.MapleId,
+            name: p.data.names.Mobs[m.spawn.MapleId],
+            hp: m.hp,
+            ...at(m.position),
+            friendly: m.friendly || undefined,
+          })),
+          drops: [...f.drops.values()].map((d) => ({
+            id: d.oid,
+            item: d.item || undefined,
+            meso: d.item ? undefined : d.amount,
+            owner: d.owner || undefined,
+            ...at(d.position),
+          })),
+          reactors: [...f.reactors.list.values()].map((r) => ({
+            id: r.oid,
+            art: r.spawn.kind.path,
+            name: r.spawn.name,
+            state: r.state,
+            x: r.spawn.x,
+            y: r.spawn.y,
+          })),
+          npcs: [...f.npcs].map(([oid, n]) => ({
+            id: oid,
+            template: n.MapleId,
+            name: p.data.names.Npcs[n.MapleId],
+          })),
+        },
+        quest: pq && {
+          key: pq.spec.key,
+          leader: pq.leader.c.name,
+          players: pq.players.map((q) => q.c.name),
+          cleared: [...pq.cleared],
+          finished: pq.finished,
+          seconds: pq.seconds,
+          state: pq.state,
+        },
+      };
+    }
+    return undefined;
+  }
   /** Answer a /debug request; false when the path is not the probe's. */
   handle(req: IncomingMessage, res: ServerResponse) {
     const url = new URL(req.url ?? '/', 'http://probe');
@@ -305,6 +382,10 @@ export class ProbeHub {
     const method = req.method ?? 'GET';
     if (!id) return method === 'GET' ? json(res, 200, { clients: this.list() }) : json(res, 405, {});
     if (id === 'status') return json(res, 200, { probe: true });
+    if (id === 'server' && what) {
+      const view = this.server(what);
+      return view ? json(res, 200, view) : json(res, 404, { error: `No character ${what} online` });
+    }
     if (id === 'spawn' && method === 'POST')
       return json(res, 200, { clients: await this.spawn((await body(req)) as SpawnOptions) });
     if (id === 'all' && method === 'POST') {
