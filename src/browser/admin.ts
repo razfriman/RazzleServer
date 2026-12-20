@@ -8,6 +8,9 @@ import { damageMob } from '../game/combat.ts';
 import { Out } from '../protocol/opcodes.ts';
 import { Writer } from '../protocol/packet.ts';
 import { permanent, type Stat } from '../protocol/character.ts';
+import { bagSize } from '../game/character.ts';
+import { find } from '../game/inventory.ts';
+import { bestAmmo, bestGear, bodySlot, perfect } from '../game/gear.ts';
 import type { AdminFlags, Command, Event } from './messages.ts';
 
 type AdminCommand = Extract<Command, { type: 'admin' }>;
@@ -107,16 +110,27 @@ export class AdminTools {
         return this.setSkill(id, Math.max(0, Math.min(max, value)), max);
       }
       case 'maxSkills': {
-        let n = 0;
-        for (const [id, levels] of data.skills)
-          if (canLearn(c, id)) {
-            const max = Object.keys(levels).length;
-            if ((c.skills[id] ?? 0) < max) {
-              this.setSkill(id, max, max);
-              n++;
-            }
-          }
+        const n = this.masterSkills();
         return this.notice(n ? `Mastered ${n} skills.` : 'Your skills are already mastered.');
+      }
+      case 'gear':
+        // 1 keeps to what the character's level allows; otherwise the best in the game.
+        return this.notice(this.gear(value === 1 ? c.level : 200));
+      case 'maxOut': {
+        // Level 200 with a level-200 main stat and the most HP and MP, every skill of the job
+        // mastered, the best gear in the game, and full health.
+        c.level = 200;
+        c.exp = 0;
+        const main = (['str', 'str', 'int', 'dex', 'luk'] as const)[Math.floor(c.job / 100)] ?? 'str';
+        c[main] = Math.max(c[main], 999);
+        c.maxHp = c.maxMp = 30000;
+        p.stats('level', 'exp', main, 'maxHp', 'maxMp');
+        const n = this.masterSkills();
+        const worn = this.gear(200);
+        c.hp = c.maxHp;
+        c.mp = c.maxMp;
+        p.stats('hp', 'mp');
+        return this.notice(`Level 200, ${n} skills mastered. ${worn}`);
       }
       case 'heal':
         c.hp = c.maxHp;
@@ -134,6 +148,63 @@ export class AdminTools {
         return;
       }
     }
+  }
+  /** Raise every skill the job can learn to its master level; how many changed. */
+  private masterSkills() {
+    const { c, data } = this.p;
+    let n = 0;
+    for (const [id, levels] of data.skills)
+      if (canLearn(c, id)) {
+        const max = Object.keys(levels).length;
+        if ((c.skills[id] ?? 0) < max) {
+          this.setSkill(id, max, max);
+          n++;
+        }
+      }
+    return n;
+  }
+  /**
+   * Put on the best piece for every body slot the job can fill, up to a level,
+   * each with the best roll the game allows. What was worn goes to the bag.
+   */
+  private gear(level: number) {
+    const p = this.p,
+      { c, data } = p;
+    const free = () => {
+      for (let slot = 1; slot <= bagSize; slot++) if (!find(c, 1, slot)) return slot;
+      return 0;
+    };
+    const names: string[] = [];
+    let full = false;
+    const ids = bestGear(data, c.job, level);
+    // A two-handed weapon leaves no room for a shield, and an overall none for trousers.
+    const weapon = ids.map((id) => data.items.get(id)!).find((r) => r.IsWeapon);
+    const clear = [...ids.map((id) => bodySlot(data.items.get(id)!)!)];
+    if (weapon?.IsTwoHanded) clear.push(-10);
+    if (ids.some((id) => Math.floor(id / 10000) === 105)) clear.push(-6);
+    for (const slot of new Set(clear)) {
+      const old = find(c, 1, slot);
+      if (!old) continue;
+      const to = free();
+      if (!to) {
+        full = true;
+        continue;
+      }
+      old.slot = to;
+    }
+    for (const id of ids) {
+      const slot = bodySlot(data.items.get(id)!)!;
+      if (find(c, 1, slot)) continue;
+      c.items.push({ ...perfect(data, id), slot });
+      names.push(data.names.Items[id] ?? String(id));
+    }
+    const ammo = bestAmmo(data, c.job, level);
+    if (ammo) p.give(ammo, data.items.get(ammo)?.MaxPerStack ?? 1);
+    p.dirty = true;
+    // Viewers draw the new look from the worn items; a stat update refreshes the bag.
+    p.stats();
+    if (!names.length) return full ? 'Your equipment bag is full.' : 'No better gear for this job.';
+    return `Equipped ${names.length} perfect pieces: ${names.join(', ')}.${full ? ' Some stayed off: your bag is full.' : ''}`;
   }
   /** Write the action to the audit log in words. */
   private record(msg: AdminCommand) {
@@ -161,12 +232,16 @@ export class AdminTools {
               ? n.toLocaleString() + ' mesos'
               : msg.op === 'stat'
                 ? `${msg.key} = ${n}`
-                : [
-                    name ?? (msg.id !== undefined ? String(id) : ''),
-                    msg.value !== undefined ? '× ' + n : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' ');
+                : msg.op === 'gear'
+                  ? n === 1
+                    ? 'for own level'
+                    : 'best in game'
+                  : [
+                      name ?? (msg.id !== undefined ? String(id) : ''),
+                      msg.value !== undefined ? '× ' + n : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ');
     store.audit(c.name, msg.op, detail);
   }
   private setSkill(id: number, level: number, max: number) {

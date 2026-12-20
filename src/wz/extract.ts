@@ -336,6 +336,8 @@ function equip(id: number, info: Props): Json {
     RequiredIntelligence: num(info, 'reqINT') || undefined,
     RequiredLuck: num(info, 'reqLUK') || undefined,
     RequiredFame: num(info, 'reqPOP') || undefined,
+    // Which job families may wear it: 1 warriors, 2 magicians, 4 bowmen, 8 thieves; none for everyone.
+    RequiredJob: num(info, 'reqJob') || undefined,
     AttackSpeed: num(info, 'attackSpeed'),
     MaxPerStack: 1,
     Summons: [],

@@ -130,6 +130,8 @@ export type ItemInfo = Partial<Record<(typeof bonuses)[number], number>> & {
   IsArrow?: boolean;
   IsThrowingStar?: boolean;
   RequiredLevel?: number;
+  /** Job families that may wear it, as bits: 1 warriors, 2 magicians, 4 bowmen, 8 thieves. */
+  RequiredJob?: number;
   RequiredStrength?: number;
   RequiredDexterity?: number;
   RequiredIntelligence?: number;

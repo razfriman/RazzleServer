@@ -58,6 +58,8 @@ export const adminOps = [
   'stat',
   'skill',
   'maxSkills',
+  'gear',
+  'maxOut',
   'heal',
   'clearMobs',
   'flag',

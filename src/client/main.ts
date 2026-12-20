@@ -4740,6 +4740,22 @@ function adminWindow(s: Stats) {
         clientButton('Heal', () => admin('heal'), 'green'),
         clientButton('Master all skills', () => admin('maxSkills')),
       ),
+      row(
+        clientButton('Best gear for my level', () => admin('gear', { value: 1 }), 'blue'),
+        clientButton('Best gear in the game', () => admin('gear', { value: 0 }), 'blue'),
+      ),
+      row(
+        clientButton(
+          'Max out: level 200, top stats, all skills, best gear',
+          () => admin('maxOut'),
+          'green',
+        ),
+      ),
+      node(
+        'p',
+        'Gear is picked for the job above, one piece a slot, each with the best roll the game allows. What you wore goes to your bag.',
+        'hint',
+      ),
     );
     // Skills for the current job, with a level box each.
     const list = node('div', '', 'results skills');
