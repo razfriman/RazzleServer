@@ -24,7 +24,9 @@ export interface QuestSpec {
   team?:
     | { kind: 'guild'; /** Seconds members have to join. */ strategy: number }
     /** One player alone, party or not, each in a room of their own. */
-    | { kind: 'solo' };
+    | { kind: 'solo' }
+    /** A party, or a player with none, as boss fights take them: one team at a time. */
+    | { kind: 'open' };
   /** Where the party gathers to start. */
   recruit: number;
   levels: [number, number];
@@ -94,7 +96,7 @@ export class PartyQuest implements Instance {
     const alone = spec.team?.kind === 'solo';
     const party = alone ? undefined : p.social.party(p);
     // Administrators may enter alone, to try a quest out.
-    const solo = alone || (p.admin && !party);
+    const solo = alone || ((p.admin || spec.team?.kind === 'open') && !party);
     if (!party && !solo) return 'You need a party to take on this quest.';
     if (party && party.leader !== p.c.id) return 'Your party leader must talk to me to start.';
     if (p.c.map !== spec.recruit)

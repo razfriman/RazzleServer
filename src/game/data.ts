@@ -114,6 +114,8 @@ export interface MobInfo {
   Experience?: number;
   WeaponAttack?: number;
   DeathSummons?: number[];
+  /** How it appears: 12 is a summoning that hatches into its death summons at once. */
+  SummonType?: number;
   ElementAttribute?: string;
   Skills?: { MapleId: number; Level: number; Action?: number; EffectDelay?: number }[];
   Attacks?: Record<string, MobAttack>;
@@ -134,6 +136,9 @@ export interface MobInfo {
   BanPortal?: string;
   HealthRecovery?: number;
   IsBoss?: boolean;
+  /** A boss health bar's colours, for a boss whose bar the client shows above others. */
+  HpBarForeColor?: number;
+  HpBarBackColor?: number;
   IsNoFlip?: boolean;
   /** The least damage one blow must do to knock it back. */
   Pushed?: number;
@@ -216,6 +221,8 @@ export type ItemInfo = Partial<Record<(typeof bonuses)[number], number>> & {
   RequiredIntelligence?: number;
   RequiredLuck?: number;
   CBuffTime?: number;
+  /** The shape a potion turns its drinker into, while its buff lasts. */
+  Morph?: number;
   CWeaponAttack?: number;
   CMagicAttack?: number;
   CWeaponDefense?: number;

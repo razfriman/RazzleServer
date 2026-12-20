@@ -94,7 +94,7 @@ test('experience limits, world validation and drop table filtering', (t) => {
   assert.throws(() => settings.parse({ ...config, PublicHosts: ['bad host'] }));
   assert.throws(() => settings.parse({ ...config, Worlds: [config.Worlds[0], config.Worlds[0]] }));
   assert.equal(loot.size, 570);
-  assert.equal([...loot.values()].flat().length, 11016);
+  assert.equal([...loot.values()].flat().length, 11017);
   assert.equal([...loot.values()].flat().filter((r) => r.quest).length, 289);
   assert.equal(rollLoot(loot, 100100, 0, 10, () => 0).length, 0);
   assert.deepEqual(rollLoot(loot, 100100, 10, 10, () => 0)[0], { item: 0, quantity: 40 });

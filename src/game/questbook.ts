@@ -185,6 +185,9 @@ function rewards(p: Player, act: QuestAct) {
     }
   for (const [id, state] of act.quests ?? []) setState(p, id, state);
   if (act.exp) award(p, Math.round(act.exp * p.channel.world.ExperienceRate));
+  // A buff, as from drinking the item: Moira's Dragon Elixir, say.
+  const buff = act.buff ? p.data.items.get(act.buff) : undefined;
+  if (buff) p.buffs.consume(buff);
   if (act.message) p.notice(act.message);
   p.dirty = true;
 }

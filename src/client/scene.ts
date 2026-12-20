@@ -278,6 +278,8 @@ export class Scene {
   marks: Record<string, 'new' | 'busy' | 'ready'> = {};
   private frame?: Frame;
   private positions = new Map<number, Point>();
+  /** Whether a boss health bar is on screen, which moves the clock down. */
+  private bossShown = false;
   /** When each player's attack began, and the skill it used. */
   private swings = new Map<number, { start: number; skill?: number }>();
   /** Skill animations in flight: on a caster (following them), a projectile, or a hit. */
@@ -997,6 +999,8 @@ export class Scene {
     }
     let boss: Frame['mobs'][number] | undefined;
     for (const { p: m, x: mx, y: my } of view.mobs) {
+      // A boss with a bar of its own in the data, as Horntail has, comes before the rest.
+      if (m.boss && this.mobs.has(m.id) && (!boss || (m.tagged && !boss.tagged))) boss = m;
       if (mx + ox < -70 || mx + ox > w + 70 || my + oy < -40 || my + oy > h + 70) continue;
       const state = this.mobs.get(m.id);
       // Defeated monsters play their death where the server last saw them.
@@ -1021,7 +1025,8 @@ export class Scene {
         drawn = art.animate(c, frames, hurt ? now - state.hit : now - state.since, mx, my, state.right);
         if (drawn) top = art.top(frames) - 8;
       }
-      if (!drawn) {
+      // A tagged boss with no art of its own, as Horntail's whole, stands for its parts.
+      if (!drawn && !m.tagged) {
         shadow(c, mx, my);
         c.save();
         c.translate(mx, my + 2 * Math.sin(now / 260 + m.id));
@@ -1037,7 +1042,6 @@ export class Scene {
         tag(c, m.name, mx, my + 2);
         hpBar(c, mx, my + top, m.hp / m.max);
       }
-      if (m.boss) boss = m;
     }
     for (const d of frame.drops) {
       const state = this.drops.get(d.id);
@@ -1148,7 +1152,11 @@ export class Scene {
       c.fillText(pop.text, pop.at.x, pop.at.y - 66 - t * 55);
       c.globalAlpha = 1;
     }
-    // A boss's HP runs across the top of the screen.
+    // A boss's HP runs across the top of the screen, and the clock moves down below it.
+    if (!!boss !== this.bossShown) {
+      this.bossShown = !!boss;
+      document.body.classList.toggle('boss-bar', this.bossShown);
+    }
     if (boss) {
       c.setTransform(scale, 0, 0, scale, 0, 0);
       const bw = Math.min(520, w * 0.46),

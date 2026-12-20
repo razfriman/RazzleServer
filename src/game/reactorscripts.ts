@@ -110,6 +110,8 @@ const quests: Record<number, Outcome[]> = {
   2200001: [warp(922000020, 922000021)],
   2201000: [mob(9300011, 10)],
   2201004: [mob(8500000, 1, { x: -410, y: -400 })],
+  // Horntail's crystal: Summon Horntail hatches into his parts.
+  2401000: [mob(8810026, 1, { x: 71, y: 260 })],
   2202000: [item(4031094)],
   2202001: [item(4031092)],
   // Korean Folk Town's goblin kings and the quest monster.

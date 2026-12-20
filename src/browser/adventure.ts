@@ -1,4 +1,5 @@
 import type { Player } from '../game/player.ts';
+import { portalScripts } from '../game/portals.ts';
 import { mountNeed, mountSlot, mountState, riding } from '../game/mounts.ts';
 import { Carnival } from '../game/carnival.ts';
 import { point, type Skill } from '../game/data.ts';
@@ -29,7 +30,7 @@ import { appearance, fieldFrame, lookKey, stances, Viewer } from './frames.ts';
 import type { ClientAssets } from '../wz/assets.ts';
 import { Herd, gait } from './mobs.ts';
 import { AdminTools } from './admin.ts';
-import { damageMob } from '../game/combat.ts';
+import { damageMob, shielded } from '../game/combat.ts';
 import { mobDamage, mobMind } from '../game/mobai.ts';
 import type { Field, Mob } from '../game/field.ts';
 import { REACH } from '../game/reactors.ts';
@@ -148,10 +149,12 @@ export class Adventure {
       ladders,
       npcs: this.npcList(),
       // Inside a party quest, scripted portals lead somewhere too: the quest decides where.
+      // So do the public portals whose scripts the server knows, as the Clocktower's gate.
       portals: field.info.Portals.filter(
         (t) =>
           t.Label !== 'sp' &&
-          (data.maps.has(t.DestinationMapId ?? 0) || (!!t.Script && !!this.p.instance?.portal)),
+          (data.maps.has(t.DestinationMapId ?? 0) ||
+            (!!t.Script && (!!this.p.instance?.portal || t.Script in portalScripts))),
       ).map((t) =>
         data.maps.has(t.DestinationMapId ?? 0)
           ? { ...point(t.Position), name: t.Label }
@@ -189,6 +192,7 @@ export class Adventure {
         if (kind === 3 && /party\/(clear|wrong)/.test(path))
           this.send({ type: 'stage', ok: path.includes('clear') });
         else if (kind === 4) this.send({ type: 'sound', name: path });
+        else if (kind === 6) this.send({ type: 'music', name: path });
         break;
       }
       case Out.MapClock:
@@ -1282,8 +1286,9 @@ export class Adventure {
       });
     if (ranged && !ammo) return this.notice('You need ammunition for this weapon.');
     const reach = magic || ranged ? 660 : 138;
+    // Aim past what cannot be hurt yet: Zakum's body behind its arms, Horntail behind his parts.
     const mob = nearest(
-      [...field.mobs.values()].filter((m) => !m.friendly),
+      [...field.mobs.values()].filter((m) => !m.friendly && !shielded(field, m)),
       body.position,
       (m) => m.position,
       reach,
@@ -1367,7 +1372,15 @@ export class Adventure {
       .filter((m) => {
         const dx = m.position.x - at.x,
           dy = m.position.y - at.y;
-        return m.hp > 0 && !m.friendly && dx >= x0 && dx <= x1 && dy >= y0 && dy <= y1;
+        return (
+          m.hp > 0 &&
+          !m.friendly &&
+          !shielded(this.p.field, m) &&
+          dx >= x0 &&
+          dx <= x1 &&
+          dy >= y0 &&
+          dy <= y1
+        );
       })
       .sort(
         (a, b) =>

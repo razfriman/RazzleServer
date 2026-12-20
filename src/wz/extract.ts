@@ -389,6 +389,7 @@ const consumeStats: [string, string][] = [
   ['eva', 'CAvoidability'],
   ['speed', 'CSpeed'],
   ['moveTo', 'CMoveTo'],
+  ['morph', 'Morph'],
 ];
 function equip(id: number, info: Props): Json {
   const kind = Math.floor(id / 10000);

@@ -231,17 +231,39 @@ export function attack(p: Player, r: Reader, op: number) {
 }
 /** Zakum's body shrugs off damage while any of its arms lives. */
 export const shielded = (field: Field, mob: Mob) =>
-  mob.spawn.MapleId >= 8800000 &&
-  mob.spawn.MapleId <= 8800002 &&
-  [...field.mobs.values()].some((m) => m.spawn.MapleId >= 8800003 && m.spawn.MapleId <= 8800010);
+  (mob.spawn.MapleId >= 8800000 &&
+    mob.spawn.MapleId <= 8800002 &&
+    [...field.mobs.values()].some((m) => m.spawn.MapleId >= 8800003 && m.spawn.MapleId <= 8800010)) ||
+  // Horntail himself is hurt only through his parts.
+  mob.spawn.MapleId === horntail;
+/**
+ * Horntail: his heads, hands, wings, legs and tails share one health, the
+ * Horntail monster's, which is exactly theirs added up in v55's data. It falls
+ * with the last of them.
+ */
+export const horntail = 8810018;
+const horntailPart = (id: number) => id >= 8810002 && id <= 8810009;
 export function damageMob(p: Player, mob: Mob, total: number) {
   if (total <= 0 || !p.field.mobs.has(mob.oid) || shielded(p.field, mob)) return;
-  mob.damage.set(p.c.id, (mob.damage.get(p.c.id) ?? 0) + Math.min(mob.hp, total));
+  const dealt = Math.min(mob.hp, total);
+  mob.damage.set(p.c.id, (mob.damage.get(p.c.id) ?? 0) + dealt);
   mob.hp -= total;
   mob.hitAt = p.channel.now();
   mob.hitBy = p.c.id;
   if (total >= (mob.info.Pushed ?? 1)) mob.knockAt = mob.hitAt;
+  const part = horntailPart(mob.spawn.MapleId);
+  const body = part ? [...p.field.mobs.values()].find((m) => m.spawn.MapleId === horntail) : undefined;
+  if (body) {
+    body.damage.set(p.c.id, (body.damage.get(p.c.id) ?? 0) + dealt);
+    body.hp = Math.max(1, body.hp - dealt);
+    body.hitAt = mob.hitAt;
+    body.hitBy = p.c.id;
+  }
   if (mob.hp <= 0) defeat(p, mob);
+  if (body && ![...p.field.mobs.values()].some((m) => horntailPart(m.spawn.MapleId))) {
+    body.hp = 0;
+    defeat(p, body);
+  }
 }
 export function takeDamage(p: Player, r: Reader) {
   const type = r.u8(),

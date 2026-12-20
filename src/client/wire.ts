@@ -77,7 +77,8 @@ export class Expander {
         max: info[2],
         act: mobActs[act] ?? 'stand',
         left: left === 1,
-        ...(info[3] === 1 && { boss: true as const }),
+        ...(info[3] >= 1 && { boss: true as const }),
+        ...(info[3] === 2 && { tagged: true as const }),
         ...(info[4] && { pushed: info[4] }),
       });
     }

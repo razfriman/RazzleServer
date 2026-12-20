@@ -280,6 +280,12 @@ export class Field {
   spawn(spawn: Spawn) {
     const info = this.channel.data.mobs.get(spawn.MapleId);
     if (!info?.MaxHealth) return;
+    // A summoning (summon type 12 in v55's data, as Horntail and his two heads
+    // use) hatches at once into the monsters it brings on death.
+    if (info.SummonType === 12 && info.DeathSummons?.length) {
+      for (const id of info.DeathSummons) this.summon(id, point(spawn.Position), spawn.Foothold ?? 0);
+      return;
+    }
     const mob: Mob = {
       damage: new Map(),
       oid: this.next++,

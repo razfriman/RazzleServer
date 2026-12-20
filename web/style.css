@@ -6922,3 +6922,11 @@ svg.emblem {
   color: #6a7690;
   font-weight: 700;
 }
+
+/* A boss's health bar, drawn across the top of the field, pushes the clock and the Carnival's scores down. */
+body.boss-bar #clock {
+  top: 62px;
+}
+body.boss-bar #carnival-bar {
+  top: calc(62px + 44px * var(--ui, 1));
+}

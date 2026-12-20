@@ -115,7 +115,7 @@ export function fieldFrame(field: Field, data: Data, stamp: number): FieldFrame 
         template,
         data.names.Mobs[template] ?? 'Monster',
         m.info.MaxHealth,
-        m.info.IsBoss ? 1 : 0,
+        m.info.HpBarForeColor ? 2 : m.info.IsBoss ? 1 : 0,
         ...(m.info.Pushed && m.info.Pushed > 1 ? [m.info.Pushed] : []),
       ]),
     });

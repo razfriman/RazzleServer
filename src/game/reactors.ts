@@ -97,7 +97,8 @@ export class Reactors {
       if (s?.hit === undefined && !quest?.hittable?.(this.field, r)) continue;
       if (quest?.shielded?.(p, this.field, r)) continue;
       const dx = r.spawn.x - at.x;
-      if ((left ? -dx : dx) < -30 || Math.abs(dx) > reach || Math.abs(r.spawn.y - at.y) > 90) continue;
+      // Up to 120 above or below: Horntail's crystal hangs 111 over the cave floor.
+      if ((left ? -dx : dx) < -30 || Math.abs(dx) > reach || Math.abs(r.spawn.y - at.y) > 120) continue;
       if (Math.abs(dx) < bestDistance) ((best = r), (bestDistance = Math.abs(dx)));
     }
     if (!best) return false;

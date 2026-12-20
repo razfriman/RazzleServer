@@ -401,6 +401,8 @@ export interface Frame {
     left: boolean;
     /** Bosses get a bar across the top of the screen. */
     boss?: true;
+    /** A boss with its own bar's colours in the data, shown before any other boss. */
+    tagged?: true;
     /** The least damage one blow must do to make it flinch. */
     pushed?: number;
   })[];
@@ -446,7 +448,8 @@ export interface FrameWire {
   /** Name, hair style, look key and, for a guild member, [guild name, emblem shape, back, mark, colour]. */
   pi?: Record<number, [string, number, string, (GuildTag | 0)?, [number, number][]?]>;
   /** New monsters: template, name, max HP, boss (1) or not (0), and the blow that makes it flinch. */
-  mi?: Record<number, [number, string, number, 0 | 1, number?]>;
+  /** Template, name, max HP, 1 for a boss or 2 for one with a tagged bar, and how hard it is to push. */
+  mi?: Record<number, [number, string, number, 0 | 1 | 2, number?]>;
   /** New drops: x, y, item, mesos (0 for an item), and the release point while it flies. */
   di?: Record<
     number,
@@ -606,6 +609,8 @@ export type Event =
   | { type: 'reactors'; list: ReactorView[] }
   /** A client sound effect such as "Game/Jump", from Sound/Game.img. */
   | { type: 'sound'; name: string }
+  /** The field's music changes, as when a boss arrives. */
+  | { type: 'music'; name: string }
   /** A countdown for timed maps and party quests; 0 hides it. */
   | { type: 'clock'; seconds: number }
   /** The map's NPCs changed, as when a quest calls one up. */

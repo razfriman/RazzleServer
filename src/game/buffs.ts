@@ -52,6 +52,8 @@ export const Effect = {
   blind: 0x2000000,
   /** Monster Rider: which mount is ridden, 1 to 3. */
   riding: 0x10000000,
+  /** A transformation potion's shape; its source is the potion, as a negative id. */
+  morph: 0x40,
 } as const;
 /** The elemental charges, each for a sword (odd ids) or a blunt weapon (even ones). */
 export const charges: Record<number, string> = {
@@ -126,6 +128,7 @@ export class Buffs {
         16: info.CAccuracy,
         32: info.CAvoidability,
         128: info.CSpeed,
+        [Effect.morph]: info.Morph,
       })
     );
   }

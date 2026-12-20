@@ -12,7 +12,7 @@ import type {
 import type { CarnivalView } from '../game/carnival.ts';
 import { hero } from './sprites.ts';
 import { Scene } from './scene.ts';
-import { setVolume, sfx, soundOn, tone, toggle, volume } from './sound.ts';
+import { music, setVolume, sfx, soundOn, tone, toggle, volume } from './sound.ts';
 import * as art from './art.ts';
 import { Lobby, type Step } from './lobby.ts';
 import { Desk, type Spec } from './desk.ts';
@@ -1920,6 +1920,9 @@ function receive(msg: Message) {
       break;
     case 'sound':
       sfx(msg.name);
+      break;
+    case 'music':
+      music(msg.name);
       break;
     case 'clock':
       clock(msg.seconds);
