@@ -15,7 +15,12 @@ import { finishQuest } from '../src/game/questbook.ts';
 import { reactorOutcomes } from '../src/game/reactorscripts.ts';
 import type { ReactorSpawn } from '../src/game/reactors.ts';
 import type { Player } from '../src/game/player.ts';
-import { converse, data, talk, world } from './world.ts';
+import { Trials, trialGrounds } from '../src/game/trialgrounds.ts';
+import { exchange, held } from '../src/scripts/exchange.ts';
+import { takeDrop } from '../src/game/economy.ts';
+import { Writer } from '../src/protocol/packet.ts';
+import { In } from '../src/protocol/opcodes.ts';
+import { converse, data, handle, party, talk, world } from './world.ts';
 
 async function hero(t: Parameters<typeof world>[0], name: string) {
   const clock = { now: 1_000_000 };
@@ -201,4 +206,143 @@ test('Horntail: two heads break the seals, and his parts share one health that f
   assert.equal(find(p, horntail), undefined);
   assert.equal(pq.state.won, 1);
   assert(p.field.drops.size > 0);
+});
+
+test("Horntail's trial grounds: five Crystal Keys, the lamp's choice, and the Red and Blue Keys", async (t) => {
+  let now = 1000;
+  const w = await world(
+    t,
+    ':memory:',
+    () => now,
+    () => 0,
+  );
+  const players: Player[] = [];
+  for (let i = 0; i < 6; i++) {
+    const q = await w.add('Trial' + i);
+    q.c.level = 125;
+    assert(q.warp(Trials.recruit));
+    players.push(q);
+  }
+  party(players[0]!, ...players.slice(1));
+  const [lead, keeper, ...rest] = players as [Player, Player, ...Player[]];
+  const spawn = (
+    id: number,
+    name: string,
+    x: number,
+    y: number,
+    kind: ReactorSpawn['kind'],
+  ): ReactorSpawn =>
+    ({
+      kind: { ...kind, path: `Reactor/${id}.img` },
+      x,
+      y,
+      flip: false,
+      layer: 0,
+      name,
+    }) as ReactorSpawn;
+  const hole = (n: number) =>
+    spawn(2408002, 'passKey' + n, 1714, -267, {
+      path: '',
+      states: [
+        {
+          end: false,
+          hitFrames: true,
+          item: { id: 4001091, count: 1, lt: { x: -30, y: -40 }, rb: { x: 30, y: 20 }, next: 1 },
+        },
+        { end: false, hitFrames: false },
+      ],
+      actions: [],
+    });
+  const hits = (n: number) => ({
+    path: '',
+    states: [
+      ...Array.from({ length: n }, (_, i) => ({ end: false, hitFrames: true, hit: i + 1 })),
+      { end: false, hitFrames: false },
+    ],
+    actions: [],
+  });
+  w.channel.reactors = (map) =>
+    map === Trials.maze
+      ? [spawn(2402002, 'keyDrop1', 874, -55, hits(0))]
+      : map >= 240050101 && map <= 240050104
+        ? [hole(map - 240050100)]
+        : map === Trials.choice
+          ? [spawn(2408001, 'light', 461, 128, hits(3))]
+          : map === Trials.dark
+            ? [0, 1, 2, 3, 4, 5].map((i) => spawn(2002002, '', i * 300, -57, hits(4)))
+            : [];
+  // Only a full party of level 120 or more is let in.
+  talk(lead, Trials.schedule);
+  converse(lead, /Lead my party/);
+  const pq: unknown = lead.instance;
+  assert(pq instanceof PartyQuest && pq.spec === trialGrounds);
+  for (const q of players) assert.equal(q.c.map, Trials.maze);
+  const door = (q: Player) => q.field.info.Portals.find((x) => x.Script)!;
+  const pick = (q: Player, item: number) => {
+    const d = [...q.field.drops.values()].find((x) => x.item === item)!;
+    assert(d, `key ${item} lies here`);
+    q.body.position = { ...d.position };
+    now += 16000;
+    assert(takeDrop(q, d));
+  };
+  // The keeper stays behind with the 1st Room's key; it can't leave the room.
+  slay(keeper, 9300066);
+  pick(keeper, Trials.crystalKeys[0]);
+  assert.equal(trialGrounds.route!(pq, keeper, door(keeper)), false);
+  // The others go on, each room's key breaking its seal and turning up in the Room of Maze.
+  for (const q of [lead, ...rest]) assert.equal(trialGrounds.route!(pq, q, door(q)), true);
+  for (let room = 1; room <= 4; room++) {
+    assert.equal(lead.c.map, 240050100 + room);
+    assert.equal(trialGrounds.route!(pq, lead, door(lead)), false);
+    const key = Trials.crystalKeys[room]!;
+    assert(lead.give(key, 1));
+    const slot = lead.c.items.find((i) => i.id === key)!.slot;
+    lead.body.position = { x: 1714, y: -267 };
+    handle(lead, new Writer(In.InventoryChangeSlot).u8(4).i16(slot).i16(0).i16(1));
+    assert(pq.cleared.has(room));
+    pick(keeper, key);
+    for (const q of [lead, ...rest]) assert.equal(trialGrounds.route!(pq, q, door(q)), true);
+  }
+  // The fifth room's seal lifts only for the leader with the Red Key.
+  assert.equal(lead.c.map, Trials.fifthRoom);
+  assert.equal(trialGrounds.route!(pq, rest[0]!, door(rest[0]!)), false);
+  assert(lead.give(Trials.redKey, 1));
+  for (const q of [lead, ...rest]) assert.equal(trialGrounds.route!(pq, q, door(q)), true);
+  assert.equal(lead.c.map, Trials.maze);
+  // The keys go to the leader, who hands them to the Schedule.
+  for (const id of Trials.crystalKeys) {
+    const n = held(keeper, id);
+    if (n) assert(exchange(keeper, [[id, n]], []) && lead.give(id, n));
+  }
+  talk(lead, Trials.schedule);
+  converse(lead);
+  for (const q of players) assert.equal(q.c.map, Trials.choice);
+  // The lamp: unlit, the way stays shut; struck three times, it leads into the dark.
+  assert.equal(trialGrounds.route!(pq, lead, door(lead)), false);
+  const lamp = lead.field.reactors.named('light')!;
+  lead.body.position = { x: lamp.spawn.x + 40, y: lamp.spawn.y };
+  for (let i = 0; i < 3; i++) {
+    now += 1000;
+    assert(lead.field.reactors.strike(lead, true, 100));
+  }
+  assert.equal(trialGrounds.route!(pq, keeper, door(keeper)), false);
+  assert.equal(trialGrounds.route!(pq, lead, door(lead)), true);
+  for (const q of players) assert.equal(q.c.map, Trials.dark);
+  // Each box in the dark holds a Blue Key.
+  for (const box of [...lead.field.reactors.list.values()]) {
+    lead.body.position = { x: box.spawn.x + 40, y: box.spawn.y };
+    for (let i = 0; i < 4; i++) {
+      now += 1000;
+      lead.field.reactors.strike(lead, true, 100);
+    }
+  }
+  for (let i = 0; i < 6; i++) pick(lead, Trials.blueKey);
+  assert.equal(held(lead, Trials.blueKey), 6);
+  talk(lead, Trials.schedule);
+  converse(lead);
+  for (const q of players) {
+    assert.equal(q.instance, undefined);
+    assert.equal(q.c.map, CaveOfLife.squad);
+    for (const id of trialGrounds.exclusive) assert.equal(held(q, id), 0);
+  }
 });

@@ -246,7 +246,9 @@ function squadMark(p: Player): Script {
 function crystal(p: Player): Script {
   return function* () {
     if (!(yield confirm('Do you wish to leave?'))) return;
-    if (p.instance instanceof PartyQuest && p.instance.spec === horntailBattle) p.instance.quit(p);
+    // Both Horntail's caves and the trial grounds before them.
+    const spec = p.instance instanceof PartyQuest ? p.instance.spec : undefined;
+    if (spec === horntailBattle || spec?.key === 'horntailTrials') (p.instance as PartyQuest).quit(p);
     else if (p.c.map > CaveOfLife.squad) p.warp(CaveOfLife.between);
     else p.warp(CaveOfLife.keroben, 'out00');
   };

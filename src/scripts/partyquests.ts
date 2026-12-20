@@ -30,6 +30,7 @@ import { amoriaNpcs } from './amoria.ts';
 import { pirateNpcs } from './pirate.ts';
 import { kenta, kentaInside } from '../game/breeding.ts';
 import { bossNpc } from '../game/bosses.ts';
+import { schedule, Trials } from '../game/trialgrounds.ts';
 import { carnivalNpc } from './carnival.ts';
 import type { Player } from '../game/player.ts';
 
@@ -834,6 +835,7 @@ export function partyNpc(p: Player, id: number): Script | undefined {
   if (id >= 2042000 && id <= 2042004) return carnivalNpc(p, id);
   if (id === 2060005) return kenta(p);
   if (id === 9060000) return kentaInside(p);
+  if (id === Trials.schedule) return schedule(p);
   const boss = bossNpc(p, id);
   if (boss) return boss;
   return npcs.get(id)?.(p);
