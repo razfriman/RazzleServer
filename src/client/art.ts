@@ -148,7 +148,7 @@ export function top(frames: Sprite[]) {
 }
 /** Draw a field's backgrounds. Parallax and tiling follow the original client:
  * rx and ry set how far a layer moves with the camera, types 4 to 7 drift on
- * their own. */
+ * their own. Seam is how far each tile overlaps the next, in field units. */
 export function backs(
   c: Pen,
   s: MapScene,
@@ -160,6 +160,7 @@ export function backs(
   cy: number,
   ox: number,
   oy: number,
+  seam = 0.6,
 ) {
   for (const b of s.backs) {
     if (b.front !== front) continue;
@@ -178,7 +179,7 @@ export function backs(
       ny = vtile ? Math.ceil(h / ch) + 2 : 1;
     for (let i = 0; i < nx; i++)
       for (let j = 0; j < ny; j++)
-        animate(c, b.frames, t, x + i * cw, y + j * ch, b.flip, b.alpha / 255, 0.6);
+        animate(c, b.frames, t, x + i * cw, y + j * ch, b.flip, b.alpha / 255, seam);
     // Mirror a static backdrop as wide as the original screen across both edges.
   }
 }

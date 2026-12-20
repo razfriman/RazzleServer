@@ -4181,18 +4181,22 @@ body.binding .cap:not(.fixed) {
   font-size: 11px;
 }
 
-/* Minimap: the field's platforms, portals, NPCs and players, folded away by
-   clicking the map name or pressing M. */
+/* Minimap: a small picture of the field with portals, NPCs and players on
+   it, folded away by clicking the map name or pressing M. */
 .client #where {
   cursor: pointer;
 }
 #minimap {
   display: block;
   max-width: 100%;
-  margin-top: 5px;
-  border: 1px solid #ffffff26;
-  border-radius: 7px;
-  background: linear-gradient(#0e1726cc, #0a111ccc);
+  margin-top: 6px;
+  border: 1px solid #ffffff30;
+  border-radius: 8px;
+  background: #0d1522;
+  box-shadow:
+    0 0 0 1px #00000059,
+    0 4px 14px #0000004d,
+    inset 0 1px 0 #ffffff1f;
   zoom: var(--ui, 1);
 }
 #where.nomap #minimap {
