@@ -303,7 +303,8 @@ export class Field {
       this.weatherUntil = 0;
       this.broadcast(new Writer(Out.WeatherEffect).bool(false).i32(0));
     }
-    for (const p of this.players.values()) {
+    // A copy: a player warped during their tick may come straight back to this map.
+    for (const p of [...this.players.values()]) {
       p.tick(now);
       if (p.trade && p.trade.expires <= now) p.trade.close();
     }

@@ -1,20 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-export const specials = new Set([
-  2080000,
-  2081000,
-  2082000,
-  2140000,
-  2140001,
-  2140002,
-  2150000,
-  2170000,
-  2180000,
-  ...Array.from({ length: 9 }, (_, i) => 2090000 + i),
-]);
-/** Store permits: each opens a Free Market stall with its own look, and is kept. */
-export const permits = [4060000, 4060001, 4060002, 4060003, 4060004];
+export { permits, specials } from '../client/cashitems.ts';
 interface Coordinates {
   X?: number;
   Y?: number;

@@ -49,14 +49,14 @@ test('world party membership, healing, reputation limits and mutually accepted b
 test('Mai tracks only requested enemies and the reward survives relog without replay', async (t) => {
   const { add, store } = await world(t);
   const p = await add('Apprentice');
-  p.warp(1010000);
+  p.warp(50000);
   talk(p, 12100);
   yes(p);
   assert.equal(store.list(p.c.account, 0)[0]!.quests[1003], 0);
   p.warp(40000);
   for (const m of [...p.field.mobs.values()].slice(0, 5)) damageMob(p, m, m.hp);
   assert.equal(p.c.quests[1003], 5);
-  p.warp(1010000);
+  p.warp(50000);
   talk(p, 12100);
   yes(p);
   yes(p);

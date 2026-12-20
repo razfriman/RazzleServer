@@ -26,6 +26,8 @@ export interface ReactorKind {
   path: string;
   states: ReactorState[];
   actions: ReactorAction[];
+  /** The v55 script the client names for the reactor's outcome. */
+  script?: string;
 }
 export interface ReactorSpawn {
   kind: ReactorKind;
@@ -33,6 +35,10 @@ export interface ReactorSpawn {
   y: number;
   flip: boolean;
   layer: number;
+  /** The map's name for this reactor, which event scripts use. */
+  name?: string;
+  /** How long a finished reactor waits to reset, when the map says. */
+  delay?: number;
 }
 export interface Reactor {
   oid: number;
@@ -105,7 +111,7 @@ export class Reactors {
     this.stamp++;
     if (!final(r)) return;
     const rate = field.channel.world.SpawnRate;
-    r.resetAt = rate > 0 ? field.channel.now() + RESET / rate : Infinity;
+    r.resetAt = rate > 0 ? field.channel.now() + (r.spawn.delay ?? RESET) / rate : Infinity;
     const { x, y } = r.spawn;
     const at = { x, y };
     let spread = 0;

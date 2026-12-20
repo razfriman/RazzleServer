@@ -4,6 +4,7 @@ import { dirname } from 'node:path';
 import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import type { Wallet } from '../game/shop.ts';
 import type { Character, Item, Storage } from '../game/character.ts';
+import { fromV40 } from '../client/cashitems.ts';
 
 export interface Account {
   id: number;
@@ -132,7 +133,7 @@ export class Store {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
     this.db = new DatabaseSync(path);
     const version = Number(this.db.prepare('PRAGMA user_version').get()?.user_version);
-    if (version > 5) {
+    if (version > 6) {
       this.db.close();
       throw Error('Database schema is newer than this server');
     }
@@ -228,7 +229,48 @@ export class Store {
       ['accounts', 'seen', 'INTEGER NOT NULL DEFAULT 0'],
     ] as const)
       if (!has(table, column)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
-    this.db.exec('PRAGMA user_version=5');
+    // Version 6: the game data moved from the v40 client to v55, which keeps
+    // megaphones, the Teleport Rock, store permits and the like in the cash tab.
+    if (version < 6) this.fromV40();
+    this.db.exec('PRAGMA user_version=6');
+  }
+  /** Move items saved under their v40 IDs to v55's, each into a free slot of its new tab. */
+  private fromV40() {
+    const move = (items: Item[] | undefined) => {
+      let changed = false;
+      for (const item of items ?? []) {
+        const id = fromV40.get(item.id);
+        if (!id) continue;
+        const tab = Math.floor(id / 1000000);
+        if (item.slot > 0 && tab !== Math.floor(item.id / 1000000)) {
+          const used = new Set(
+            items!.filter((i) => Math.floor(i.id / 1000000) === tab).map((i) => i.slot),
+          );
+          let slot = 1;
+          while (used.has(slot)) slot++;
+          item.slot = slot;
+        }
+        item.id = id;
+        changed = true;
+      }
+      return changed;
+    };
+    for (const table of ['characters', 'vaults', 'wallets']) {
+      const key = table === 'characters' ? 'id' : 'rowid';
+      const rows = this.db.prepare(`SELECT ${key} AS k, state FROM ${table}`).all();
+      const put = this.db.prepare(`UPDATE ${table} SET state=? WHERE ${key}=?`);
+      for (const row of rows) {
+        const state = JSON.parse(String(row.state)) as { items?: Item[] };
+        if (move(state.items)) put.run(JSON.stringify(state), row.k as number);
+      }
+    }
+    for (const row of this.db.prepare('SELECT id, state FROM market').all()) {
+      const item = JSON.parse(String(row.state)) as Item;
+      if (move([item]))
+        this.db
+          .prepare('UPDATE market SET item=?, tab=?, state=? WHERE id=?')
+          .run(item.id, Math.floor(item.id / 1000000), JSON.stringify(item), row.id as number);
+    }
   }
   /** Record an administrator's action. */
   audit(actor: string, action: string, detail: string) {

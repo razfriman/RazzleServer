@@ -13,17 +13,18 @@ export interface Wallet {
   wishlist: number[];
   items: Item[];
 }
-// Local commodity IDs until a matching client catalogue is available.
+// Local commodity IDs until the client's own catalogue (Etc/Commodity.img) is read.
 // Prices and item IDs always come from this catalogue.
 export const catalog = new Map<number, { item: number; cost: number; days?: number }>([
-  [1, { item: 2080000, cost: 5 }],
-  [2, { item: 2090000, cost: 10 }],
-  [3, { item: 2170000, cost: 20 }],
-  [4, { item: 2180000, cost: 50 }],
+  [1, { item: 5071000, cost: 5 }],
+  [2, { item: 5120000, cost: 10 }],
+  [3, { item: 5040000, cost: 20 }],
+  [4, { item: 5050000, cost: 50 }],
   [5, { item: 5000000, cost: 100, days: 90 }],
   [6, { item: 5000001, cost: 100, days: 90 }],
   [7, { item: 5000002, cost: 100, days: 90 }],
-  [8, { item: 4060000, cost: 200 }],
+  [8, { item: 5140000, cost: 200 }],
+  [9, { item: 5072000, cost: 15 }],
 ]);
 const packet = (code: number) => new Writer(Out.CashShopOperation).u8(code);
 const failure = (code: number) => [packet(33).u8(code).i32(0)];

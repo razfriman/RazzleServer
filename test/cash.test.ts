@@ -56,7 +56,7 @@ test(
     // Claiming moves a locker item into the inventory.
     me.send({ type: 'cash', op: 'claim', n: 1 });
     assert.equal((await me.read('cash')).locker.length, 0);
-    await me.read('stats', (s) => s.items.some((i) => i.id === 2080000 && i.slot > 0));
+    await me.read('stats', (s) => s.items.some((i) => i.id === 5071000 && i.slot > 0));
 
     // Too few points says so.
     me.send({ type: 'cash', op: 'buy', n: 5 });

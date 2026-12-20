@@ -106,6 +106,14 @@ export class Player {
     this.kick = d.kick ?? (() => undefined);
     this.mutedUntil = d.muted ?? 0;
     this.vault = d.store.vault(this.c);
+    // A map the game data no longer has (v40's Henesys Free Market, say) sends
+    // the player to the nearest town the data does have.
+    if (!d.channel.data.maps.has(this.c.map)) {
+      const town = Math.floor(this.c.map / 1000000) * 1000000;
+      this.c.map = d.channel.data.maps.has(town) ? town : d.config.DefaultMapId;
+      this.c.portal = 0;
+      this.dirty = true;
+    }
     const f = d.channel.field(this.c.map);
     if (!f) throw Error('Missing saved map');
     this.field = f;
@@ -191,7 +199,9 @@ export class Player {
     const info = this.field.info;
     if (this.deadline && now >= this.deadline) {
       this.deadline = 0;
-      this.warp(info.ForcedReturnMapId ?? info.ReturnMapId ?? 0);
+      // Some event maps name themselves as their return map; their scripts move players on.
+      const back = info.ForcedReturnMapId ?? info.ReturnMapId ?? 0;
+      if (back !== this.field.id) this.warp(back);
     } else if ((info.DecreaseHp || this.poisonUntil > now) && now >= this.nextDamage && this.c.hp > 0) {
       this.nextDamage = now + 10000;
       this.c.hp = Math.max(

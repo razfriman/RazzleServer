@@ -1,5 +1,6 @@
 import type { Player } from '../game/player.ts';
-import { point, specials } from '../game/data.ts';
+import { point } from '../game/data.ts';
+import { specialKind, specials } from '../client/cashitems.ts';
 import { tab } from '../game/character.ts';
 import { experience } from '../game/experience.ts';
 import { In, Out } from '../protocol/opcodes.ts';
@@ -25,7 +26,6 @@ import { buy, marketView, sell, settle } from '../game/market.ts';
 import { cashView, shopCommand } from '../game/shop.ts';
 import { expandCost, guildRules } from '../game/guilds.ts';
 /** Megaphones take a line of text; the last one reaches every channel. */
-const megaphones = new Set([2080000, 2081000, 2082000]);
 
 export { appearance, lookKey };
 /** How far away a clicked NPC can be: about a screen, as in the client. */
@@ -445,7 +445,8 @@ export class Adventure {
         ...(slots !== undefined && { slots }),
         ...(successes && { successes }),
         name: data.names.Items[id] ?? 'Item ' + id,
-        usable: tab(id) <= 2 || !!pet || permits.includes(id) || gameSets.includes(id),
+        usable:
+          tab(id) <= 2 || !!pet || permits.includes(id) || gameSets.includes(id) || specials.has(id),
         ...(slot > 0 && data.items.get(id)?.SalePrice ? { price: data.items.get(id)!.SalePrice } : {}),
       })),
     });
@@ -1213,20 +1214,20 @@ export class Adventure {
       item = c.items[msg.index];
     if (!item || item.slot <= 0 || !specials.has(item.id)) return;
     const w = new Writer().i16(item.slot).i32(item.id),
-      id = item.id;
-    if (id === 2170000) {
+      kind = specialKind(item.id);
+    if (kind === 'rock') {
       if (msg.map !== undefined) w.u8(0).i32(msg.map);
       else if (msg.name) w.u8(1).string(msg.name);
       else return this.notice('Choose a saved map or a player.');
-    } else if (id === 2180000) {
+    } else if (kind === 'reset') {
       if (!msg.add || !msg.subtract) return this.notice('Choose a stat to raise and one to lower.');
       w.i32(statBits[msg.add]).i32(statBits[msg.subtract]);
-    } else if (megaphones.has(id) || (id >= 2090000 && id <= 2090008)) {
+    } else if (kind === 'megaphone' || kind === 'channel' || kind === 'world' || kind === 'weather') {
       if (!msg.text) return this.notice('Write a message first.');
       const left = this.p.mutedUntil - Date.now();
       if (left > 0) return this.notice(`You are muted for ${Math.ceil(left / 60000)} more minutes.`);
       w.string(msg.text);
-      if (id === 2082000) w.u8(msg.whisper ? 1 : 0);
+      if (kind === 'world') w.u8(msg.whisper ? 1 : 0);
     }
     this.packet(In.UseCashItem, w);
     this.statsDirty = true;

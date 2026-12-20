@@ -2,7 +2,7 @@
   <img src="docs/brand/razzle-logo.png" alt="RazzleServer" width="430">
 </h1>
 
-RazzleServer is a MapleStory v40b–era game you play in the browser. One Node.js process runs the game world, NPC scripts, SQLite saves and the web server, and serves the browser client that draws the game.
+RazzleServer is a MapleStory v55–era game you play in the browser. One Node.js process runs the game world, NPC scripts, SQLite saves and the web server, and serves the browser client that draws the game.
 
 ## Play
 
@@ -15,17 +15,17 @@ pnpm start
 
 Open [RazzleServer](http://127.0.0.1:3000), choose **Play now**, and create a character. Press **E** to meet KIN and choose **Travel → Training grounds**. The [browser guide](docs/browser.md) covers controls, windows, hotkeys and admin tools. Press Ctrl+C to shut down.
 
-The game runs on the checked-in data cache. For the original art, music, sound effects, ladders and ropes, place a v40b `Data.wz` at `Data/WZ/Data.wz`; without it the browser draws simple placeholder shapes. See [Original client art and sound](docs/browser.md#original-client-art-and-sound).
+The game runs on the checked-in data cache. For the original art, music, sound effects, ladders and ropes, copy a GMS v55 client's `.wz` files (`Base.wz`, `Character.wz`, `Map.wz`, `Mob.wz` and the rest) into `Data/WZ/`; without them the browser draws simple placeholder shapes. See [Original client art and sound](docs/browser.md#original-client-art-and-sound).
 
 ### Game data from a client
 
-The checked-in data cache is built from the v40b client. `pnpm data` rebuilds it, or builds one from another client:
+The checked-in data cache is built from the GMS v55 client. `pnpm data` rebuilds it from `Data/WZ`, or builds one from another client:
 
 ```bash
-pnpm data Data/WZ55 Data/DataCache55
+pnpm data path/to/client Data/DataCacheOther
 ```
 
-The first argument is a `Data.wz` file or a folder of a later client's split files (`Character.wz`, `Map.wz`, `Mob.wz` and so on, as GMS v55 ships). The reader detects the client's version and its string encryption (none, GMS or KMS) by itself. Maps with their portals, footholds, seats, music and life, monsters with their attacks, items and equipment, NPCs, skills, monster skills and every name come from the client. Shops, storage fees, drop tables, quizzes and character creation are not in a client, so they are carried over from the current `CacheFolder`. Point `CacheFolder` at the new folder and `ClientArchive` at the client to play on it. `test/extract.test.ts` checks that the shipped cache is exactly what the v40b client holds.
+The first argument is a folder of split `.wz` files, as v55 ships, or a single older `Data.wz`. The reader detects the client's version and its string encryption (none, GMS or KMS) by itself, separately for folder names and for images, because some repacked clients mix them. Maps with their portals, footholds, seats, music and life, monsters with their attacks, items and equipment, NPCs, skills, monster skills and every name come from the client. Shops, storage fees, drop tables, quizzes and character creation are not in a client, so they are carried over from the current `CacheFolder`. Point `CacheFolder` at the new folder and `ClientArchive` at the client to play on it. `test/extract.test.ts` checks that the shipped cache is exactly what the v55 client holds.
 
 1. Choose **Play now** for a guest save, or sign in with an account name and password. Account names accept 3–16 letters, digits or underscores. Character names accept 4–12 letters or digits.
 2. Talk to the guide in the starting room. Accept the potions and choose **Travel → Training grounds**. Hunt snails, pick up drops and speak to a guide again after five kills.
@@ -98,7 +98,7 @@ Edit [Data/appsettings.json](Data/appsettings.json) or set `RAZZLE_CONFIG` to a 
 | MaxConnections | Most players connected at once. |
 | EnableAdminPortal | Serve the [admin portal](#admin-portal) at `/admin`. Defaults to `true`; only administrators can sign in. |
 | CacheFolder, Database | Paths to the cache directory and SQLite file. Use `:memory:` for disposable saves. |
-| ClientArchive | Optional path to the client: a `Data.wz`, or a folder of split `.wz` files. Default `Data/WZ/Data.wz`. Overridden by `RAZZLE_WZ`. Supplies art, sound, ladders and ropes. |
+| ClientArchive | Optional path to the client: a `Data.wz`, or a folder of split `.wz` files. Default `Data/WZ`. Overridden by `RAZZLE_WZ`. Supplies art, sound, ladders and ropes. |
 | ReplacementFolder | Our own art and sound to use in place of the client's, default `assets/replacements`. See [replacement art and sound](#replacement-art-and-sound). |
 
 #### Live settings
@@ -122,7 +122,7 @@ The server simulates movement, attacks and monsters itself, so a browser only se
 docker compose up --build
 ```
 
-Compose builds the client, publishes the game on [127.0.0.1:3000](http://127.0.0.1:3000) and keeps saves in the `saves` volume. The settings live in the `settings` volume: the first start copies `Data/appsettings.json` there, and changes made in the game or the portal are kept across rebuilds. It mounts `Data/WZ` for the client archive; copy `Data.wz` there rather than linking it, because a link to a file outside the folder does not resolve inside the container. The image runs as the Node user.
+Compose builds the client, publishes the game on [127.0.0.1:3000](http://127.0.0.1:3000) and keeps saves in the `saves` volume. The settings live in the `settings` volume: the first start copies `Data/appsettings.json` there, and changes made in the game or the portal are kept across rebuilds. It mounts `Data/WZ` for the client's `.wz` files; copy them there rather than linking them, because a link to a file outside the folder does not resolve inside the container. The image runs as the Node user.
 
 To put the game on the internet from a home server and have it update itself from this repository, see [Hosting a server](docs/hosting.md): a Cloudflare Tunnel service is built into the Compose file, and [deploy/install.sh](deploy/install.sh) sets up a timer that deploys each new commit on `master` once its checks pass.
 

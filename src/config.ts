@@ -13,7 +13,7 @@ export const settings = z
     // Host names a reverse proxy forwards to this server, such as play.example.com.
     PublicHosts: z.array(z.string().regex(/^[a-z0-9.-]{1,253}$/i)).default([]),
     CacheFolder: z.string().default('Data/DataCache'),
-    ClientArchive: z.string().default('Data/WZ/Data.wz'),
+    ClientArchive: z.string().default('Data/WZ'),
     // Our own art and sound to draw in place of the client's, mirroring archive paths.
     ReplacementFolder: z.string().default('assets/replacements'),
     Database: z.string().min(1).default('Data/DB/razzle.sqlite'),

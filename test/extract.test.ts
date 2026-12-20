@@ -8,7 +8,7 @@ import { openClient } from '../src/wz/archive.ts';
 import { extract, writeData } from '../src/wz/extract.ts';
 import { writeArchive } from './wzwriter.ts';
 
-const clientPath = process.env.RAZZLE_WZ ?? 'Data/WZ/Data.wz';
+const clientPath = process.env.RAZZLE_WZ ?? 'Data/WZ';
 const skip = existsSync(clientPath) ? false : 'client archive not installed at ' + clientPath;
 
 test('the shipped data is exactly what the client holds', { skip }, () => {

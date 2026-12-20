@@ -1,8 +1,11 @@
-// Read reactors from the client archive. A v40 map places a reactor as a layer
-// object whose oS is "Reactor"; its l0/l1/l2 name an entry in Reactor/Reactor.img
-// holding the states, what moves between them and what happens at the end.
+// Read reactors from the client archive. A v55 map lists them under "reactor":
+// each names a Reactor/<id>.img holding the states, what moves between them and
+// the script to run at the end, often through info/link to another reactor that
+// has the states and frames. (A v40 map placed them as layer objects whose oS is
+// "Reactor", naming an entry in Reactor/Reactor.img with its outcomes spelled out.)
 import { isProps, type WzSource, type Props, type Value } from './archive.ts';
 import type { ReactorAction, ReactorKind, ReactorSpawn, ReactorState } from '../game/reactors.ts';
+import { reactorScripts } from '../game/reactorscripts.ts';
 
 const num = (p: Props | undefined, k: string, fallback = 0) => {
   const v = p?.get(k);
@@ -26,9 +29,20 @@ const vector = (v: Value | undefined) =>
 
 /** One reactor entry, with links followed. Undefined when the path is not a reactor. */
 export function readReactorKind(archive: WzSource, path: string): ReactorKind | undefined {
-  const root = archive.find(path);
-  const entry = root && node(root.value);
-  if (!root || !entry) return;
+  const own = archive.find(path);
+  const top = own && node(own.value);
+  if (!own || !top) return;
+  // Follow info/link to the reactor whose states and frames this one shares.
+  let root = own,
+    entry = top;
+  for (let i = 0; i < 4 && !numbered(entry).length; i++) {
+    const link = str(node(entry.get('info')), 'link');
+    const next = link && archive.find(`Reactor/${link.padStart(7, '0')}.img`);
+    const props = next && node(next.value);
+    if (!next || !props) break;
+    root = next;
+    entry = props;
+  }
   const states: ReactorState[] = [];
   for (const k of numbered(entry)) {
     const s = node(archive.find(`${root.path}/${k}`)?.value);
@@ -51,6 +65,14 @@ export function readReactorKind(archive: WzSource, path: string): ReactorKind | 
     states[Number(k)] = state;
   }
   const actions: ReactorAction[] = [];
+  // A v55 reactor names a script, whose outcome comes when it reaches its last state.
+  const script = top.get('action');
+  if (typeof script === 'string') {
+    const last = states.findIndex((s) => s?.end);
+    const at = last >= 0 ? last : states.length - 1;
+    for (const o of reactorScripts[script] ?? []) actions.push({ ...o, state: at } as ReactorAction);
+    return { path: root.path, states, actions, script };
+  }
   const list = node(archive.find(`${root.path}/action`)?.value);
   for (const k of list ? numbered(list) : []) {
     const a = node(list!.get(k));
@@ -87,9 +109,27 @@ export function readReactorKind(archive: WzSource, path: string): ReactorKind | 
   return { path: root.path, states, actions };
 }
 
-/** The reactors a map places, in layer order. */
+/** The reactors a map places: v55's reactor list, or v40's layer objects. */
 export function readReactors(archive: WzSource, map: Props): ReactorSpawn[] {
   const out: ReactorSpawn[] = [];
+  const listed = node(map.get('reactor'));
+  for (const k of listed ? numbered(listed) : []) {
+    const o = node(listed!.get(k));
+    const id = o && str(o, 'id');
+    if (!o || !id) continue;
+    const kind = readReactorKind(archive, `Reactor/${id.padStart(7, '0')}.img`);
+    const time = num(o, 'reactorTime');
+    if (kind?.states.length)
+      out.push({
+        kind,
+        x: num(o, 'x'),
+        y: num(o, 'y'),
+        flip: num(o, 'f') === 1,
+        layer: 0,
+        name: str(o, 'name') || undefined,
+        delay: time > 0 ? time * 1000 : undefined,
+      });
+  }
   for (let layer = 0; layer < 8; layer++) {
     const objects = node(node(map.get(String(layer)))?.get('obj'));
     for (const k of objects ? numbered(objects) : []) {

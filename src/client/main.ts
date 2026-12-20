@@ -21,6 +21,7 @@ import { emblemSvg, marks, palette, shapes } from './emblem.ts';
 import { Weather } from './weather.ts';
 import { Expander } from './wire.ts';
 import * as keyset from './keys.ts';
+import { isPermit, specialKind, type SpecialKind } from './cashitems.ts';
 import type { Binding, WinKey } from './keys.ts';
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -2657,16 +2658,6 @@ function playerMenu(id: number, x: number, y: number) {
 // ---- Cash items that need more than a click: megaphones, weather, the
 // Teleport Rock and AP reset each open a small window; sacks of mesos and the
 // congratulatory song work at once. ----
-type SpecialKind = 'megaphone' | 'world' | 'weather' | 'rock' | 'reset' | 'instant';
-function specialKind(id: number): SpecialKind | undefined {
-  if (id === 2080000 || id === 2081000) return 'megaphone';
-  if (id === 2082000) return 'world';
-  if (id >= 2090000 && id <= 2090008) return 'weather';
-  if (id === 2170000) return 'rock';
-  if (id === 2180000) return 'reset';
-  if (id === 2150000 || (id >= 2140000 && id <= 2140002)) return 'instant';
-  return undefined;
-}
 let specialItem: { index: number; id: number; kind: SpecialKind } | undefined;
 let rocksView: Extract<Message, { type: 'rocks' }> | undefined;
 /** Use an item: cash items that need a choice open their window first. */
@@ -4172,7 +4163,6 @@ function gameWindow() {
 // puts goods up in bundles at a price, then opens it. Shoppers click the sign to
 // come in, buy and chat. The same window serves both.
 let naming = false;
-const isPermit = (id: number) => id >= 4060000 && id <= 4060004;
 function nameStall() {
   if (crowd?.stall) return;
   naming = true;

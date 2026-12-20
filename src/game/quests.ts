@@ -218,7 +218,7 @@ const commissions: [number, number, string, number, number, number][] = [
   [1407, 1081100, 'Shore patrol', 25, 3230102, 8],
   [1408, 1081101, 'The clattering pier', 30, 4230104, 10],
   [1409, 1081102, 'Tortie watch', 30, 4130101, 12],
-  [1410, 1052015, 'A bat in the wiring', 15, 2300100, 10],
+  [1410, 1052012, 'A bat in the wiring', 15, 2300100, 10],
   [1411, 2010000, 'Orbis patrol', 25, 3230200, 12],
   [1412, 2030002, 'Outpost supply line', 40, 5130104, 15],
   [1413, 2030012, 'The tower keepers', 25, 5200000, 10],

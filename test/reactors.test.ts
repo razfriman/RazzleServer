@@ -114,7 +114,7 @@ test('reactor lists are independent per field and need no archive', async (t) =>
   assert.equal(field.reactors.list.size, 0);
 });
 
-const clientPath = process.env.RAZZLE_WZ ?? 'Data/WZ/Data.wz';
+const clientPath = process.env.RAZZLE_WZ ?? 'Data/WZ';
 const skip = existsSync(clientPath) ? false : 'client archive not installed at ' + clientPath;
 test(
   'the client archive places Dead Mine boxes and Zakum’s altar with their behaviour',
@@ -123,14 +123,15 @@ test(
     const client = ClientAssets.open(clientPath)!;
     try {
       const mine = client.reactors(280010010);
-      assert(mine.length >= 5);
-      const paper = mine.find((r) => r.kind.path.endsWith('stonePaper0'))!;
+      assert.equal(mine.length, 5);
+      // v55 names a script; the paper box shares another reactor's states and frames.
+      const paper = mine.find((r) => r.kind.script === 'boxPaper0')!;
+      assert.equal(paper.kind.path, 'Reactor/2112007.img');
       assert.deepEqual(paper.kind.actions, [{ state: 4, kind: 'item', item: 4001015, count: 1 }]);
       assert.equal(paper.kind.states[0]!.hit, 1);
-      assert.equal(paper.kind.states[4]!.end, true);
-      const linked = client.reactors(280010000).find((r) => r.kind.path.includes('boxMob0'));
-      if (linked) assert.equal(linked.kind.actions[0]!.kind, 'mob');
+      assert.equal(paper.kind.states.length, 5);
       const [boss] = client.reactors(280030000);
+      assert.equal(boss!.name, 'boss');
       assert.equal(boss!.kind.states[0]!.item?.id, 4001017);
       assert.equal(boss!.kind.actions.filter((a) => a.kind === 'mob').length, 9);
       assert.deepEqual(client.reactors(100000000), []);

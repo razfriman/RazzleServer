@@ -28,7 +28,7 @@ test('assets fall into groups a person can redraw as a set', () => {
   });
 });
 
-const clientPath = process.env.RAZZLE_WZ ?? 'Data/WZ/Data.wz';
+const clientPath = process.env.RAZZLE_WZ ?? 'Data/WZ';
 const skip = existsSync(clientPath) ? false : 'client archive not installed at ' + clientPath;
 test('replacements are tracked, switched and served in place of client art', { skip }, async (t) => {
   const folder = mkdtempSync(join(tmpdir(), 'razzle-art-'));

@@ -230,6 +230,12 @@ export class Archive implements WzSource {
   readonly version: number;
   readonly region: Region;
   private readonly key: KeyStream;
+  /**
+   * The key images are read with. Usually the directory's, but some repacked
+   * clients (such as one GMS v55 set) keep plain folder names while encrypting
+   * images with another region's key, so it is found from the first image read.
+   */
+  private imageRegion?: Region;
   readonly root: Directory;
   private readonly cache = new Map<string, Props>();
   private readonly limit: number;
@@ -352,9 +358,26 @@ export class Archive implements WzSource {
     }
     const e = this.entry(path);
     if (!e) return;
-    const c = new Cursor(this.read(e.offset, e.size), 0, this.key);
-    const kind = this.block(c);
-    if (kind !== 'Property') throw new WzError(`Unexpected image type ${kind} in ${path}`);
+    const buf = this.read(e.offset, e.size);
+    const tried = this.imageRegion
+      ? [this.imageRegion, ...(['none', 'gms', 'kms'] as const).filter((r) => r !== this.imageRegion)]
+      : [this.region, ...(['none', 'gms', 'kms'] as const).filter((r) => r !== this.region)];
+    let c: Cursor | undefined;
+    let kind = '';
+    for (const region of tried) {
+      const at = new Cursor(buf, 0, region === this.region ? this.key : keyStream(region));
+      try {
+        kind = this.block(at);
+      } catch {
+        continue;
+      }
+      if (kind === 'Property') {
+        c = at;
+        this.imageRegion = region;
+        break;
+      }
+    }
+    if (!c) throw new WzError(`Unexpected image type ${kind} in ${path}`);
     c.u16();
     const props = this.props(c);
     this.cache.set(path, props);

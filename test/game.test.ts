@@ -23,7 +23,7 @@ function temp(t: TestContext) {
 test('all cached fields load and serialize with their NPCs, monsters and controllers', async (t) => {
   const { add, channel, packets } = await world(t);
   const p = await add('Explorer');
-  assert.equal(data.maps.size, 621);
+  assert.equal(data.maps.size, 1149);
   for (const [id, info] of data.maps) {
     packets.length = 0;
     assert(p.warp(id));
@@ -33,6 +33,20 @@ test('all cached fields load and serialize with their NPCs, monsters and control
   }
   channel.tick(Date.now() + 121000);
   assert.equal(channel.fields.size, 1);
+});
+test('a timed map that returns to itself does not warp its players in a loop', async (t) => {
+  const { add, channel, store } = await world(t);
+  const p = await add('Waiting');
+  // A v55 guild quest map: a 20-second limit whose forced return is itself.
+  const info = data.maps.get(990001101)!;
+  assert.equal(info.ForcedReturnMapId, 990001101);
+  assert(p.warp(990001101));
+  let saves = 0;
+  const save = store.save.bind(store);
+  store.save = (c, s) => (saves++, save(c, s));
+  channel.tick(Date.now() + 60000);
+  assert.equal(p.c.map, 990001101);
+  assert(saves <= 2);
 });
 test('full inventories and invalid equip destinations leave all stacks unchanged', () => {
   const c = character('Bags');
@@ -178,9 +192,10 @@ test('skill points are job-bound and timed buffs expire', async (t) => {
   handle(p, new Writer(In.DistributeSp).i32(2001002));
   handle(p, new Writer(In.SkillUse).i32(2001002).u8(1));
   assert.equal(p.c.sp, 0);
-  assert.equal(p.c.mp, 14);
-  assert.equal(p.buffs.value(512), 4);
-  p.field.tick(Date.now() + 31000);
+  const guard = data.skills.get(2001002)![1]!;
+  assert.equal(p.c.mp, 20 - guard.CostMp!);
+  assert.equal(p.buffs.value(512), guard.ParameterA);
+  p.field.tick(Date.now() + guard.BuffTime! * 1000 + 1000);
   assert.equal(p.buffs.value(512), 0);
 });
 test('player shops charge per bundle, limit stock and remove the stall on sellout', async (t) => {
@@ -193,9 +208,9 @@ test('player shops charge per bundle, limit stock and remove the stall on sellou
   // Stalls need a store permit and a Free Market room.
   handle(a, action(0).u8(4).string('Potions'));
   assert.equal(a.field.stalls.size + +!!a.merchant, 0);
-  a.give(4060000, 1);
-  a.warp(100000111, { x: 100, y: -49 });
-  b.warp(100000111, { x: 160, y: -49 });
+  a.give(5140000, 1);
+  a.warp(910000001, { x: 100, y: -49 });
+  b.warp(910000001, { x: 160, y: -49 });
   a.flush();
   b.flush();
   handle(a, action(0).u8(4).string('Potions'));
@@ -253,16 +268,16 @@ test('cash consumables require an owned item, restrict travel and persist bookma
   p.warp(100000000);
   handle(p, new Writer(In.TeleportRockUse).u8(1));
   p.warp(40000);
-  const rock = (id: number) => handle(p, new Writer(In.UseCashItem).i16(1).i32(2170000).u8(0).i32(id));
+  const rock = (id: number) => handle(p, new Writer(In.UseCashItem).i16(1).i32(5040000).u8(0).i32(id));
   rock(100000000);
   assert.equal(p.c.map, 40000);
-  assert(p.give(2170000, 1));
+  assert(p.give(5040000, 1));
   rock(101000000);
   assert.equal(p.c.map, 40000);
   rock(100000000);
   assert.equal(p.c.map, 100000000);
   assert.deepEqual(store.list(1, 0)[0]!.rocks, [100000000]);
-  assert(!find(p.c, 2, 1));
+  assert(!find(p.c, 5, 1));
 });
 test('disk saves and privilege settings survive shutdown and restart', async (t) => {
   const path = join(temp(t), 'persistent.sqlite');
@@ -298,6 +313,8 @@ test('death blocks potions, revive uses the return map and item use consumes one
   const m = p.field.mobs.values().next().value!;
   p.body.position = m.position;
   p.give(2000000, 2);
+  // Low enough that one hit from the Snail is fatal.
+  p.c.hp = 5;
   handle(
     p,
     new Writer(In.TakeDamage)
@@ -345,7 +362,7 @@ test('two attackers split experience and only the top contributor can immediatel
   assert.equal(m.hp, 2);
   assert.equal(find(a.c, 2, 1)?.quantity, 19);
   handle(b, hit(start(In.AttackMagic, 2001004), 8));
-  assert.equal(b.c.mp, 13);
+  assert.equal(b.c.mp, 20 - data.skills.get(2001004)![1]!.CostMp!);
   assert.equal(a.c.exp, 22);
   assert.equal(b.c.exp, 7);
   const drop = a.field.drops.values().next().value!;

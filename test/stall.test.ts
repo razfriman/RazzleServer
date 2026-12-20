@@ -43,12 +43,12 @@ test(
     await ada.read('notice', (n) => n.text.startsWith('Stalls can only be set up in the Free Market'));
 
     // And a permit.
-    const market = 100000111;
+    const market = 910000001;
     ada.send({ type: 'admin', op: 'warp', id: market });
     await ada.read('field', (f) => f.id === market);
     ada.send({ type: 'stall', op: 'open', text: 'Potions!' });
     await ada.read('notice', (n) => n.text === 'You need a store permit to open a stall.');
-    await give(4060001);
+    await give(5140001);
 
     // Away from the portal she arrived by, she sets up.
     ada.send({ type: 'walk', dir: 1 });
@@ -59,7 +59,7 @@ test(
     let view = (await ada.read('community', (c) => !!c.stall)).stall!;
     assert.deepEqual(
       [view.mine, view.open, view.permit, view.title],
-      [true, false, 4060001, 'Potions!'],
+      [true, false, 5140001, 'Potions!'],
     );
 
     // She puts 30 White Potions up in 3 bundles of 10, and opens.
@@ -88,7 +88,7 @@ test(
     const sign = (
       await bo.read('frame', (f) => f.companions.some((c) => c.kind === 'stall'))
     ).companions.find((c) => c.kind === 'stall')!;
-    assert.deepEqual([sign.name, sign.template, sign.act], ['Potions!', 4060001, '0']);
+    assert.deepEqual([sign.name, sign.template, sign.act], ['Potions!', 5140001, '0']);
 
     // She visits, buys two bundles and says thanks.
     bo.send({ type: 'stall', op: 'visit', id: Math.floor(sign.id / 4) });

@@ -228,7 +228,7 @@ test('climbing grabs a ladder from below, steps off the top and jumps away sidew
 
 // The remaining tests need the original client archive. They are skipped when
 // it is absent so the suite runs without distributing client files.
-const clientPath = process.env.RAZZLE_WZ ?? 'Data/WZ/Data.wz';
+const clientPath = process.env.RAZZLE_WZ ?? 'Data/WZ';
 const skip = existsSync(clientPath) ? false : 'client archive not installed at ' + clientPath;
 
 test('the data cache matches the client archive for maps, life and portals', { skip }, () => {
@@ -258,7 +258,7 @@ test('the data cache matches the client archive for maps, life and portals', { s
       });
       const life = [...((img.get('life') as Props | undefined)?.values() ?? [])] as Props[];
       assert.deepEqual(
-        life.filter((l) => l.get('type') === 'n').map((l) => Number(l.get('id'))),
+        life.filter((l) => l.get('type') === 'n' && !l.get('hide')).map((l) => Number(l.get('id'))),
         info.Npcs.map((n) => n.MapleId),
         `npcs in ${id}`,
       );

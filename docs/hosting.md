@@ -19,7 +19,7 @@ curl -fsSL https://get.docker.com | sh
 git clone https://github.com/razfriman/RazzleServer.git /opt/razzle
 ```
 
-Copy the original client's `Data.wz` into `/opt/razzle/Data/WZ/`. Copy the file itself, not a link to it: from a Mac where it is a link, `scp -L` copies what the link points to.
+Copy the GMS v55 client's `.wz` files into `/opt/razzle/Data/WZ/`. Copy the files themselves, not links to them: `scp -L` copies what a link points to.
 
 ## 2. A Cloudflare Tunnel
 
@@ -88,4 +88,4 @@ A player on a busy map receives about 30 KB a second, so 20 players need about 5
 
 ## The client files
 
-`Data.wz` is Nexon's game client. Serving its art and sound publicly carries the usual private-server risk of a takedown notice, which Cloudflare passes on to the account holder. Keeping the game invite-only keeps it low-key, and the [replacement asset tracker](../README.md#replacement-art-and-sound) is the long-term way to stop needing the client's files.
+The `.wz` files are Nexon's game client. Serving its art and sound publicly carries the usual private-server risk of a takedown notice, which Cloudflare passes on to the account holder. Keeping the game invite-only keeps it low-key, and the [replacement asset tracker](../README.md#replacement-art-and-sound) is the long-term way to stop needing the client's files.
