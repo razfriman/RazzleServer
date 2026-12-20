@@ -4,7 +4,8 @@ import { In, Out } from '../protocol/opcodes.ts';
 import { gainExp } from './character.ts';
 import { near, type Field, type Mob } from './field.ts';
 import { find, remove, quantityChange } from './inventory.ts';
-import { attackLimit, inflict, summons } from './skills.ts';
+import { attackLimit, inflict, summons, venom } from './skills.ts';
+import { Effect } from './buffs.ts';
 import { onKill } from './quests.ts';
 import { rollEquipment } from './equipment.ts';
 import { rollLoot } from './loot.ts';
@@ -136,7 +137,8 @@ export function attack(p: Player, r: Reader, op: number) {
     )
       return p.stats();
   }
-  if (c.mp < (skill?.CostMp ?? 0) || c.hp <= (skill?.CostHp ?? 0)) return p.stats();
+  const infinite = p.buffs.value(Effect.infinity) > 0;
+  if ((!infinite && c.mp < (skill?.CostMp ?? 0)) || c.hp <= (skill?.CostHp ?? 0)) return p.stats();
   const w = new Writer(
     magic
       ? Out.RemotePlayerMagicAttack
@@ -181,7 +183,8 @@ export function attack(p: Player, r: Reader, op: number) {
   }
   r.skip(4);
   p.buffs.cancel(4001003);
-  if (ammo) {
+  // Shadow Claw throws stars of shadow, leaving the real ones in the bag.
+  if (ammo && !p.buffs.value(Effect.shadowClaw)) {
     const cost = skill?.CostBullet ?? 1;
     if (data.items.get(ammo.id)?.IsRechargeable) {
       ammo.quantity -= cost;
@@ -190,13 +193,16 @@ export function attack(p: Player, r: Reader, op: number) {
     p.dirty = true;
   }
   if (skill) {
-    c.mp -= skill.CostMp ?? 0;
+    if (!infinite) c.mp -= skill.CostMp ?? 0;
     c.hp -= skill.CostHp ?? 0;
     p.stats('mp', 'hp');
   }
   field.broadcast(w.zeros(24), p);
   for (const [mob, total] of damage) {
-    if (total) inflict(p, mob, id, skill);
+    if (total) {
+      inflict(p, mob, id, skill);
+      venom(p, mob, kind);
+    }
     damageMob(p, mob, total);
   }
 }
@@ -232,7 +238,18 @@ export function takeDamage(p: Player, r: Reader) {
   )
     return;
   if (p.buffs.value(0x400)) return;
-  const incoming = Math.min(amount, Math.max(10, (m.info.WeaponAttack ?? 100) * 3));
+  // Shadow Shifter: a fourth-job thief sometimes slips the blow entirely.
+  const shifter = p.data.skills.get(p.c.job === 412 ? 4120002 : 4220002)?.[
+    p.c.skills[p.c.job === 412 ? 4120002 : 4220002] ?? 0
+  ];
+  if (shifter?.Probability && p.channel.random() * 100 < shifter.Probability) return;
+  // Achilles: a fourth-job warrior takes a share less.
+  const achilles = [1120004, 1220005, 1320005]
+    .map((id) => p.data.skills.get(id)?.[p.c.skills[id] ?? 0]?.ParameterA)
+    .find(Boolean);
+  const incoming = Math.floor(
+    (Math.min(amount, Math.max(10, (m.info.WeaponAttack ?? 100) * 3)) * (achilles ?? 1000)) / 1000,
+  );
   const absorbed = Math.min(p.c.mp, Math.floor((incoming * p.buffs.value(0x200)) / 100));
   if (absorbed) {
     p.c.mp -= absorbed;

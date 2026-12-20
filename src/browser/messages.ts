@@ -451,7 +451,10 @@ export interface Stats {
     name: string;
     level: number;
     active: boolean;
+    /** The highest level it can reach now: its master level, for fourth-job skills. */
     max: number;
+    /** A fourth-job skill's last level, when mastery books must raise it to get there. */
+    top?: number;
     /** The skills, with levels, this one needs first. */
     req?: { id: number; name: string; level: number }[];
     /** Why a point can't go in yet. */

@@ -3,12 +3,14 @@ import { point, type Skill } from '../game/data.ts';
 import { specialKind, specials } from '../client/cashitems.ts';
 import { tab } from '../game/character.ts';
 import { bodySlots } from '../game/inventory.ts';
+import { summons } from '../game/skills.ts';
+import { Effect } from '../game/buffs.ts';
 import { experience } from '../game/experience.ts';
 import { In, Out } from '../protocol/opcodes.ts';
 import { statBits } from '../protocol/character.ts';
 import { Reader, Writer } from '../protocol/packet.ts';
 import { canLearn } from '../game/jobs.ts';
-import { apRange, hitRoll, rangedWeapon, requirements, weaponBase } from '../game/ability.ts';
+import { apRange, hitRoll, skillCap, rangedWeapon, requirements, weaponBase } from '../game/ability.ts';
 import { journal } from '../game/quests.ts';
 import { Motion, terrain, walls } from './physics.ts';
 import { equipped } from '../game/equipment.ts';
@@ -443,9 +445,11 @@ export class Adventure {
       this.skillIds.length = 0;
       for (const id of data.skills.keys()) if (canLearn(c, id)) this.skillIds.push(id);
     }
+    // A skill a book must teach stays out of the window until it does.
+    const shown = this.skillIds.filter((id) => skillCap(c, data, id) > 0);
     this.send({
       type: 'stats',
-      skills: this.skillIds.map((id) => {
+      skills: shown.map((id) => {
         const levels = data.skills.get(id)!;
         const level = c.skills[id] ?? 0;
         const req = requirements(data, id);
@@ -455,7 +459,8 @@ export class Adventure {
           name: data.names.Skills[id] ?? String(id),
           level,
           active: Math.trunc(id / 1000) % 10 !== 0,
-          max: Object.keys(levels).length,
+          max: skillCap(c, data, id),
+          ...(skillCap(c, data, id) < Object.keys(levels).length && { top: Object.keys(levels).length }),
           ...(req.length && {
             req: req.map(([r, need]) => ({
               id: r,
@@ -1234,13 +1239,14 @@ export class Adventure {
     if (ammo) swing.i16(ammo.slot).u8(0);
     const before = new Map(targets.map((m) => [m, m.hp]));
     for (const mob of targets) {
+      const { buffs } = this.p;
       const main = magic
-        ? c.int * 1.7
+        ? buffs.stat(c.int) * 1.7
         : weaponBase(
             {
-              str: c.str + equipped(this.p, 'Strength'),
-              dex: c.dex + equipped(this.p, 'Dexterity'),
-              luk: c.luk + equipped(this.p, 'Luck'),
+              str: buffs.stat(c.str) + equipped(this.p, 'Strength'),
+              dex: buffs.stat(c.dex) + equipped(this.p, 'Dexterity'),
+              luk: buffs.stat(c.luk) + equipped(this.p, 'Luck'),
             },
             data,
             weapon.id,
@@ -1249,8 +1255,13 @@ export class Adventure {
       const base = (main * (skill?.MagicAttack ?? skill?.Damage ?? 100)) / 100;
       swing.i32(mob.oid).zeros(14);
       const [low, high] = hitRoll;
-      for (let hit = 0; hit < hits; hit++)
-        swing.u32(Math.ceil(base * (low + this.p.channel.random() * (high - low))));
+      // Sharp Eyes: some hits are critical, for its share more damage.
+      const sharp = this.p.buffs.value(Effect.sharpEyes);
+      for (let hit = 0; hit < hits; hit++) {
+        const roll = Math.ceil(base * (low + this.p.channel.random() * (high - low)));
+        const critical = sharp && this.p.channel.random() * 100 < sharp >> 8;
+        swing.u32(critical ? (Math.ceil((roll * (sharp & 255)) / 100) | 0x80000000) >>> 0 : roll);
+      }
     }
     this.packet(
       magic ? In.AttackMagic : ranged ? In.AttackRanged : In.AttackMelee,
@@ -1387,7 +1398,7 @@ export class Adventure {
         const level = c.skills[msg.id];
         if (!level || !canLearn(c, msg.id)) return;
         const skill = p.data.skills.get(msg.id)?.[level];
-        if (skill?.Damage || skill?.MagicAttack) return this.strike(msg.id);
+        if ((skill?.Damage || skill?.MagicAttack) && !summons.has(msg.id)) return this.strike(msg.id);
         const mp = c.mp;
         this.packet(In.SkillUse, new Writer().i32(msg.id).u8(level));
         if (c.mp !== mp) this.send({ type: 'sound', name: `Skill/${msg.id}/Use` });

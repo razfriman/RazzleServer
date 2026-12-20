@@ -3,6 +3,7 @@ import { Writer, type Reader } from '../protocol/packet.ts';
 import { In, Out } from '../protocol/opcodes.ts';
 import { itemData, appearance } from '../protocol/character.ts';
 import { canTrade, find, grant, move, quantityChange, remove } from './inventory.ts';
+import { readBook } from './jobs.ts';
 import { maxMeso, tab } from './character.ts';
 import type { NpcInfo, Offer } from './data.ts';
 import { near, type Drop } from './field.ts';
@@ -74,6 +75,9 @@ export function inventory(p: Player, op: number, r: Reader) {
         p.warp(map);
       } else if (ref.PetFood) {
         if (!p.companions.feed(ref)) return p.stats();
+        p.send(remove(c, item, 1));
+      } else if (ref.Book) {
+        if (!readBook(p, ref.Book)) return p.stats();
         p.send(remove(c, item, 1));
       } else {
         const hp = (ref.CHealth ?? 0) + Math.floor((p.buffs.maxHp * (ref.CHealthPercentage ?? 0)) / 100);

@@ -554,27 +554,37 @@ const jobs: Record<number, string> = {
   100: 'Warrior',
   110: 'Fighter',
   111: 'Crusader',
+  112: 'Hero',
   120: 'Page',
   121: 'White Knight',
+  122: 'Paladin',
   130: 'Spearman',
   131: 'Dragon Knight',
+  132: 'Dark Knight',
   200: 'Magician',
   210: 'Wizard (F/P)',
   211: 'Mage (F/P)',
+  212: 'Arch Mage (F/P)',
   220: 'Wizard (I/L)',
   221: 'Mage (I/L)',
+  222: 'Arch Mage (I/L)',
   230: 'Cleric',
   231: 'Priest',
+  232: 'Bishop',
   300: 'Bowman',
   310: 'Hunter',
   311: 'Ranger',
+  312: 'Bowmaster',
   320: 'Crossbowman',
   321: 'Sniper',
+  322: 'Marksman',
   400: 'Thief',
   410: 'Assassin',
   411: 'Hermit',
+  412: 'Night Lord',
   420: 'Bandit',
   421: 'Chief Bandit',
+  422: 'Shadower',
   500: 'GM',
   900: 'GM',
 };
@@ -1344,7 +1354,15 @@ const skillIcon = (id: number) =>
 let skillBook: number | undefined;
 let skillBookJob = -1;
 const bookTier = (book: number) =>
-  book === 0 ? 'Beginner' : book % 100 === 0 ? '1st' : book % 10 === 0 ? '2nd' : '3rd';
+  book === 0
+    ? 'Beginner'
+    : book % 100 === 0
+      ? '1st'
+      : book % 10 === 0
+        ? '2nd'
+        : book % 10 === 1
+          ? '3rd'
+          : '4th';
 function skillWindow(s: Stats) {
   const w = frame('w-skill', 'Skills');
   // As in the game, one book per job advancement, opening on the current job's.
@@ -1407,7 +1425,11 @@ function skillWindow(s: Stats) {
     text.append(
       node('b', k.name),
       bar,
-      node('small', k.locked ?? `Lv. ${k.level} / ${k.max}${k.active ? '' : ' · passive'}`),
+      node(
+        'small',
+        k.locked ??
+          `Lv. ${k.level} / ${k.max}${k.top ? ` (book to ${k.top})` : ''}${k.active ? '' : ' · passive'}`,
+      ),
     );
     r.append(icon, text);
     attachSkillTip(
@@ -1443,7 +1465,15 @@ function skillWindow(s: Stats) {
     const up = button('', () => send({ type: 'learn', id: k.id }), 'up');
     up.setAttribute('aria-label', 'Raise ' + k.name);
     up.title =
-      k.level >= k.max ? 'Mastered' : k.locked ? k.locked : s.sp ? 'Spend 1 SP' : 'No skill points';
+      k.level >= k.max
+        ? k.top
+          ? 'Needs a mastery book'
+          : 'Mastered'
+        : k.locked
+          ? k.locked
+          : s.sp
+            ? 'Spend 1 SP'
+            : 'No skill points';
     up.disabled = !s.sp || k.level >= k.max || !!k.locked;
     r.append(up);
     list.append(r);
@@ -4924,9 +4954,9 @@ function adminWindow(s: Stats) {
       const r = node('div', '', 'result');
       const pic = node('span', '', 'pic');
       pic.append(picture(skillIcon(k.id)));
-      const lv = number(k.level, 0, k.max, k.name + ' level');
+      const lv = number(k.level, 0, k.top ?? k.max, k.name + ' level');
       lv.onchange = () => admin('skill', { id: k.id, value: Number(lv.value) || 0 });
-      r.append(pic, node('b', k.name), node('small', 'max ' + k.max), lv);
+      r.append(pic, node('b', k.name), node('small', 'max ' + (k.top ?? k.max)), lv);
       list.append(r);
     }
     if (!s.skills.length) list.append(node('p', 'This job has no skills.', 'hint'));

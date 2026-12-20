@@ -26,7 +26,22 @@ const boosters = new Map<number, number[]>([
 ]);
 const statSkills = new Set([
   2001002, 2001003, 4001003, 2301004, 4101004, 4201003, 1101006, 1301006, 1001003,
+  // Fourth job: Enrage and Concentrate.
+  1121010, 3121008,
 ]);
+/** Every fourth-job Maple Warrior: a share more of every ability stat. */
+export const mapleWarriors = new Set([
+  1121000, 1221000, 1321000, 2121000, 2221000, 2321000, 3121000, 3221000, 4121000, 4221000,
+]);
+// Effects of the fourth job's own buffs, kept by the server alone.
+export const Effect = {
+  mapleWarrior: 0x8000000,
+  sharpEyes: 0x20000000,
+  infinity: 0x80000,
+  holyShield: 0x400000,
+  powerStance: 0x1000,
+  shadowClaw: 0x800000,
+} as const;
 export class Buffs {
   private effects = new Map<number, Effect>();
   private player: Player;
@@ -35,6 +50,10 @@ export class Buffs {
   }
   value(bit: number) {
     return this.effects.get(bit)?.value ?? 0;
+  }
+  /** An ability stat with Maple Warrior's share added. */
+  stat(base: number) {
+    return Math.floor((base * (100 + this.value(Effect.mapleWarrior))) / 100);
   }
   get maxHp() {
     return Math.min(30000, Math.floor((this.player.c.maxHp * (100 + this.value(0x2000))) / 100));
@@ -105,7 +124,26 @@ export class Buffs {
         this.apply(id, duration, { 0x800: s.ParameterA })
       );
     }
+    if (mapleWarriors.has(id)) return this.apply(id, duration, { [Effect.mapleWarrior]: s.ParameterA });
     switch (id) {
+      case 3121002:
+      case 3221002:
+        // Critical chance and the critical hit's damage percentage.
+        return this.apply(id, duration, {
+          [Effect.sharpEyes]: ((s.ParameterA ?? 0) << 8) | (s.ParameterB ?? 0),
+        });
+      case 2121004:
+      case 2221004:
+      case 2321004:
+        return this.apply(id, duration, { [Effect.infinity]: 1 });
+      case 2321005:
+        return this.apply(id, duration, { [Effect.holyShield]: 1 });
+      case 1121002:
+      case 1221002:
+      case 1321002:
+        return this.apply(id, duration, { [Effect.powerStance]: s.Probability ?? 1 });
+      case 4121006:
+        return this.apply(id, duration, { [Effect.shadowClaw]: 1 });
       case 1301007:
         return this.apply(id, duration, { 0x2000: s.ParameterA, 0x4000: s.ParameterB });
       case 2301003:

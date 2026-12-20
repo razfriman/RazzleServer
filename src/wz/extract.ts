@@ -385,6 +385,18 @@ function item(id: number, node: Props): Json {
     out.Weather = weather;
     out.WeatherFloat = num(info, 'floatType') || undefined;
   }
+  // Skill and mastery books: the skills they serve, the master level they
+  // grant, the level the skill must have reached, and the chance they work.
+  if (kind === 228 || kind === 229) {
+    const skills = [...props(info.get('skill')).values()].map(Number).filter(Boolean);
+    if (skills.length)
+      out.Book = {
+        Skills: skills,
+        Master: num(info, 'masterLevel') ?? 0,
+        Required: num(info, 'reqSkillLevel') ?? 0,
+        Success: num(info, 'success') ?? 100,
+      };
+  }
   // Pet food: how much it fills, and which pets eat it.
   if (kind === 212) {
     out.PetFood = num(spec, 'inc');
@@ -510,6 +522,22 @@ function skillRequirements(a: WzSource) {
   }
   return out;
 }
+/**
+ * Fourth-job skills that start capped: a master level the job begins with, or
+ * 0 for ones a skill book must teach first. Others go to their last level.
+ */
+function skillMasters(a: WzSource) {
+  const out: Record<number, number> = {};
+  for (const image of a.list('Skill')?.images ?? []) {
+    if (!/^\d+\.img$/.test(image)) continue;
+    for (const [k, v] of props(a.image('Skill/' + image)?.get('skill'))) {
+      const s = props(v);
+      if (flag(s, 'invisible')) out[Number(k)] = 0;
+      else if (num(s, 'masterLevel')) out[Number(k)] = num(s, 'masterLevel')!;
+    }
+  }
+  return out;
+}
 function skills(a: WzSource) {
   const out: Record<number, Json> = {};
   for (const image of a.list('Skill')?.images ?? []) {
@@ -629,7 +657,7 @@ export function extract(a: WzSource, baseFolder?: string): Extracted {
     Mobs: { Data: mobs },
     Items: { Data: items(a) },
     Npcs: { Data: npcs(a, base('Npcs')) },
-    Skills: { Data: skills(a), Requirements: skillRequirements(a) },
+    Skills: { Data: skills(a), Requirements: skillRequirements(a), Masters: skillMasters(a) },
     MobSkills: { Data: mobSkills(a) },
     Strings: strings(a),
     Looks: { Data: looks(a) },

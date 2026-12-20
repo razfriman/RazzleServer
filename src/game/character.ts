@@ -49,6 +49,8 @@ export interface Character {
   rocks: number[];
   items: Item[];
   skills: Record<number, number>;
+  /** Master levels books have raised fourth-job skills to. */
+  masters?: Record<number, number>;
   flags: Record<string, number>;
   quests: Record<number, number>;
   completed: Record<number, number>;

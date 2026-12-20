@@ -281,6 +281,8 @@ export class AdminTools {
     const { c } = this.p;
     if (level) c.skills[id] = level;
     else delete c.skills[id];
+    // An administrator's skill needs no mastery book.
+    if (this.p.data.skillMasters.has(id)) (c.masters ??= {})[id] = Math.max(c.masters[id] ?? 0, level);
     this.p.dirty = true;
     this.p.send(
       new Writer(Out.SkillsAddPoint).u8(1).i16(1).i32(id).i32(level).i32(max).i64(permanent).u8(4),

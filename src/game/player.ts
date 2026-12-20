@@ -353,6 +353,7 @@ export class Player {
       give: (id, n) => this.give(id, n),
       warp: (map) => this.warp(map),
       advance: (job) => advance(this, job),
+      done: (quest) => c.completed[quest] !== undefined,
     };
     const own =
       scripts.get(ctx.npc) ??

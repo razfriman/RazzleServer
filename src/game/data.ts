@@ -114,6 +114,8 @@ export type ItemInfo = Partial<Record<(typeof bonuses)[number], number>> & {
   /** For weather items, the art under Map/MapHelper.img/weather and how it drifts. */
   /** Pets: fullness lost a minute while out. */
   PetHunger?: number;
+  /** Skill and mastery books: the skills served, master level granted, level needed and % chance. */
+  Book?: { Skills: number[]; Master: number; Required: number; Success: number };
   /** Pet hats: the pets they fit. */
   PetsWorn?: number[];
   /** Pet skill pieces, such as the Meso Magnet: what they let the pet do. */
@@ -241,6 +243,11 @@ export function loadData(folder: string) {
     mobs: table<MobInfo>('Mobs'),
     mobSkills: table<Record<number, MobSkill>>('MobSkills'),
     skills: table<Record<number, Skill>>('Skills'),
+    skillMasters: new Map(
+      Object.entries(read<{ Masters?: Record<string, number> }>('Skills').Masters ?? {}).map(
+        ([k, v]) => [Number(k), v],
+      ),
+    ),
     skillReqs: new Map(
       Object.entries(
         read<{ Requirements?: Record<string, Record<number, number>> }>('Skills').Requirements ?? {},

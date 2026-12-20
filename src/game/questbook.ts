@@ -191,6 +191,8 @@ function rewards(p: Player, act: QuestAct) {
 /** Teach a skill at a level, and show it in the skill window at once. */
 export function teach(p: Player, id: number, level: number, master = 0) {
   p.c.skills[id] = level;
+  if (master || p.data.skillMasters.has(id))
+    (p.c.masters ??= {})[id] = Math.max(p.c.masters[id] ?? 0, master, level);
   const top = Object.keys(p.data.skills.get(id) ?? {}).length;
   p.send(
     new Writer(Out.SkillsAddPoint)
@@ -294,7 +296,13 @@ export function questKill(p: Player, mob: number) {
   }
 }
 /** Whether a quest under way still wants this item, so quest-only drops can fall for the player. */
-export function wantsItem(p: Player, quest: number, item: number) {
+export function wantsItem(p: Player, quest: number, item: number): boolean {
+  // Manon's Heroic Pentagon and Griffey's Heroic Star are listed for the
+  // warriors' "Hero's Quality" only; every family's fourth-job trial needs them.
+  if (quest === 6904) return [6904, 6914, 6924, 6934].some((q) => wanted(p, q, item));
+  return wanted(p, quest, item);
+}
+function wanted(p: Player, quest: number, item: number) {
   const q = p.data.quests.get(quest);
   if (!q || p.c.quests[quest] === undefined) return false;
   const need = q.check[1].items?.find(([id]) => id === item)?.[1];

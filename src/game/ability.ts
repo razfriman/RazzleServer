@@ -92,6 +92,17 @@ export function apRange(c: Character, data: Data | undefined, key: 'maxHp' | 'ma
 export function requirements(data: Data, id: number): [number, number][] {
   return Object.entries(data.skillReqs.get(id) ?? {}).map(([k, v]) => [Number(k), v]);
 }
+/**
+ * The highest level a character may raise a skill to. Most go to their last
+ * level; fourth-job skills stop at their master level, which starts at the
+ * client's (or 0 for ones a skill book teaches) and books raise.
+ */
+export function skillCap(c: Character, data: Data, id: number) {
+  const top = Object.keys(data.skills.get(id) ?? {}).length;
+  const start = data.skillMasters.get(id);
+  if (start === undefined) return top;
+  return Math.min(top, Math.max(start, c.masters?.[id] ?? 0, c.skills[id] ?? 0));
+}
 /** Why a skill can't take another point, or nothing when it can. */
 export function skillRefusal(c: Character, data: Data, id: number, known: (id: number) => boolean) {
   const levels = data.skills.get(id);
@@ -100,6 +111,9 @@ export function skillRefusal(c: Character, data: Data, id: number, known: (id: n
   // Beginner skills take only the SP earned as a beginner.
   if (id < 10000 && c.job) return 'Beginner skills can only be raised before your first job.';
   if (!levels[level + 1]) return 'That skill is already mastered.';
+  const cap = skillCap(c, data, id);
+  if (!cap) return 'Learn that skill from a skill book first.';
+  if (level >= cap) return `Read a mastery book to raise it past level ${cap}.`;
   for (const [req, need] of requirements(data, id))
     if ((c.skills[req] ?? 0) < need)
       return `Raise ${data.names.Skills[req] ?? 'skill ' + req} to level ${need} first.`;

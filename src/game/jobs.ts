@@ -3,6 +3,9 @@ import type { Player } from './player.ts';
 import { grant, remove } from './inventory.ts';
 import { Writer } from '../protocol/packet.ts';
 import { Out } from '../protocol/opcodes.ts';
+import type { ItemInfo } from './data.ts';
+import { permanent } from '../protocol/character.ts';
+import { skillCap } from './ability.ts';
 
 interface Job {
   id: number;
@@ -38,10 +41,26 @@ const paths: [number, string, string][] = [
   [410, 'Assassin', 'Hermit'],
   [420, 'Bandit', 'Chief Bandit'],
 ];
+// The fourth job, from Leafre's instructors at level 120.
+const fourth: Record<number, string> = {
+  110: 'Hero',
+  120: 'Paladin',
+  130: 'Dark Knight',
+  210: 'Arch Mage (F/P)',
+  220: 'Arch Mage (I/L)',
+  230: 'Bishop',
+  310: 'Bowmaster',
+  320: 'Marksman',
+  410: 'Night Lord',
+  420: 'Shadower',
+};
 for (const [id, name, next] of paths) {
   add(id, name, Math.floor(id / 100) * 100, 30);
   add(id + 1, next, id, 70);
+  add(id + 2, fourth[id]!, id + 1, 120);
 }
+/** The quest that ends each family's fourth-job trials, "Hero's Quality". */
+export const heroQuest: Record<number, number> = { 1: 6904, 2: 6914, 3: 6924, 4: 6934 };
 /** Every job with its name, for admin tools: beginner, the advancements and GM. */
 export function jobList(): { id: number; name: string; level: number }[] {
   return [
@@ -69,7 +88,15 @@ export function advance(p: Player, id: number) {
   if (!job || job.parent !== c.job || c.level < job.level) return false;
   if (
     p.config.RequireJobTrials &&
-    job.level >= 30 &&
+    job.level === 120 &&
+    c.completed[heroQuest[Math.floor(id / 100)]!] === undefined
+  ) {
+    p.notice("Finish your instructor's trials in Leafre first.");
+    return false;
+  }
+  if (
+    p.config.RequireJobTrials &&
+    (job.level === 30 || job.level === 70) &&
     !c.flags[job.level === 30 ? 'secondTrial' : 'thirdTrial']
   ) {
     p.notice('Pass the advancement trial with the specialist instructor first.');
@@ -103,5 +130,42 @@ export function advance(p: Player, id: number) {
   for (const w of packets) p.send(w);
   p.send(new Writer(Out.Effect).u8(8));
   p.field.broadcast(new Writer(Out.RemotePlayerEffect).i32(c.id).u8(8), p);
+  return true;
+}
+
+/**
+ * Read a skill or mastery book: it serves one skill of the reader's job,
+ * which must already be at the level the book asks. It works by its chance
+ * and is used up either way, raising the skill's master level (a skill book
+ * also brings a hidden skill into the skill window). False when it can't be
+ * read, and is kept.
+ */
+export function readBook(p: Player, book: NonNullable<ItemInfo['Book']>) {
+  const { c, data } = p;
+  const id = book.Skills.find((s) => data.skills.has(s) && canLearn(c, s));
+  const name = id && (data.names.Skills[id] ?? 'that skill');
+  if (!id) {
+    p.notice('This book is written for another job.');
+    return false;
+  }
+  if ((c.skills[id] ?? 0) < book.Required) {
+    p.notice(`Raise ${name} to level ${book.Required} before reading this book.`);
+    return false;
+  }
+  if (skillCap(c, data, id) >= book.Master) {
+    p.notice(`You already know more of ${name} than this book teaches.`);
+    return false;
+  }
+  if (p.channel.random() * 100 >= book.Success) {
+    p.notice(`The book crumbles as you read it. ${name} is unchanged.`);
+    return true;
+  }
+  (c.masters ??= {})[id] = book.Master;
+  const level = c.skills[id] ?? 0;
+  p.send(
+    new Writer(Out.SkillsAddPoint).u8(1).i16(1).i32(id).i32(level).i32(book.Master).i64(permanent).u8(4),
+  );
+  p.notice(`You can now raise ${name} to level ${book.Master}.`);
+  p.dirty = true;
   return true;
 }

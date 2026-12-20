@@ -16,6 +16,8 @@ export interface Context {
   gainMeso(amount: number): boolean;
   warp(map: number): boolean;
   advance(job: number): boolean;
+  /** Whether a quest is finished. */
+  done(quest: number): boolean;
 }
 type Prompt =
   | { type: 0; text: string; next: boolean }

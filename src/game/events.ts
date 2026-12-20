@@ -36,6 +36,8 @@ export function tickMonster(f: Field, m: Mob, now: number) {
   } else
     for (const q of f.players.values()) {
       if (!q.c.hp || !near(m.position, q.body.position, 500)) continue;
+      // A Bishop's Holy Shield keeps every ailment off.
+      if (q.buffs.active(2321005)) continue;
       if (id === 120) q.silencedUntil = until;
       else if (id === 121) q.blindUntil = until;
       else if (id === 125) q.poisonUntil = until;

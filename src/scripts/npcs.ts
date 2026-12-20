@@ -1,4 +1,4 @@
-import { promotions } from '../game/jobs.ts';
+import { heroQuest, promotions } from '../game/jobs.ts';
 import { choose, confirm, say, type Script } from './dialogue.ts';
 
 const travel: Script = function* (ctx) {
@@ -80,6 +80,39 @@ function instructor(family: number): Script {
     }
   };
 }
+/**
+ * Leafre's fourth-job instructors: once their trials end with "Hero's
+ * Quality", a level 120 third-job adventurer of their family advances.
+ */
+function master(family: number): Script {
+  return function* (ctx) {
+    const [job] = promotions(ctx.job, family);
+    if (Math.floor(ctx.job / 100) * 100 !== family || ctx.job % 10 === 2) {
+      yield say(
+        ctx.job % 10 === 2
+          ? 'You carry the strength of a true hero now. Keep training.'
+          : 'I teach only those of my own path.',
+      );
+      return;
+    }
+    if (!job || ctx.level < 120) {
+      yield say('Come back when you are level 120 and have made your third job advancement.');
+      return;
+    }
+    if (!ctx.done(heroQuest[family / 100]!)) {
+      yield say(
+        'You have not passed my trials yet. Bring a letter from your third job instructor, then prove your quality.',
+      );
+      return;
+    }
+    if (!(yield confirm(`You have shown a hero's quality. Will you become a ${job.name}?`))) return;
+    if (ctx.advance(job.id))
+      yield say(
+        'Your fourth job begins. Some of its skills need skill books and mastery books before you can master them.',
+      );
+    else yield say('Make room in your inventory and try again.');
+  };
+}
 export const scripts = new Map<string | number, Script>([
   ['levelUP', guide],
   [
@@ -88,6 +121,10 @@ export const scripts = new Map<string | number, Script>([
       yield say('Welcome to RazzleServer! Talk to the guide to travel.');
     },
   ],
+  ['warrior4', master(100)],
+  ['magician4', master(200)],
+  ['archer4', master(300)],
+  ['thief4', master(400)],
   ['fighter', instructor(100)],
   ['magician', instructor(200)],
   ['bowman', instructor(300)],
