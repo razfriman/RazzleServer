@@ -104,14 +104,33 @@ export class Minimap {
     c.beginPath();
     c.rect(pad * this.dpr, pad * this.dpr, (w - pad * 2) * this.dpr, (h - pad * 2) * this.dpr);
     c.clip();
-    // In field units, with the camera on the field's centre and the whole field in view.
-    c.setTransform(k, 0, 0, k, pad * this.dpr, pad * this.dpr);
     const fw = w / scale - (pad * 2) / scale,
       fh = h / scale - (pad * 2) / scale;
+    // Backgrounds belong to the screen, not the field: most barely move with
+    // the camera, so a sky drawn once for the whole field would cover a patch
+    // of it. Paint one game screen, shaped a little like the field, with the
+    // camera on the field's centre, and stretch it over the whole field.
+    const aspect = fw / fh;
+    const vw = Math.min(1600, Math.max(800, 600 * aspect)),
+      vh = Math.min(1600, Math.max(600, vw / aspect));
+    const stretch = Math.max(fw / vw, fh / vh),
+      ks = k * stretch;
+    const cx = x + fw / 2,
+      cy = y + fh / 2;
+    c.setTransform(
+      ks,
+      0,
+      0,
+      ks,
+      pad * this.dpr + k * (cx - x) - (ks * vw) / 2,
+      pad * this.dpr + k * (cy - y) - (ks * vh) / 2,
+    );
     // Tiles overlap by a device pixel or two, or their seams show as a grid this small.
-    const seam = 1.5 / k;
-    art.backs(c, s, false, 0, fw, fh, x + fw / 2, y + fh / 2, -x, -y, seam);
+    art.backs(c, s, false, 0, vw, vh, cx, cy, vw / 2 - cx, vh / 2 - cy, 1.5 / ks);
     let missing = s.backs.filter((b) => !b.front && b.frames[0] && !art.image(b.frames[0].src)).length;
+    // The field itself, in field units.
+    const seam = 1.5 / k;
+    c.setTransform(k, 0, 0, k, pad * this.dpr, pad * this.dpr);
     c.translate(-x, -y);
     for (const layer of s.layers)
       for (const p of layer) if (!art.animate(c, p.frames, 0, p.x, p.y, p.flip, 1, seam)) missing++;

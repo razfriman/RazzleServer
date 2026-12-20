@@ -180,7 +180,19 @@ export function backs(
     for (let i = 0; i < nx; i++)
       for (let j = 0; j < ny; j++)
         animate(c, b.frames, t, x + i * cw, y + j * ch, b.flip, b.alpha / 255, seam);
-    // Mirror a static backdrop as wide as the original screen across both edges.
+    // A static backdrop made for the original 800-pixel screen leaves bare
+    // edges on a wider one: mirror it outwards, copy by copy, until it covers.
+    if (b.type === 0 && first.w >= 780) {
+      const left = x + (b.flip ? -first.x - first.w : first.x);
+      for (let i = 1; left - (i - 1) * first.w > 0 || left + i * first.w < w; i++)
+        for (const start of [left - i * first.w, left + i * first.w]) {
+          if (start + first.w < 0 || start > w) continue;
+          // Odd copies are mirrored so each meets its neighbour edge to edge.
+          const flip = i % 2 === 1 ? !b.flip : b.flip;
+          const origin = flip ? start + first.x + first.w : start - first.x;
+          animate(c, b.frames, t, origin, y, flip, b.alpha / 255, seam);
+        }
+    }
   }
 }
 /** Draw an animation frame, blending its a0 to a1 alpha ramp. */
