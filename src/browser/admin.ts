@@ -12,6 +12,8 @@ import { bagSize } from '../game/character.ts';
 import { find } from '../game/inventory.ts';
 import { bestAmmo, bestGear, bodySlot, perfect } from '../game/gear.ts';
 import { PartyQuest } from '../game/partyquest.ts';
+import { setQuestState } from '../game/questbook.ts';
+import { randomBytes } from 'node:crypto';
 import type { AdminFlags, Command, Event } from './messages.ts';
 
 type AdminCommand = Extract<Command, { type: 'admin' }>;
@@ -61,6 +63,17 @@ export class AdminTools {
         const id = msg.id ?? 0,
           count = Math.max(1, Math.min(1000, value || 1));
         if (!data.items.has(id)) return this.notice('No such item.');
+        // Cash Shop items come one at a time, each with its own serial, as from the locker.
+        if (data.items.get(id)?.IsCash) {
+          let made = 0;
+          for (let i = 0; i < Math.min(count, 10); i++) {
+            const serial = (randomBytes(8).readBigUInt64LE() >> 1n).toString();
+            if (p.give(id, 1, { id, slot: 0, quantity: 0, serial })) made++;
+          }
+          return this.notice(
+            made ? `Gave ${made} × ${data.names.Items[id] ?? id}.` : 'No room in that inventory tab.',
+          );
+        }
         return this.notice(
           p.give(id, count)
             ? `Gave ${count} × ${data.names.Items[id] ?? id}.`
@@ -80,6 +93,15 @@ export class AdminTools {
         if (msg.x === undefined || msg.y === undefined) return this.notice('Give a point: x and y.');
         p.warp(p.c.map, { x: msg.x, y: msg.y }, false, p.field);
         return;
+      case 'quest': {
+        // 0 not started, 1 under way, 2 done.
+        const q = data.quests.get(msg.id ?? -1);
+        if (!q) return this.notice('No such quest.');
+        const state = Math.max(0, Math.min(2, value));
+        setQuestState(p, q.id, state);
+        p.dirty = true;
+        return this.notice(`${q.name}: ${['not started', 'under way', 'done'][state]}.`);
+      }
       case 'job': {
         const job = jobList().find((j) => j.id === msg.id);
         if (!job) return this.notice('No such job.');
@@ -229,7 +251,9 @@ export class AdminTools {
             ? data.names.Maps[id]
             : msg.op === 'skill'
               ? data.names.Skills[id]
-              : undefined;
+              : msg.op === 'quest'
+                ? data.quests.get(id)?.name
+                : undefined;
     const detail =
       msg.op === 'flag'
         ? `${msg.key} ${msg.on ? 'on' : 'off'}`

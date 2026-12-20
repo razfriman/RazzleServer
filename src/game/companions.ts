@@ -143,6 +143,12 @@ export class Companions {
     }
     p.stats();
   }
+  /** Draw the pet out walking again, as after it changes into another kind. */
+  redrawPet() {
+    if (!this.pet) return;
+    this.p.field.broadcast(new Writer(Out.PetEnter).i32(this.p.c.id).bool(false).zeros(16));
+    this.showPet();
+  }
   private removePet() {
     this.pet = undefined;
     this.p.field.broadcast(new Writer(Out.PetEnter).i32(this.p.c.id).bool(false).zeros(16));

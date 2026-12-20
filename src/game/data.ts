@@ -1,3 +1,4 @@
+import { translateQuests } from './questwords.ts';
 import type { QuestData } from './questdata.ts';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -244,9 +245,11 @@ export function loadData(folder: string) {
     forbidden: new Set(creation.ForbiddenNames.map((x) => x.toLowerCase())),
     names,
     /** The client's quests, from Quest.wz; none for a client without them. */
-    quests: new Map(
-      Object.entries(optional<{ Data: Record<string, QuestData> }>('Quests')?.Data ?? {}).map(
-        ([k, v]) => [Number(k), v],
+    quests: translateQuests(
+      new Map(
+        Object.entries(optional<{ Data: Record<string, QuestData> }>('Quests')?.Data ?? {}).map(
+          ([k, v]) => [Number(k), v],
+        ),
       ),
     ),
   };

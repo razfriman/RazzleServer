@@ -80,6 +80,8 @@ Screenshots of headless clients started by the server show the whole page. For o
 | `{"chat": "!map 100000000"}`               | Says something, so commands work                                         |
 | `{"admin": {"op": "spawn", "id": 100100}}` | An admin window operation                                                |
 | `{"admin": {"op": "teleport", "x": -629, "y": -1750}}` | Moves the character to a point on its map, such as onto a rope |
+| `{"admin": {"op": "quest", "id": 1027, "value": 2}}` | Sets a quest's state: 0 not started, 1 under way, 2 done |
+| `{"admin": {"op": "item", "id": 5380000, "value": 2}}` | Gives items; Cash Shop items come one at a time, as from the locker |
 | `{"send": {...}}`                          | Any raw game command                                                     |
 | `{"key": "KeyX", "ms": 80}`                | Presses and releases a key (`ArrowLeft`, `KeyZ`, `Space`, `Digit1` and so on) |
 | `{"keys": ["ArrowUp", "Space"]}`           | Holds several keys together                                              |

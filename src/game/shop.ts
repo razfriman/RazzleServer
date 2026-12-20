@@ -25,6 +25,10 @@ export const catalog = new Map<number, { item: number; cost: number; days?: numb
   [7, { item: 5000002, cost: 100, days: 90 }],
   [8, { item: 5140000, cost: 200 }],
   [9, { item: 5072000, cost: 15 }],
+  // Garnox's dragon evolutions and Bartos's lesson ask for these.
+  [10, { item: 5000029, cost: 150, days: 90 }],
+  [11, { item: 5380000, cost: 40 }],
+  [12, { item: 5460000, cost: 10 }],
 ]);
 const packet = (code: number) => new Writer(Out.CashShopOperation).u8(code);
 const failure = (code: number) => [packet(33).u8(code).i32(0)];

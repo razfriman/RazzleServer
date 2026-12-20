@@ -75,6 +75,13 @@ export function grant(
     return itemData(operation(0, item), item, data);
   });
 }
+/** Turn an item into another of the same kind in place, as a pet that evolves; it keeps its slot and record. */
+export function transform(data: Data, item: Item, id: number) {
+  if (tab(id) !== tab(item.id)) throw Error('An item can only become one of its own tab');
+  const gone = operation(3, item);
+  item.id = id;
+  return [gone, itemData(operation(0, item), item, data)];
+}
 export function remove(c: Character, item: Item, quantity: number) {
   if (quantity <= 0 || quantity > item.quantity || !c.items.includes(item))
     throw Error('Invalid inventory removal');

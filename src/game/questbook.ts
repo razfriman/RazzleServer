@@ -4,12 +4,13 @@
 // was done, and c.questKills the monsters defeated for it.
 import { choose, confirm, say, type Script } from '../scripts/dialogue.ts';
 import type { Player } from './player.ts';
-import { maxMeso, tab, type Character } from './character.ts';
+import { maxMeso, tab, type Character, type Item } from './character.ts';
 import { grant, remove } from './inventory.ts';
 import { award } from './combat.ts';
 import { Writer } from '../protocol/packet.ts';
 import { Out } from '../protocol/opcodes.ts';
 import type { QuestAct, QuestCheck, QuestData, QuestPrize } from './questdata.ts';
+import { permanent } from '../protocol/character.ts';
 
 /** 0 not started, 1 under way, 2 done. */
 export function questState(c: Character, id: number) {
@@ -57,16 +58,34 @@ export function unmet(p: Player, q: QuestData, phase: 0 | 1): Missing | undefine
     if (n > 0 ? have < n : have > 0) return 'item';
   }
   if (phase === 1) for (const [mob, n] of check.mobs ?? []) if (kills(c, q.id, mob) < n) return 'mob';
-  if (check.pets?.length && !check.pets.some((id) => held(c, id) > 0)) return 'pet';
+  if (check.pets?.length && !questPet(p, check.pets, check.tameness)) return 'pet';
   for (const [id, learned] of check.skills ?? []) if (!!c.skills[id] !== learned) return 'skill';
   return undefined;
 }
+
+/**
+ * The pet a quest asks for: the one out walking if it qualifies, else one in the
+ * bag, close enough to the player when the quest asks that too.
+ */
+export function questPet(p: Player, ids: readonly number[], tameness = 0) {
+  const fits = (i: Item) => ids.includes(i.id) && !!i.pet && i.pet.closeness >= tameness && i.slot > 0;
+  const out = p.c.items.find((i) => i.serial && i.serial === p.companions.petSerial);
+  return out && fits(out) ? out : p.c.items.find(fits);
+}
+
+/** Quests v55 lists but cannot be played: the place they lead to is not in its client. */
+const missingContent = new Map<number, string>([[2127, 'Nihal Desert']]);
 
 export const startNpc = (q: QuestData) => q.check[0].npc;
 export const endNpc = (q: QuestData) => q.check[1].npc ?? q.check[0].npc;
 /** Quests with an NPC the client gives them to; the rest start by themselves or by script. */
 let index:
-  | { starts: Map<number, QuestData[]>; ends: Map<number, QuestData[]>; kills: Map<number, QuestData[]> }
+  | {
+      starts: Map<number, QuestData[]>;
+      ends: Map<number, QuestData[]>;
+      kills: Map<number, QuestData[]>;
+      closed: Set<number>;
+    }
   | undefined;
 let indexed: Map<number, QuestData> | undefined;
 function lookup(p: Player) {
@@ -86,7 +105,16 @@ function lookup(p: Player) {
       add(ends, endNpc(q), q);
       for (const [mob] of q.check[1].mobs ?? []) add(killers, mob, q);
     }
-    index = { starts, ends, kills: killers };
+    // A quest whose finishing NPC stands on no map can never be handed in, so it
+    // is never offered; nor is one that leads where v55's client has no maps.
+    const placed = new Set<number>();
+    for (const m of p.data.maps.values()) for (const n of m.Npcs ?? []) placed.add(n.MapleId);
+    const closed = new Set(missingContent.keys());
+    for (const q of all.values()) {
+      const end = endNpc(q);
+      if (end !== undefined && !placed.has(end) && !q.check[1].fieldEnter?.length) closed.add(q.id);
+    }
+    index = { starts, ends, kills: killers, closed };
     indexed = all;
   }
   return index;
@@ -99,7 +127,11 @@ function lookup(p: Player) {
 export const questScripts = new Map<string, (p: Player, q: QuestData) => Script>();
 /** Whether a quest can begin now, from its NPC. Scripted starts need their script written. */
 export const canStart = (p: Player, q: QuestData) =>
-  (!q.check[0].script || questScripts.has(q.check[0].script)) && !unmet(p, q, 0);
+  (!q.check[0].script || questScripts.has(q.check[0].script)) &&
+  !lookup(p).closed.has(q.id) &&
+  !unmet(p, q, 0);
+/** Whether a quest is one v55 lists but that cannot be finished in this game. */
+export const unplayable = (p: Player, id: number) => lookup(p).closed.has(id);
 export const canFinish = (p: Player, q: QuestData) => !unmet(p, q, 1);
 
 /** Apply a start's or finish's items in a copy of the character; undefined when the bag is full. */
@@ -149,11 +181,27 @@ function rewards(p: Player, act: QuestAct) {
   }
   for (const s of act.skills ?? [])
     if (!s.jobs.length || s.jobs.includes(c.job)) {
-      if ((c.skills[s.id] ?? 0) < s.level) c.skills[s.id] = s.level;
+      if ((c.skills[s.id] ?? 0) < s.level) teach(p, s.id, s.level, s.master);
     }
   for (const [id, state] of act.quests ?? []) setState(p, id, state);
   if (act.exp) award(p, Math.round(act.exp * p.channel.world.ExperienceRate));
   if (act.message) p.notice(act.message);
+  p.dirty = true;
+}
+/** Teach a skill at a level, and show it in the skill window at once. */
+export function teach(p: Player, id: number, level: number, master = 0) {
+  p.c.skills[id] = level;
+  const top = Object.keys(p.data.skills.get(id) ?? {}).length;
+  p.send(
+    new Writer(Out.SkillsAddPoint)
+      .u8(1)
+      .i16(1)
+      .i32(id)
+      .i32(level)
+      .i32(master || top)
+      .i64(permanent)
+      .u8(4),
+  );
   p.dirty = true;
 }
 /** Tell the player's client a quest's record changed, which also refreshes the journal. */
@@ -180,9 +228,13 @@ function setState(p: Player, id: number, state: number) {
   if (state !== 1 && c.questKills) delete c.questKills[id];
   progress(p, id);
 }
+/** Set a quest's state outright: 0 not started, 1 under way, 2 done. */
+export const setQuestState = (p: Player, id: number, state: number) => setState(p, id, state);
+/** Forget a quest altogether, so it can be taken again. */
+export const resetQuest = (p: Player, id: number) => setState(p, id, 0);
 /** Whether a quest's finish would fit the bag, without changing anything. */
-export function fits(p: Player, q: QuestData, choice?: number) {
-  return !!exchange(p, structuredClone(p.c), q.act[1], choice);
+export function fits(p: Player, q: QuestData, choice?: number, act: QuestAct = q.act[1]) {
+  return !!exchange(p, structuredClone(p.c), act, choice);
 }
 
 /** Begin a quest: its start's items and rewards, then it is under way. False when the bag is full. */
@@ -198,10 +250,18 @@ export function startQuest(p: Player, q: QuestData) {
   p.notice(`New quest: ${q.name}.`);
   return true;
 }
-/** Finish a quest: take what it asked for, hand out its prizes, and start the next. */
-export function finishQuest(p: Player, q: QuestData, choice?: number, followOn = true) {
+/**
+ * Finish a quest: take what it asked for, hand out its prizes, and start the
+ * next. A quest script may pass the finish it works out in place of the data's.
+ */
+export function finishQuest(
+  p: Player,
+  q: QuestData,
+  choice?: number,
+  followOn = true,
+  act: QuestAct = q.act[1],
+) {
   if (!canFinish(p, q)) return false;
-  const act = q.act[1];
   const c = structuredClone(p.c);
   const changes = exchange(p, c, act, choice);
   if (!changes || (act.meso && p.c.meso > maxMeso - act.meso)) return false;
@@ -240,12 +300,20 @@ export function wantsItem(p: Player, quest: number, item: number) {
   const need = q.check[1].items?.find(([id]) => id === item)?.[1];
   return need === undefined || held(p.c, item) < need;
 }
-/** Start every quest that begins by itself and now can. */
-export function autoStart(p: Player) {
-  for (const q of p.data.quests.values()) if (q.check[0].auto && canStart(p, q)) startQuest(p, q);
+/**
+ * Start every quest that begins by itself and now can. One that begins on
+ * entering a map starts only there.
+ */
+export function autoStart(p: Player, map?: number) {
+  for (const q of p.data.quests.values()) {
+    const where = q.check[0].fieldEnter?.filter(Boolean);
+    if (!q.check[0].auto || (where?.length && (map === undefined || !where.includes(map)))) continue;
+    if (canStart(p, q)) startQuest(p, q);
+  }
 }
-/** Entering a map finishes quests that ask only for that. */
+/** Entering a map starts quests that begin there and finishes those that ask only for it. */
 export function enteredMap(p: Player, map: number) {
+  autoStart(p, map);
   for (const id of Object.keys(p.c.quests)) {
     const q = p.data.quests.get(Number(id));
     if (q?.check[1].fieldEnter?.includes(map) && canFinish(p, q)) finishQuest(p, q);

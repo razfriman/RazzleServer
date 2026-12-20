@@ -3,6 +3,7 @@ import { partyNpc } from '../scripts/partyquests.ts';
 import { zakum } from '../scripts/zakum.ts';
 import { crafting } from '../scripts/crafting.ts';
 import { island } from '../scripts/island.ts';
+import '../scripts/questscripts.ts';
 import { gatherings } from '../scripts/gatherings.ts';
 import { aliases, labels, LiveSettings } from '../server/settings.ts';
 import { shopCommand, expireItems } from './shop.ts';

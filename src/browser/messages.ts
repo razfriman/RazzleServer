@@ -64,6 +64,7 @@ export const adminOps = [
   'clearMobs',
   'flag',
   'teleport',
+  'quest',
 ] as const;
 export const adminKeys = [
   'str',
