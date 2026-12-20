@@ -156,6 +156,22 @@ const quests: Record<number, Outcome[]> = {
       ],
     ),
   ),
+  // The pirate party quest: the Lord Pirate's boxes hide more of his crew or
+  // concentrates, and his treasure chests, opened with a Lord Pirate's Key to
+  // Chest, spill ores and potions.
+  2511000: [mob(9300109, 3), mob(9300110, 5)],
+  2511001: [mob(9300124, 6), mob(9300125, 6)],
+  2512000: [item(2022131, 2), item(2022132, 2), mesos(30, 60)],
+  2512001: [
+    ...[4010004, 4010005, 4010006, 4010007, 4020007, 4020008].flatMap((x) => [item(x, 2), item(x, 2)]),
+    ...[2020000, 2020001, 2020003, 2020004, 2020009, 2020010].map((x): Outcome => ({
+      kind: 'item',
+      item: x,
+      count: 3,
+      chance: 3,
+    })),
+    item(2020028, 3),
+  ],
   // Ludibrium party quest: boxes that hold Passes of Dimension.
   2201001: [item(4001022)],
   2202003: [item(4001022)],

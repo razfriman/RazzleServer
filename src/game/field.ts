@@ -161,6 +161,8 @@ export class Field {
   respawn = true;
   /** Whether the map's monsters drop anything; a party quest stage may hold their loot back. */
   loot = true;
+  /** Which of the map's spawn points may bring their monster back; all of them when unset. */
+  allow?: (s: Spawn) => boolean;
   /** When a spawn point's monster comes back, at the world's spawn rate. */
   private due(s: Spawn, died: number) {
     const rate = this.channel.world.SpawnRate;
@@ -246,6 +248,24 @@ export class Field {
     this.broadcast(new Writer(Out.MobLeaveField).i32(m.oid).u8(1).zeros(16));
     if (this.respawn && this.info.SpawnPoints.includes(m.spawn))
       this.waiting.set(m.spawn, this.channel.now());
+  }
+  /** Take monsters away without a kill: no EXP, loot or respawn. All of them when no test is given. */
+  remove(test: (m: Mob) => boolean = () => true) {
+    for (const m of [...this.mobs.values()]) {
+      if (!test(m)) continue;
+      this.mobs.delete(m.oid);
+      this.waiting.delete(m.spawn);
+      this.broadcast(new Writer(Out.MobLeaveField).i32(m.oid).u8(0).zeros(16));
+    }
+  }
+  /** Bring back every allowed spawn point's monster that is not on the map now. */
+  refill() {
+    const alive = new Set([...this.mobs.values()].map((m) => m.spawn));
+    for (const s of this.info.SpawnPoints)
+      if (!alive.has(s) && (this.allow?.(s) ?? true)) {
+        this.waiting.delete(s);
+        this.spawn(s);
+      }
   }
   // Like the client, rest a drop on the first foothold at or below 50 units
   // above the release point, keeping the point when none lies beneath it.
@@ -340,7 +360,7 @@ export class Field {
     for (const [s, died] of this.waiting)
       if (now >= this.due(s, died)) {
         this.waiting.delete(s);
-        this.spawn(s);
+        if (this.allow?.(s) ?? true) this.spawn(s);
       }
     for (const d of this.drops.values()) if (now - d.created >= 90000) this.removeDrop(d.oid);
   }

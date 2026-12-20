@@ -27,6 +27,7 @@ import {
 } from '../game/partyquest.ts';
 import { award } from '../game/combat.ts';
 import { amoriaNpcs } from './amoria.ts';
+import { pirateNpcs } from './pirate.ts';
 import type { Player } from '../game/player.ts';
 
 const run = (p: Player, spec: QuestSpec) =>
@@ -824,6 +825,7 @@ npcs.set(9040011, bulletin);
 npcs.set(9040012, knightArmor);
 
 for (const [id, script] of amoriaNpcs) npcs.set(id, script);
+for (const [id, script] of pirateNpcs) npcs.set(id, script);
 
 export function partyNpc(p: Player, id: number): Script | undefined {
   return npcs.get(id)?.(p);

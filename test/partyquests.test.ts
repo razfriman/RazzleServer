@@ -13,6 +13,8 @@ import {
   sharenClothes,
 } from '../src/game/partyquest.ts';
 import { apq, apqItems, apqMobs, gates } from '../src/game/amoria.ts';
+import { MARKS, doors, ppq, ppqItems, ppqMobs } from '../src/game/pirate.ts';
+import { damageMob } from '../src/game/combat.ts';
 import { held } from '../src/scripts/exchange.ts';
 import type { Player } from '../src/game/player.ts';
 import type { ReactorSpawn } from '../src/game/reactors.ts';
@@ -816,4 +818,176 @@ test('Amorian Challenge tickets: ten Lip Lock Keys buy one, and it opens the ent
   yes(a);
   assert.equal(a.c.map, apq.entrance);
   assert.equal(held(a, apqItems.ticket), 0);
+});
+
+/** Defeat every monster on a player's map, as that player. */
+function slay(p: Player) {
+  for (const m of [...p.field.mobs.values()]) damageMob(p, m, m.hp);
+}
+/** A Lord Pirate's chest: hidden, then waiting for a key, then open. */
+function chest(name: string): ReactorSpawn {
+  return {
+    kind: {
+      path: 'Reactor/2512001.img',
+      states: [
+        { end: false, hitFrames: true },
+        {
+          end: false,
+          hitFrames: true,
+          item: { id: ppqItems.chestKey, count: 1, lt: { x: -69, y: -50 }, rb: { x: 7, y: 8 }, next: 2 },
+        },
+        { end: false, hitFrames: false },
+      ],
+      actions: [],
+    },
+    x: 832,
+    y: 98,
+    flip: false,
+    layer: 0,
+    name,
+  };
+}
+
+test('Pirate party quest: the way, the marks, two decks, a chest, the engine doors and the Lord Pirate', async (t) => {
+  const { players, channel, advance } = await team(t, 3, 60, ppq.recruit);
+  const [a, b] = players as [Player, Player];
+  const doorAt = [
+    [132, 239],
+    [17, 75],
+    [521, 239],
+    [441, 75],
+  ] as const;
+  channel.reactors = (map) =>
+    map === ppq.gardens[0]
+      ? [chest('treasure1')]
+      : map === ppq.gardens[1]
+        ? [chest('treasure2')]
+        : map === ppq.engine
+          ? doors.map((d, i) => reactor(2519000 + i, d, doorAt[i]![0], doorAt[i]![1], ppqItems.oldKey))
+          : [];
+  talk(a, 2094000);
+  pick(a, 0);
+  assert(players.every((p) => p.c.map === ppq.way && p.instance instanceof PartyQuest));
+  const pq = a.instance as PartyQuest;
+  assert.equal(pq.seconds, 240, 'four minutes for the way to the ship');
+  // The way: every monster must fall before the portal opens, and none come back.
+  const way = a.field;
+  assert(way.mobs.size > 0);
+  portal(a, 'next00');
+  assert.equal(a.c.map, ppq.way);
+  slay(a);
+  assert(pq.cleared.has(1));
+  advance(30000);
+  assert.equal(way.mobs.size, 0);
+  for (const p of players) portal(p, 'next00');
+  assert(players.every((p) => p.c.map === ppq.head));
+  assert.equal(pq.seconds, 360, 'each stage restarts the clock');
+  // The ship's head: Guon wants 20 of each mark, and only their bearers appear.
+  const head = a.field;
+  const only = (id: number) =>
+    head.mobs.size > 0 && [...head.mobs.values()].every((m) => m.spawn.MapleId === id);
+  assert(only(ppqMobs.marks[0]!));
+  portal(a, 'next00');
+  assert.equal(a.c.map, ppq.head);
+  for (const [i, mark] of ppqItems.marks.entries()) {
+    assert(a.give(mark, MARKS - 1));
+    talk(a, 2094002);
+    assert.equal(held(a, mark), MARKS - 1, 'not enough marks yet');
+    assert(a.give(mark, 1));
+    talk(a, 2094002);
+    assert.equal(held(a, mark), 0);
+    if (i < 2) assert(only(ppqMobs.marks[i + 1]!), `the next pirates come (${i})`);
+  }
+  assert(pq.cleared.has(2));
+  assert.equal(head.mobs.size, 0);
+  for (const p of players) portal(p, 'next00');
+  const deck = a.field;
+  assert.equal(deck.id, ppq.decks[0]);
+  assert.equal(deck.mobs.size, 20);
+  // A side room: free the bellflowers and the Lord Pirate's chest appears; a key opens it.
+  portal(b, 'in00');
+  assert.equal(b.c.map, ppq.gardens[0]);
+  const garden = b.field;
+  const box = garden.reactors.named('treasure1')!;
+  assert.equal(box.state, 0);
+  slay(b);
+  assert.equal(box.state, 1);
+  assert(b.give(ppqItems.chestKey, 1));
+  assert(garden.reactors.dropped(b, ppqItems.chestKey, 1, { x: box.spawn.x, y: box.spawn.y }));
+  assert.equal(pq.state.chests, 1);
+  // The other side room, through its scripted door.
+  portal(b, 'out00');
+  portal(b, 'in01');
+  assert.equal(b.c.map, ppq.servants[0]);
+  portal(b, 'out00');
+  assert.equal(b.c.map, ppq.decks[0]);
+  slay(a);
+  assert(pq.cleared.has(3));
+  for (const p of players) portal(p, 'next00');
+  assert.equal(a.c.map, ppq.decks[1]);
+  slay(a);
+  assert(pq.cleared.has(4));
+  for (const p of players) portal(p, 'next00');
+  // The engine room: pirates keep coming until all four doors are sealed.
+  const engine = a.field;
+  assert.equal(engine.id, ppq.engine);
+  slay(a);
+  assert(!pq.cleared.has(5));
+  advance(30000);
+  assert(engine.mobs.size > 0, 'the engine room sends more pirates');
+  portal(a, 'next00');
+  assert.equal(a.c.map, ppq.engine);
+  for (const d of doors) {
+    const r = engine.reactors.named(d)!;
+    assert(a.give(ppqItems.oldKey, 1));
+    assert(engine.reactors.dropped(a, ppqItems.oldKey, 1, { x: r.spawn.x, y: r.spawn.y }));
+  }
+  assert(!engine.respawn);
+  slay(a);
+  assert(pq.cleared.has(5));
+  advance(30000);
+  assert.equal(engine.mobs.size, 0);
+  for (const p of players) portal(p, 'next00');
+  // The Lord Pirate, angrier for the chest opened.
+  const captain = a.field;
+  assert.equal(captain.id, ppq.captain);
+  assert.equal(pq.seconds, 480);
+  const lords = [...captain.mobs.values()].filter((m) => ppqMobs.lords.includes(m.spawn.MapleId));
+  assert.deepEqual(
+    lords.map((m) => m.spawn.MapleId),
+    [ppqMobs.lords[1]],
+  );
+  slay(a);
+  assert(
+    [...captain.npcs.values()].some((n) => n.MapleId === 2094001),
+    'Wu Yang is free',
+  );
+  talk(b, 2094001);
+  assert.equal(b.c.map, ppq.captain, 'only the leader ends the run');
+  const exp = a.c.exp + a.c.level * 1e9;
+  talk(a, 2094001);
+  assert(pq.finished);
+  assert(players.every((p) => p.c.map === ppq.thanks));
+  assert(a.c.exp + a.c.level * 1e9 > exp, 'the rescue is worth EXP');
+  // Wu Yang's thanks: a prize and the way home.
+  talk(a, 2094001);
+  yes(a);
+  assert.equal(a.c.map, ppq.recruit);
+  assert(!a.instance);
+  assert.equal(held(a, ppqItems.oldKey), 0);
+  advance(121000);
+  assert(players.every((p) => p.c.map === ppq.recruit && !p.instance));
+});
+
+test('Pirate party quest: too few left ends the run', async (t) => {
+  const { players } = await team(t, 3, 60, ppq.recruit);
+  const [a, b] = players as [Player, Player];
+  talk(a, 2094000);
+  pick(a, 0);
+  assert(players.every((p) => p.instance));
+  talk(b, 2094002);
+  yes(b);
+  assert(players.every((p) => p.c.map === ppq.exit && !p.instance));
+  talk(a, 2094002);
+  assert.equal(a.c.map, ppq.recruit);
 });

@@ -99,7 +99,7 @@ for (const id of placed) {
 store.close();
 // v55 placed many NPCs v40 lacked; they talk through the generic fallback until
 // they are scripted. The cap only goes down as scripts are written.
-const unscriptedCap = Number(process.env.RAZZLE_UNSCRIPTED_CAP ?? 203);
+const unscriptedCap = Number(process.env.RAZZLE_UNSCRIPTED_CAP ?? 194);
 assert(
   unhandled.length <= unscriptedCap,
   `${unhandled.length} NPCs without a script (cap ${unscriptedCap})`,
