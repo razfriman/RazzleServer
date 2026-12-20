@@ -35,6 +35,7 @@ const wire = new Expander();
 const lobby = new Lobby(el<HTMLCanvasElement>('lobby'), el('stage'));
 const desk = new Desk(el('desk'));
 const keymap = new keyset.Keymap();
+const macros = new keyset.Macros();
 /** Set once the client's login field has loaded; the login screens then use it. */
 let classic = false;
 let chosenChannel = false,
@@ -296,6 +297,8 @@ function spec(kind: WinKey): Spec | undefined {
       return { build: () => cashWindow(stats!), at: [0.5, 0.3] };
     case 'market':
       return { build: () => marketWindow(stats!), at: [0.5, 0.25] };
+    case 'macros':
+      return { build: () => macroWindow(stats!), at: [0.62, 0.3] };
     case 'settings':
       return { build: () => settingsWindow(), at: [0.5, 0.35] };
     case 'keys':
@@ -361,6 +364,14 @@ function signature(kind: string) {
     }
     case 'cash':
       return JSON.stringify([cashData, s.meso]);
+    case 'macros':
+      return JSON.stringify([
+        macros.list,
+        macroPick,
+        keyVersion,
+        pending,
+        s.skills.filter((k) => k.active && k.level).map((k) => k.id),
+      ]);
     case 'market':
       return JSON.stringify([
         marketData,
@@ -413,6 +424,10 @@ function menu() {
     button('Messenger', () => {
       close();
       openWindow('messenger');
+    }),
+    button('Skill macros', () => {
+      close();
+      openWindow('macros');
     }),
     button('Trading Post', () => {
       close();
@@ -1282,7 +1297,12 @@ function skillWindow(s: Stats) {
     list.append(r);
   }
   const foot = node('footer');
-  foot.append(node('b', 'Skill points'), node('output', String(s.sp), 'box' + (s.sp ? ' lit' : '')));
+  foot.append(
+    node('b', 'Skill points'),
+    node('output', String(s.sp), 'box' + (s.sp ? ' lit' : '')),
+    node('span', '', 'grow'),
+    clientButton('Macros', () => openWindow('macros'), 'blue'),
+  );
   w.append(card, list, foot);
   return w;
 }
@@ -1534,6 +1554,7 @@ function receive(msg: Message) {
       if (!field) sfx('Game/GameIn');
       if (field?.self !== msg.self) {
         keymap.load(String(msg.self));
+        macros.load(String(msg.self));
         keyVersion++;
         refreshDock();
       }
@@ -1729,6 +1750,8 @@ function run(b: Binding) {
       return openWindow(b.k, true);
     case 'skill':
       return send({ type: 'cast', id: b.id });
+    case 'macro':
+      return runMacro(b.n);
     case 'item': {
       // Cash items that need a choice open their window, from the first stack.
       if (specialKind(b.id)) {
@@ -1769,6 +1792,8 @@ function nameOf(b: Binding) {
       return stats?.skills.find((k) => k.id === b.id)?.name ?? 'Skill';
     case 'item':
       return stats?.items.find((i) => i.id === b.id)?.name ?? b.name ?? 'Item ' + b.id;
+    case 'macro':
+      return macroName(b.n);
   }
 }
 function bound() {
@@ -1841,6 +1866,7 @@ function face(b: Binding | undefined, into: HTMLElement) {
     into.append(node('span', String(n), 'qty'));
     into.classList.toggle('out', !n);
   } else if (b.t === 'skill') into.append(picture(skillIcon(b.id)));
+  else if (b.t === 'macro') macroFace(b.n, into);
   else
     into.append(
       node('em', b.t === 'act' ? keyset.actNames[b.k] : (shortWin[b.k] ?? keyset.winNames[b.k])),
@@ -1966,6 +1992,20 @@ function keyWindow(s: Stats) {
         k.name,
         (into: HTMLElement) => into.append(picture(skillIcon(k.id))),
       ]),
+  );
+  group(
+    'Macros',
+    macros.list.flatMap((m, n) =>
+      m.skills.length
+        ? [
+            [
+              { t: 'macro', n } as Binding,
+              macroName(n),
+              (into: HTMLElement) => macroFace(n, into),
+            ] as const,
+          ]
+        : [],
+    ) as [Binding, string, (into: HTMLElement) => void][],
   );
   const foot = node('footer');
   const picked = keyPick.code
@@ -3417,6 +3457,164 @@ function swapWindow(s: Stats) {
     clientButton('Cancel', () => send({ type: 'trade', op: 'cancel' }), 'blue'),
   );
   w.append(yours, foot);
+  return w;
+}
+
+// ---- Skill macros ----------------------------------------------------------------
+// Up to five macros of three skills each, cast one after another from one key,
+// as in the later client. They live in the browser with the character's keys.
+let macroPick = 0;
+let macroTimer = 0;
+/** Between casts in a macro: a little over the server's swing gate and the cast animation. */
+const macroGap = 640;
+const macroName = (n: number) => macros.list[n]?.name || 'Macro ' + (n + 1);
+function macroFace(n: number, into: HTMLElement) {
+  const first = macros.list[n]?.skills[0];
+  if (first) into.append(picture(skillIcon(first)));
+  into.append(node('span', 'M' + (n + 1), 'qty'));
+}
+function runMacro(n: number) {
+  const m = macros.list[n];
+  if (!m?.skills.length) return log(macroName(n) + ' is empty. Set it up in Skill macros.');
+  if (macroTimer) return;
+  const known = m.skills.filter((id) => stats?.skills.some((k) => k.id === id && k.level));
+  if (!known.length) return log("You haven't learned the skills in " + macroName(n) + '.');
+  if (m.party && crowd?.party && crowd.party.members.length > 1)
+    send({ type: 'chat', to: 'party', text: 'Using ' + macroName(n) });
+  let i = 0;
+  const step = () => {
+    send({ type: 'cast', id: known[i]! });
+    i++;
+    macroTimer = window.setTimeout(i < known.length ? step : () => (macroTimer = 0), macroGap);
+  };
+  step();
+}
+function setMacro(n: number, change: (m: keyset.Macro) => void) {
+  const m = macros.list[n];
+  if (!m) return;
+  change(m);
+  m.skills = m.skills.slice(0, keyset.macroLength);
+  macros.save();
+  keyVersion++;
+  refreshDock();
+  refreshWindows('macros', 'keys');
+}
+function macroWindow(s: Stats) {
+  const w = frame('w-macros', 'Skill macros');
+  w.append(
+    node(
+      'p',
+      'Put up to three skills in a macro, then give it a key. The skills are cast one after another.',
+      'hint',
+    ),
+  );
+  const active = s.skills.filter((k) => k.active && k.level);
+  const list = node('div', '', 'macros');
+  macros.list.forEach((m, n) => {
+    const card = node('div', '', 'macro' + (n === macroPick ? ' picked' : ''));
+    card.onclick = (e) => {
+      if (macroPick === n || (e.target as HTMLElement).closest('input, button, label')) return;
+      macroPick = n;
+      refreshWindows('macros');
+    };
+    const binding: Binding = { t: 'macro', n };
+    const badge = node('span', '', 'badge');
+    macroFace(n, badge);
+    if (m.skills.length) carry(badge, binding);
+    badge.title = m.skills.length ? 'Drag onto a key' : 'Add skills first';
+    const name = document.createElement('input');
+    name.maxLength = 16;
+    name.placeholder = 'Macro ' + (n + 1);
+    name.value = m.name;
+    name.setAttribute('aria-label', 'Name of macro ' + (n + 1));
+    name.onfocus = () => {
+      if (macroPick !== n) {
+        macroPick = n;
+        card.classList.add('picked');
+      }
+    };
+    name.onchange = () => setMacro(n, (x) => (x.name = name.value.replace(/[^\x20-\x7e]/g, '').trim()));
+    const slots = node('div', '', 'slots');
+    for (let i = 0; i < keyset.macroLength; i++) {
+      const id = m.skills[i];
+      const slot = button(
+        '',
+        () => {
+          if (id) setMacro(n, (x) => x.skills.splice(i, 1));
+          else if (macroPick !== n) {
+            macroPick = n;
+            refreshWindows('macros');
+          }
+        },
+        'slot' + (id ? ' full' : ''),
+      );
+      const skill = id ? s.skills.find((k) => k.id === id) : undefined;
+      if (id) slot.append(picture(skillIcon(id)));
+      else slot.append(node('em', String(i + 1)));
+      slot.title = id ? (skill?.name ?? 'Skill') + ' · click to remove' : 'Empty · pick a skill below';
+      slot.ondragover = (e) => {
+        if (!e.dataTransfer!.types.includes(dragType)) return;
+        e.preventDefault();
+        slot.classList.add('over');
+      };
+      slot.ondragleave = () => slot.classList.remove('over');
+      slot.ondrop = (e) => {
+        slot.classList.remove('over');
+        const data = e.dataTransfer!.getData(dragType);
+        if (!data) return;
+        const { b } = JSON.parse(data) as { b: Binding };
+        if (b.t !== 'skill') return;
+        e.preventDefault();
+        setMacro(n, (x) => {
+          if (i < x.skills.length) x.skills[i] = b.id;
+          else x.skills.push(b.id);
+        });
+      };
+      slots.append(slot);
+    }
+    const party = document.createElement('label');
+    party.className = 'party';
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = m.party;
+    box.onchange = () => setMacro(n, (x) => (x.party = box.checked));
+    party.append(box, node('span', 'Tell party'));
+    const keys = boundKeys(binding);
+    const waiting = pending && keyset.same(pending, binding);
+    const set = button(
+      waiting ? 'Press a key' : keys.length ? 'Key ' + keys[0] : 'Set key',
+      () => bindNext(binding, macroName(n)),
+      'bind',
+    );
+    set.classList.toggle('waiting', !!waiting);
+    set.disabled = !m.skills.length;
+    const run = clientButton('Try', () => runMacro(n), 'blue');
+    run.disabled = !m.skills.length;
+    card.append(badge, name, slots, party, set, run);
+    list.append(card);
+  });
+  w.append(list);
+  const pick = node('div', '', 'well pickskills');
+  pick.append(node('h3', 'Add to ' + macroName(macroPick)));
+  const chips = node('div', '', 'chips');
+  for (const k of active) {
+    const chip = button(
+      '',
+      () =>
+        setMacro(macroPick, (x) => {
+          if (x.skills.length < keyset.macroLength) x.skills.push(k.id);
+          else log(macroName(macroPick) + ' already has three skills.');
+        }),
+      'chip',
+    );
+    chip.append(picture(skillIcon(k.id)), node('span', k.name, 'name'));
+    chip.title = 'Add ' + k.name;
+    carry(chip, { t: 'skill', id: k.id });
+    chips.append(chip);
+  }
+  if (!active.length) chips.append(node('p', 'Learn an active skill first.', 'hint'));
+  pick.append(chips);
+  w.append(pick);
   return w;
 }
 

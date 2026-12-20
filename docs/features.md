@@ -39,4 +39,4 @@ Use a disposable database. Avoid capturing credentials.
 - [ ] Accept and complete a quest. Check progress after signing back in and try a turn-in with a full inventory.
 - [ ] As an administrator, spawn monsters, give items, warp and change a rate; check other players see the rate notice.
 
-Free Market stalls, the messenger, the Omok and Match Cards minigames and the Trading Post work in the browser. The Trading Post is a world-wide market in the spirit of the later client's MTS, paid in mesos rather than NX.
+Free Market stalls, the messenger, the Omok and Match Cards minigames, the Trading Post and skill macros work in the browser. The Trading Post is a world-wide market in the spirit of the later client's MTS, paid in mesos rather than NX.

@@ -14,6 +14,7 @@ export type WinKey =
   | 'guild'
   | 'cash'
   | 'market'
+  | 'macros'
   | 'settings'
   | 'keys'
   | 'menu'
@@ -23,7 +24,8 @@ export type Binding =
   | { t: 'act'; k: ActKey }
   | { t: 'win'; k: WinKey }
   | { t: 'skill'; id: number }
-  | { t: 'item'; id: number; name?: string };
+  | { t: 'item'; id: number; name?: string }
+  | { t: 'macro'; n: number };
 
 export const actNames: Record<ActKey, string> = {
   attack: 'Attack',
@@ -43,6 +45,7 @@ export const winNames: Record<WinKey, string> = {
   guild: 'Guild',
   cash: 'Cash Shop',
   market: 'Trading Post',
+  macros: 'Skill macros',
   settings: 'Settings',
   keys: 'Key setting',
   menu: 'Menu',
@@ -172,4 +175,49 @@ export class Keymap {
 }
 
 export const same = (a: Binding, b: Binding) =>
-  a.t === b.t && ('k' in a ? a.k === (b as typeof a).k : a.id === (b as typeof a).id);
+  a.t === b.t &&
+  ('k' in a
+    ? a.k === (b as typeof a).k
+    : 'n' in a
+      ? a.n === (b as typeof a).n
+      : a.id === (b as typeof a).id);
+
+/** A skill macro: up to three skills cast one after another from one key. */
+export interface Macro {
+  name: string;
+  skills: number[];
+  /** Tell the party the macro's name when it runs. */
+  party: boolean;
+}
+export const macroCount = 5;
+export const macroLength = 3;
+/** Each character's macros, kept in the browser like their keys. */
+export class Macros {
+  list: Macro[] = [];
+  private owner = '';
+  load(owner: string) {
+    this.owner = owner;
+    this.list = [];
+    try {
+      const saved = JSON.parse(localStorage.getItem('razzle.macros.v1.' + owner) ?? '[]') as Macro[];
+      if (Array.isArray(saved)) this.list = saved;
+    } catch {
+      // Start empty when storage is unavailable or the save is damaged.
+    }
+    this.list = Array.from({ length: macroCount }, (_, i) => {
+      const m = this.list[i];
+      return {
+        name: typeof m?.name === 'string' ? m.name.slice(0, 16) : '',
+        skills: Array.isArray(m?.skills) ? m.skills.filter(Number.isInteger).slice(0, macroLength) : [],
+        party: !!m?.party,
+      };
+    });
+  }
+  save() {
+    try {
+      localStorage.setItem('razzle.macros.v1.' + this.owner, JSON.stringify(this.list));
+    } catch {
+      // Macros still work for this visit.
+    }
+  }
+}
