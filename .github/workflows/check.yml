@@ -17,4 +17,5 @@ jobs:
       - run: pnpm audit:game
       - run: pnpm smoke 16
       - run: docker compose config --quiet
+      - run: sh -n deploy/update.sh && sh -n deploy/install.sh
       - run: docker build -t razzle:test .

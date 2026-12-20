@@ -103,7 +103,7 @@ Edit [Data/appsettings.json](Data/appsettings.json) or set `RAZZLE_CONFIG` to a 
 
 #### Live settings
 
-Administrators can change these while the server runs. Changes apply at once and are written back to the settings file, keeping everything else in it as it was. If the file cannot be written, as with the read-only Docker mount, the change lasts until the next restart and the administrator is told so.
+Administrators can change these while the server runs. Changes apply at once and are written back to the settings file, keeping everything else in it as it was. If the file cannot be written, the change lasts until the next restart and the administrator is told so.
 
 | Chat name | Setting | Applies to |
 | --- | --- | --- |
@@ -122,7 +122,9 @@ The server simulates movement, attacks and monsters itself, so a browser only se
 docker compose up --build
 ```
 
-Compose builds the client, publishes the game on [127.0.0.1:3000](http://127.0.0.1:3000) and keeps saves in the `saves` volume. It mounts the configuration file read-only and `Data/WZ` for the client archive; copy `Data.wz` there rather than linking it, because a link to a file outside the folder does not resolve inside the container. The image runs as the Node user.
+Compose builds the client, publishes the game on [127.0.0.1:3000](http://127.0.0.1:3000) and keeps saves in the `saves` volume. The settings live in the `settings` volume: the first start copies `Data/appsettings.json` there, and changes made in the game or the portal are kept across rebuilds. It mounts `Data/WZ` for the client archive; copy `Data.wz` there rather than linking it, because a link to a file outside the folder does not resolve inside the container. The image runs as the Node user.
+
+To put the game on the internet from a home server and have it update itself from this repository, see [Hosting a server](docs/hosting.md): a Cloudflare Tunnel service is built into the Compose file, and [deploy/install.sh](deploy/install.sh) sets up a timer that deploys each new commit on `master` once its checks pass.
 
 ### Extending the server
 
