@@ -8,6 +8,7 @@ import { attackLimit, inflict, summons } from './skills.ts';
 import { onKill } from './quests.ts';
 import { rollEquipment } from './equipment.ts';
 import { rollLoot } from './loot.ts';
+import { autoStart, wantsItem } from './questbook.ts';
 import type { Player } from './player.ts';
 
 export function award(p: Player, amount: number) {
@@ -18,6 +19,7 @@ export function award(p: Player, amount: number) {
     p.stats('level', 'hp', 'maxHp', 'mp', 'maxMp', 'exp', 'ap', 'sp');
     field.broadcast(new Writer(Out.RemotePlayerEffect).i32(c.id).u8(0), p);
     p.send(new Writer(Out.Effect).u8(0));
+    autoStart(p);
   } else p.stats('exp');
   p.send(new Writer(Out.Message).u8(3).bool(true).i32(amount).bool(false).zeros(12));
 }
@@ -64,6 +66,7 @@ function defeat(finalHit: Player, m: Mob) {
     channel.world.DropRate,
     channel.world.MesoRate,
     channel.random,
+    (quest, item) => wantsItem(owner, quest, item),
   );
   for (const [index, d] of drops.entries()) {
     // The client spreads drops 25 units apart, alternating right and left.

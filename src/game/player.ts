@@ -11,6 +11,7 @@ import { Companions } from './companions.ts';
 import { type Instance, privateMap } from './instance.ts';
 import { specialNpc, recoverTrip, tickTravel } from './travel.ts';
 import { questScript, showQuests } from './quests.ts';
+import { autoStart, enteredMap } from './questbook.ts';
 import { dispatch } from './handlers.ts';
 import type { Config } from '../config.ts';
 import type { Store } from '../server/store.ts';
@@ -20,7 +21,7 @@ import { enter, permanent, statBits, update, type Body, type Stat } from '../pro
 import { movement } from '../protocol/movement.ts';
 import { Dialogue, type Context } from '../scripts/dialogue.ts';
 import { service } from '../scripts/services.ts';
-import { resolveScript, scripts } from '../scripts/npcs.ts';
+import { ownScript, resolveScript, scripts } from '../scripts/npcs.ts';
 import { maxMeso, type Character, type Item, type Storage } from './character.ts';
 import { point, type Offer } from './data.ts';
 import { near, type Channel, type Field } from './field.ts';
@@ -266,6 +267,8 @@ export class Player {
     this.deadline = field.info.TimeLimit ? this.channel.now() + field.info.TimeLimit * 1000 : 0;
     if (this.deadline) this.send(new Writer(Out.MapClock).u8(2).i32(field.info.TimeLimit!));
     if (!initial) this.social.refresh(this);
+    enteredMap(this, map);
+    if (initial) autoStart(this);
     this.dirty = !initial || this.dirty;
     return true;
   }
@@ -350,7 +353,7 @@ export class Player {
       warp: (map) => this.warp(map),
       advance: (job) => advance(this, job),
     };
-    const script =
+    const own =
       scripts.get(ctx.npc) ??
       partyNpc(this, ctx.npc) ??
       townNpc(this, ctx.npc) ??
@@ -359,9 +362,10 @@ export class Player {
       island(this, ctx.npc) ??
       gatherings(this, ctx.script) ??
       specialNpc(this, ctx.script) ??
-      questScript(this, ctx.npc) ??
       service(this, ctx.script) ??
-      resolveScript(ctx.npc, ctx.script);
+      ownScript(ctx.npc, ctx.script);
+    // The NPC's quests come first, with its own talk as a choice beside them.
+    const script = questScript(this, ctx.npc, own) ?? resolveScript(ctx.npc, ctx.script);
     this.dialogue = new Dialogue(ctx, script);
     this.advanceDialogue();
   }

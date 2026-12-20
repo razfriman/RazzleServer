@@ -14,7 +14,7 @@ import { In, Out } from '../src/protocol/opcodes.ts';
 import type { Player } from '../src/game/player.ts';
 import { Writer } from '../src/protocol/packet.ts';
 
-import { config, data, character, world, handle, loot } from './world.ts';
+import { config, data, character, world, handle, loot, prompt } from './world.ts';
 function temp(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'razzle-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -70,8 +70,9 @@ test('experience limits, world validation and drop table filtering', (t) => {
   assert(c.level > 3);
   assert.throws(() => settings.parse({ ...config, PublicHosts: ['bad host'] }));
   assert.throws(() => settings.parse({ ...config, Worlds: [config.Worlds[0], config.Worlds[0]] }));
-  assert.equal(loot.size, 553);
-  assert.equal([...loot.values()].flat().length, 10727);
+  assert.equal(loot.size, 570);
+  assert.equal([...loot.values()].flat().length, 11016);
+  assert.equal([...loot.values()].flat().filter((r) => r.quest).length, 289);
   assert.equal(rollLoot(loot, 100100, 0, 10, () => 0).length, 0);
   assert.deepEqual(rollLoot(loot, 100100, 10, 10, () => 0)[0], { item: 0, quantity: 40 });
   const path = join(temp(t), 'drops.sql');
@@ -238,7 +239,19 @@ test('job instructors enforce levels, offer specialties and retain access to low
   p.warp(100000201);
   const [oid, n] = [...p.field.npcs].find(([, s]) => s.MapleId === 1012100)!;
   p.body.position = point(n.Position);
-  const talk = () => handle(p, new Writer(In.NpcSelect).i32(oid));
+  // Past the list of Athena's quests, when she has any, to her own talk.
+  const talk = () => {
+    handle(p, new Writer(In.NpcSelect).i32(oid));
+    const at = prompt(p);
+    if (at?.type === 4 && at.options?.at(-1)?.startsWith('Talk to '))
+      handle(
+        p,
+        new Writer(In.NpcChat)
+          .u8(4)
+          .u8(1)
+          .i32(at.options.length - 1),
+      );
+  };
   const yes = () => handle(p, new Writer(In.NpcChat).u8(1).u8(1));
   talk();
   yes();

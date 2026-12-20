@@ -8,6 +8,8 @@ interface DropRule {
   denominator: number;
   min: number;
   max: number;
+  /** Falls only for a player with this quest under way who still needs the item. */
+  quest?: number;
 }
 export type LootTable = Map<number, DropRule[]>;
 
@@ -37,6 +39,7 @@ interface LootRow {
   Chance: number;
   MinimumQuantity?: number;
   MaximumQuantity?: number;
+  QuestId?: number;
 }
 export function loadLoot(folder: string, data: Data, extra?: string) {
   const rows: Record<number, LootRow[]> = JSON.parse(readFileSync(join(folder, 'Loot.cache'), 'utf8'));
@@ -51,6 +54,7 @@ export function loadLoot(folder: string, data: Data, extra?: string) {
         denominator: 1000000 / r.Chance,
         min: r.MinimumQuantity ?? 1,
         max: r.MaximumQuantity ?? 1,
+        ...(r.QuestId && { quest: r.QuestId }),
       });
     }
     table.set(Number(key), rules);
@@ -69,9 +73,11 @@ export function rollLoot(
   rate: number,
   mesoRate: number,
   random = Math.random,
+  wants: (quest: number, item: number) => boolean = () => false,
 ) {
   const drops: { item: number; quantity: number }[] = [];
   for (const rule of table.get(mob) ?? []) {
+    if (rule.quest && !wants(rule.quest, rule.item)) continue;
     if (random() * rule.denominator >= rate) continue;
     const amount = rule.min + Math.floor(random() * (rule.max - rule.min + 1));
     const quantity = rule.item ? amount : Math.floor(amount * mesoRate);

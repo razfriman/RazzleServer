@@ -74,6 +74,39 @@ export function talk(p: Player, id: number) {
   p.body.position = point(n.Position);
   handle(p, new Writer(In.NpcSelect).i32(oid));
 }
+type Prompt = { type: number; text: string; options?: readonly string[] };
+/** The NPC prompt the player is looking at, if any. */
+export const prompt = (p: Player) =>
+  (p as unknown as { dialogue?: { prompt?: Prompt } }).dialogue?.prompt;
+/** Answer every page: Next, Yes, and the option whose label matches `pick` (else the first). */
+export function converse(p: Player, pick?: RegExp) {
+  const seen: string[] = [];
+  for (let i = 0; i < 40; i++) {
+    const at = prompt(p);
+    if (!at) return seen;
+    seen.push(at.text);
+    if (at.type === 0) handle(p, new Writer(In.NpcChat).u8(0).u8(1));
+    else if (at.type === 1) handle(p, new Writer(In.NpcChat).u8(1).u8(1));
+    else if (at.type === 4) {
+      const index = Math.max(0, pick ? at.options!.findIndex((o) => pick.test(o)) : 0);
+      handle(p, new Writer(In.NpcChat).u8(4).u8(1).i32(index));
+    } else throw Error('Unexpected prompt ' + at.type);
+  }
+  throw Error('The conversation did not end');
+}
+/** Talk to an NPC and, past any list of its quests, to the NPC itself. */
+export function talkOwn(p: Player, id: number) {
+  talk(p, id);
+  const at = prompt(p);
+  if (at?.type === 4 && at.options?.at(-1)?.startsWith('Talk to '))
+    handle(
+      p,
+      new Writer(In.NpcChat)
+        .u8(4)
+        .u8(1)
+        .i32(at.options.length - 1),
+    );
+}
 export function yes(p: Player) {
   handle(p, new Writer(In.NpcChat).u8(1).u8(1));
 }

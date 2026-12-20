@@ -81,6 +81,7 @@ export class Adventure {
       .replace(/#p(\d+)#/g, (_, id: string) => data.names.Npcs[Number(id)] ?? 'someone')
       .replace(/#m(\d+)#/g, (_, id: string) => data.names.Maps[Number(id)] ?? 'somewhere')
       .replace(/#[tz](\d+)#/g, (_, id: string) => data.names.Items[Number(id)] ?? 'an item')
+      .replace(/#o(\d+)#/g, (_, id: string) => data.names.Mobs[Number(id)] ?? 'monsters')
       .replace(/#c(\d+)#/g, (_, id: string) =>
         String(c.items.filter((i) => i.id === Number(id)).reduce((n, i) => n + i.quantity, 0)),
       )

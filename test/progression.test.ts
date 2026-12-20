@@ -8,7 +8,8 @@ import { Reader, Writer } from '../src/protocol/packet.ts';
 import { damageMob } from '../src/game/combat.ts';
 import { guildRules } from '../src/game/guilds.ts';
 import { find } from '../src/game/inventory.ts';
-import { handle, party, talk, world, yes } from './world.ts';
+import { onKill } from '../src/game/quests.ts';
+import { converse, handle, party, talk, talkOwn, world, yes } from './world.ts';
 
 test('world party membership, healing, reputation limits and mutually accepted buddies', async (t) => {
   const { add, store } = await world(t);
@@ -46,25 +47,33 @@ test('world party membership, healing, reputation limits and mutually accepted b
   a.leave();
   assert(!b.social.party(b));
 });
-test('Mai tracks only requested enemies and the reward survives relog without replay', async (t) => {
+test('Mai counts only the monsters she asks for, and the finished quest survives relog without replay', async (t) => {
   const { add, store } = await world(t);
   const p = await add('Apprentice');
   p.warp(50000);
   talk(p, 12100);
-  yes(p);
-  assert.equal(store.list(p.c.account, 0)[0]!.quests[1003], 0);
-  p.warp(40000);
-  for (const m of [...p.field.mobs.values()].slice(0, 5)) damageMob(p, m, m.hp);
-  assert.equal(p.c.quests[1003], 5);
-  p.warp(50000);
+  converse(p, /Mai's Training/);
+  assert.equal(store.list(p.c.account, 0)[0]!.quests[1016], 0);
+  // Snails, Blue Snails and Shrooms count; a Stump does not.
+  for (const mob of [100100, 100101, 120100]) for (let i = 0; i < 12; i++) onKill(p, mob);
+  onKill(p, 130100);
+  assert.deepEqual(p.c.questKills?.[1016], { 100100: 10, 100101: 10, 120100: 10 });
+  const exp = p.c.exp + p.c.level * 100000;
   talk(p, 12100);
-  yes(p);
-  yes(p);
+  converse(p, /Mai's Training/);
+  assert(p.c.exp + p.c.level * 100000 > exp);
+  talk(p, 12100);
+  assert(
+    !converse(p).some((t) => t.includes("Mai's Training")),
+    'a finished quest is not offered again',
+  );
+  p.leave();
   const saved = store.list(p.c.account, 0)[0]!;
-  assert(saved.completed[1003]);
-  assert.equal(saved.quests[1003], undefined);
-  assert.equal(saved.meso, 75);
-  assert.equal(find(saved, 2, 1)?.quantity, 3);
+  assert(saved.completed[1016]);
+  assert.equal(saved.quests[1016], undefined);
+  assert.equal(saved.questKills?.[1016], undefined);
+  // Her final training follows straight on.
+  assert.equal(saved.quests[1017], 0);
 });
 test('upgrade only a matching item, then preserve its ID and bonuses across drop, pickup and storage', async (t) => {
   const { add, store } = await world(t);
@@ -323,7 +332,7 @@ test('train from level one to Fighter through attacks, AP spending and instructo
     }
     assert.equal(p.c.level, level);
     assert(p.warp(102000003));
-    talk(p, 1022000);
+    talkOwn(p, 1022000);
   }
   train(10);
   yes(p);

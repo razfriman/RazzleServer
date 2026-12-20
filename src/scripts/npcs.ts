@@ -103,6 +103,10 @@ for (const [i, key] of ['swordman', 'magician', 'archer', 'rogue'].entries()) {
 for (const [i, key] of ['warrior3', 'wizard3', 'bowman3', 'thief3'].entries())
   scripts.set(key, instructor(100 * (i + 1)));
 for (let i = 1; i <= 4; i++) scripts.set('taxi' + i, travel);
+/** An NPC's own script, if it has one beyond the general greeting. */
+export function ownScript(id: number, key: string): Script | undefined {
+  return scripts.get(id) ?? scripts.get(key) ?? (key.startsWith('begin') ? guide : undefined);
+}
 export function resolveScript(id: number, key: string): Script {
   return (
     scripts.get(id) ??

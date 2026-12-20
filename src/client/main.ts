@@ -1455,6 +1455,7 @@ function questWindow() {
       const head = node('div', '', 'head');
       head.append(node('b', q.title), node('span', q.ready ? 'Ready' : 'In progress', 'state'));
       card.append(head);
+      if (q.text) card.append(node('p', q.text, 'story'));
       for (const g of q.goals) {
         const goal = node('div', '', 'goal' + (g.have >= g.need ? ' met' : ''));
         const bar = node('i', '', 'bar');
@@ -1482,7 +1483,9 @@ function questWindow() {
       const card = node('article', '', 'quest open');
       const head = node('div', '', 'head');
       head.append(node('b', q.title), node('span', 'Lv. ' + q.level, 'lv'));
-      card.append(head, where('Start with ' + q.npc, q.where), rewards(q.reward));
+      card.append(head);
+      if (q.text) card.append(node('p', q.text, 'story'));
+      card.append(where('Start with ' + q.npc, q.where), rewards(q.reward));
       list.append(card);
     }
   }

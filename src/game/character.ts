@@ -52,6 +52,8 @@ export interface Character {
   flags: Record<string, number>;
   quests: Record<number, number>;
   completed: Record<number, number>;
+  /** Monsters defeated for each quest under way that counts them. */
+  questKills?: Record<number, Record<number, number>>;
   kills: number;
 }
 export const bagSize = 24;

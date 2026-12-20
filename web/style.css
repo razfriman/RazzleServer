@@ -4017,6 +4017,19 @@ body.binding .cap:not(.fixed) {
 .w-quest .goal.met .bar {
   background: #59c46a;
 }
+.w-quest .story {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  color: #3d4a62;
+  font-size: 12px;
+  line-height: 1.45;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.w-quest .quest:hover .story {
+  -webkit-line-clamp: unset;
+}
 .w-quest .to,
 .w-quest .where {
   margin: 0;

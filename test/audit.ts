@@ -8,7 +8,6 @@ import { In } from '../src/protocol/opcodes.ts';
 import { scripts } from '../src/scripts/npcs.ts';
 import { townNpc } from '../src/scripts/towns.ts';
 import { partyNpc } from '../src/scripts/partyquests.ts';
-import { quests } from '../src/game/quests.ts';
 import { catalog } from '../src/game/shop.ts';
 import { scrollRule } from '../src/game/equipment.ts';
 import { service } from '../src/scripts/services.ts';
@@ -40,18 +39,24 @@ for (const [id, map] of data.maps) {
     if (target !== 999999999 && !data.maps.has(target)) missing.add(target);
   }
 }
-const ids = new Set<number>(),
-  participants = new Set<number>();
-for (const q of quests) {
-  assert(!ids.has(q.id) && (!q.requires || ids.has(q.requires)), q.title);
-  ids.add(q.id);
-  for (const npc of [q.start, q.end ?? q.start]) {
-    assert(placed.has(npc), 'Missing quest NPC ' + npc);
+// v55's quests: their NPCs, monsters and items must be ones the game knows.
+const participants = new Set<number>();
+let questsPlaced = 0;
+for (const q of data.quests.values()) {
+  const npcs = [q.check[0].npc, q.check[1].npc].filter((n): n is number => n !== undefined);
+  for (const npc of npcs) {
+    assert(data.npcs.has(npc), `${q.name}: unknown NPC ${npc}`);
     participants.add(npc);
   }
-  if (q.mob) assert(monsters.has(q.mob), q.title);
-  if (q.drop) assert(monsters.has(q.drop[0]), q.title);
-  for (const item of [q.collect, q.reward]) if (item) assert(data.items.has(item[0]), q.title);
+  if (npcs.some((n) => placed.has(n))) questsPlaced++;
+  for (const [mob] of q.check[1].mobs ?? [])
+    assert(data.mobs.has(mob), `${q.name}: unknown monster ${mob}`);
+  // Mounts and saddles (190xxxx, 191xxxx) wait for riding, which the game lacks.
+  const known = (id: number) =>
+    data.items.has(id) || Math.floor(id / 10000) === 190 || Math.floor(id / 10000) === 191;
+  for (const [id] of q.check[1].items ?? []) assert(known(id), `${q.name}: unknown item ${id}`);
+  for (const act of q.act)
+    for (const i of act.items ?? []) assert(known(i.id), `${q.name}: unknown prize ${i.id}`);
 }
 for (const product of catalog.values()) assert(data.items.get(product.item)?.IsCash && product.cost > 0);
 const channel = new Channel(config.Worlds[0]!, 0, data, new Map());
@@ -99,7 +104,7 @@ for (const id of placed) {
 store.close();
 // v55 placed many NPCs v40 lacked; they talk through the generic fallback until
 // they are scripted. The cap only goes down as scripts are written.
-const unscriptedCap = Number(process.env.RAZZLE_UNSCRIPTED_CAP ?? 194);
+const unscriptedCap = Number(process.env.RAZZLE_UNSCRIPTED_CAP ?? 68);
 assert(
   unhandled.length <= unscriptedCap,
   `${unhandled.length} NPCs without a script (cap ${unscriptedCap})`,
@@ -117,7 +122,7 @@ console.log(
       monsters: monsters.size,
       items: data.items.size,
       scrollRules: [...data.items.keys()].filter((id) => scrollRule(data, id)).length,
-      quests: ids.size,
+      quests: { all: data.quests.size, withPlacedNpc: questsPlaced },
       activeGameRoutes: game.length,
       sessionOpcodes: sessionOpcodes.length,
       npcs: {

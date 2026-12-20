@@ -133,7 +133,7 @@ export class Store {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
     this.db = new DatabaseSync(path);
     const version = Number(this.db.prepare('PRAGMA user_version').get()?.user_version);
-    if (version > 6) {
+    if (version > 7) {
       this.db.close();
       throw Error('Database schema is newer than this server');
     }
@@ -232,7 +232,34 @@ export class Store {
     // Version 6: the game data moved from the v40 client to v55, which keeps
     // megaphones, the Teleport Rock, store permits and the like in the cash tab.
     if (version < 6) this.fromV40();
-    this.db.exec('PRAGMA user_version=6');
+    // Version 7: the game's own quests gave way to v55's, which reuse some of their IDs.
+    if (version < 7) this.dropOldQuests();
+    this.db.exec('PRAGMA user_version=7');
+  }
+  /** Forget progress on the hand-written quests that came before v55's, and their kill counts. */
+  private dropOldQuests() {
+    const old = [
+      ...range(1001, 1006),
+      ...range(1101, 1110),
+      ...range(1201, 1210),
+      ...range(1301, 1311),
+      ...range(1401, 1435),
+    ];
+    const put = this.db.prepare('UPDATE characters SET state=? WHERE id=?');
+    for (const row of this.db.prepare('SELECT id, state FROM characters').all()) {
+      const state = JSON.parse(String(row.state)) as {
+        quests?: Record<number, number>;
+        completed?: Record<number, number>;
+      };
+      let changed = false;
+      for (const id of old)
+        for (const book of [state.quests, state.completed])
+          if (book && id in book) {
+            delete book[id];
+            changed = true;
+          }
+      if (changed) put.run(JSON.stringify(state), row.id as number);
+    }
   }
   /** Move items saved under their v40 IDs to v55's, each into a free slot of its new tab. */
   private fromV40() {
@@ -911,4 +938,8 @@ export class Store {
   close() {
     this.db.close();
   }
+}
+
+function range(from: number, to: number) {
+  return Array.from({ length: to - from + 1 }, (_, i) => from + i);
 }

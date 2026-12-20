@@ -7,6 +7,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isCanvas, isProps, isVector, type Props, type Value, type WzSource } from './archive.ts';
+import { readQuests } from './quests.ts';
 
 type Json = Record<string, unknown>;
 const props = (v: Value | undefined): Props => (isProps(v) ? v : isCanvas(v) ? v.children : new Map());
@@ -58,6 +59,7 @@ export interface Extracted {
   MobSkills: Json;
   Strings: Json;
   Looks: Json;
+  Quests: Json;
 }
 
 // ---- Names ----
@@ -605,11 +607,12 @@ export function extract(a: WzSource, baseFolder?: string): Extracted {
     MobSkills: { Data: mobSkills(a) },
     Strings: strings(a),
     Looks: { Data: looks(a) },
+    Quests: { Data: readQuests(a) },
   };
 }
 
 /** Files the client never holds, copied as they are from the base folder. */
-export const carried = ['Loot', 'Quizzes', 'CreationData', 'AvailableStyles', 'Quests'] as const;
+export const carried = ['Loot', 'Quizzes', 'CreationData', 'AvailableStyles'] as const;
 
 /**
  * Write a complete data folder: tables from the client, the rest from base.
