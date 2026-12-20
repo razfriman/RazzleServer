@@ -10,6 +10,8 @@ import { aliases, labels, LiveSettings } from '../server/settings.ts';
 import { shopCommand, expireItems } from './shop.ts';
 import { apGrowth, healthCap, skillRefusal, statCap } from './ability.ts';
 import { Companions } from './companions.ts';
+import { tire } from './mounts.ts';
+import { portalScripts } from './portals.ts';
 import { type Instance, privateMap } from './instance.ts';
 import { specialNpc, recoverTrip, tickTravel } from './travel.ts';
 import { questScript, showQuests } from './quests.ts';
@@ -96,6 +98,8 @@ export class Player {
   mutedUntil = 0;
   readonly kick: (text: string) => void;
   private nextPoison = 0;
+  /** When a ridden mount next tires a point. */
+  nextTire = 0;
   readonly buffs = new Buffs(this);
   readonly c: Character;
   readonly config: Config;
@@ -263,6 +267,7 @@ export class Player {
       this.c.hp = Math.max(0, this.c.hp - drain);
       this.stats('hp');
     }
+    tire(this, now);
     // Poison takes its x in HP each second, but never the last one.
     const poison = this.ailing(125);
     if (poison && this.c.hp > 1 && now >= this.nextPoison && !this.invulnerable) {
@@ -316,6 +321,7 @@ export class Player {
       if (!this.c.hp && map === 0) {
         this.c.hp = Math.min(this.c.maxHp, 50);
         this.stats('hp');
+        if (this.instance?.revive?.(this)) return;
         if (this.instance) return this.leaveInstance();
         if (this.warp(this.field.info.ReturnMapId ?? 0)) return;
       } else if (this.c.hp && map === -1) {
@@ -328,8 +334,11 @@ export class Player {
           !this.data.maps.has(portal.DestinationMapId ?? 0)
         )
           this.notice('That destination is unavailable in this map set.');
+        const scripted = portal?.DestinationMapId === 999999999 && portalScripts[portal.Script ?? ''];
         if (portal && this.instance?.portal) {
           if (!this.inTransit && this.instance.portal(this, portal)) return;
+        } else if (scripted && !this.inTransit) {
+          if (scripted(this)) return;
         } else if (
           portal &&
           !privateMap(portal.DestinationMapId ?? 0) &&

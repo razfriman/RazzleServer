@@ -6793,3 +6793,132 @@ svg.emblem {
 #tip .levels li.next b {
   color: #9fd1ff;
 }
+
+/* ---- Monster Carnival: the score bar under the clock, and its window ---- */
+#carnival-bar {
+  position: absolute;
+  z-index: 12;
+  left: 50%;
+  top: calc(58px * var(--ui, 1));
+  translate: -50% 0;
+  display: flex;
+  align-items: center;
+  gap: calc(6px * var(--ui, 1));
+  padding: calc(4px * var(--ui, 1));
+  border: 2px solid #ffffffcc;
+  border-radius: 999px;
+  background: linear-gradient(#2b3550ee, #161d30ee);
+  box-shadow: 0 6px 18px #0006;
+  color: #fff;
+  font: 800 calc(14px * var(--ui, 1)) / 1 var(--font, system-ui);
+}
+#carnival-bar .side {
+  display: flex;
+  align-items: baseline;
+  gap: calc(6px * var(--ui, 1));
+  padding: calc(5px * var(--ui, 1)) calc(12px * var(--ui, 1));
+  border-radius: 999px;
+  white-space: nowrap;
+}
+#carnival-bar .side b {
+  font-size: 0.75em;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  opacity: 0.85;
+}
+#carnival-bar .red {
+  background: linear-gradient(#e2574c, #a8261c);
+}
+#carnival-bar .blue {
+  background: linear-gradient(#4f8be8, #2350a8);
+}
+#carnival-bar .you {
+  background: linear-gradient(#ffb357, #e0730f);
+}
+#carnival-bar .mine {
+  box-shadow: inset 0 0 0 2px #fff;
+}
+#carnival-bar button {
+  min-height: 0;
+  padding: calc(5px * var(--ui, 1)) calc(12px * var(--ui, 1));
+  font-size: 0.8em;
+}
+.w-carnival {
+  width: 340px;
+}
+.w-carnival .tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.w-carnival .tabs button,
+.w-carnival .tabs button:hover,
+.w-carnival .tabs button:active {
+  min-height: 28px;
+  padding: 0;
+  border: 1px solid #7088ab;
+  border-radius: 7px;
+  background: linear-gradient(#fff, #e6ecf4);
+  box-shadow: none;
+  color: #22304a;
+  font:
+    900 12px/1 Nunito,
+    system-ui,
+    sans-serif;
+  text-shadow: none;
+  transform: none;
+}
+.w-carnival .tabs [aria-selected='true'] {
+  border-color: #a4480a;
+  background: linear-gradient(#ffb357, #f0811c);
+  color: #fff;
+  text-shadow: 0 1px #8a3c06;
+}
+.w-carnival .cp {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.w-carnival .list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  height: 300px;
+  overflow-y: auto;
+  padding: 5px;
+}
+.w-carnival .offer {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 4px 6px 4px 10px;
+  border: 1px solid #e0e5ec;
+  border-radius: 9px;
+  background: #fff;
+}
+.w-carnival .offer:hover {
+  border-color: #ffc98a;
+}
+.w-carnival .what {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.w-carnival .what small {
+  color: #6a7690;
+  font-weight: 700;
+  line-height: 1.25;
+}
+.w-carnival .offer button {
+  flex: 0 0 auto;
+  min-width: 74px;
+}
+.w-carnival footer small {
+  color: #6a7690;
+  font-weight: 700;
+}

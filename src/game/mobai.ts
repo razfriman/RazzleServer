@@ -404,7 +404,7 @@ export function mobGuard(m: Mob, magic: boolean, now: number) {
   return up && up.until > now ? up.x / 100 : 1;
 }
 
-function boost(m: Mob, id: number, x: number, until: number) {
+export function boost(m: Mob, id: number, x: number, until: number) {
   m.boosts ??= new Map();
   m.boosts.set(id, { x, until });
 }
@@ -422,13 +422,18 @@ const words: Record<number, string> = {
 /** A monster's skill takes hold of a player, by its chance; Holy Shield keeps every one off. */
 export function afflict(m: Mob, q: Player, id: number, level: number, now: number) {
   const s = q.channel.data.mobSkills.get(id)?.[level];
+  if (!s || q.channel.random() * 100 >= (s.Chance ?? 100)) return false;
+  return ail(q, id, level, now, m.position.x);
+}
+/** Lay a monster skill's ailment on a player, chance aside; Holy Shield keeps it off. */
+export function ail(q: Player, id: number, level: number, now: number, from?: number) {
+  const s = q.channel.data.mobSkills.get(id)?.[level];
   if (!s || !words[id] || q.buffs.active(2321005)) return false;
-  if (q.channel.random() * 100 >= (s.Chance ?? 100)) return false;
   q.ailments.set(id, {
     until: now + (s.Duration ?? 10) * 1000,
     level,
     x: s.ParameterA ?? 0,
-    ...(id === 128 && { from: m.position.x }),
+    ...(id === 128 && { from: from ?? q.body.position.x }),
   });
   q.notice(words[id]!);
   return true;

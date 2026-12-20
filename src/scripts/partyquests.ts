@@ -28,6 +28,8 @@ import {
 import { award } from '../game/combat.ts';
 import { amoriaNpcs } from './amoria.ts';
 import { pirateNpcs } from './pirate.ts';
+import { kenta, kentaInside } from '../game/breeding.ts';
+import { carnivalNpc } from './carnival.ts';
 import type { Player } from '../game/player.ts';
 
 const run = (p: Player, spec: QuestSpec) =>
@@ -828,5 +830,8 @@ for (const [id, script] of amoriaNpcs) npcs.set(id, script);
 for (const [id, script] of pirateNpcs) npcs.set(id, script);
 
 export function partyNpc(p: Player, id: number): Script | undefined {
+  if (id >= 2042000 && id <= 2042004) return carnivalNpc(p, id);
+  if (id === 2060005) return kenta(p);
+  if (id === 9060000) return kentaInside(p);
   return npcs.get(id)?.(p);
 }

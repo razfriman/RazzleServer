@@ -1,4 +1,6 @@
 import type { Player } from '../game/player.ts';
+import { mountNeed, mountSlot, mountState, riding } from '../game/mounts.ts';
+import { Carnival } from '../game/carnival.ts';
 import { point, type Skill } from '../game/data.ts';
 import { specialKind, specials } from '../client/cashitems.ts';
 import { tab } from '../game/character.ts';
@@ -512,6 +514,13 @@ export class Adventure {
       int,
       luk,
       next: experience[c.level] ?? 1,
+      ...(c.items.some((i) => i.slot === mountSlot) && {
+        mount: {
+          ...mountState(this.p),
+          need: mountNeed(mountState(this.p).level),
+          riding: !!riding(this.p),
+        },
+      }),
       ...(this.p.admin && { admin: { ...this.tools.flags } }),
       items: c.items.map(({ id, slot, quantity, bonus, slots, successes, pet, serial }) => ({
         id,
@@ -535,6 +544,17 @@ export class Adventure {
     }
   }
   private lastJournal = '';
+  private lastCarnival = '';
+  private carnivalAt = 0;
+  /** The Carnival window's state, sent when it changes. */
+  private carnival() {
+    const run = this.p.instance;
+    const view = run instanceof Carnival ? run.view(this.p) : undefined;
+    const text = JSON.stringify({ type: 'carnival', view });
+    if (text === this.lastCarnival || (!view && !this.lastCarnival)) return;
+    this.lastCarnival = view ? text : '';
+    this.send({ type: 'carnival', view }, text);
+  }
   /** Equipment's share of each stat, and the stat window's details. */
   private abilities() {
     const { p } = this,
@@ -1123,6 +1143,10 @@ export class Adventure {
   step(now: number) {
     this.patrol();
     this.autoLoot(now);
+    if (now >= this.carnivalAt) {
+      this.carnivalAt = now + 500;
+      this.carnival();
+    }
     const p = this.p,
       m = this.motion;
     if (!p.c.hp) {
@@ -1132,6 +1156,9 @@ export class Adventure {
     // Equipment raises speed and jump within the client's caps.
     m.speed = Math.min(140, Math.max(100, 100 + equipped(p, 'Speed')));
     m.jumpPower = Math.min(123, Math.max(100, 100 + equipped(p, 'Jump')));
+    // A ridden mount carries its rider at its own pace.
+    const mounted = riding(p);
+    if (mounted) m.speed = Math.max(m.speed, mounted.speed);
     // A monster's hold: a stun roots the player, a seduction walks them toward
     // the monster, and a slow drags their feet to a fifth of their speed.
     const stun = p.ailing(123),
@@ -1436,6 +1463,13 @@ export class Adventure {
         this.packet(In.DistributeSp, new Writer().i32(msg.id));
         if (c.sp === before) this.notice('Check skill prerequisites and remaining points.');
         return;
+      }
+      case 'carnival': {
+        const run = p.instance;
+        if (!(run instanceof Carnival)) return;
+        const why = run.buy(p, msg.tab, msg.index);
+        if (why) this.notice(why);
+        return this.carnival();
       }
       case 'cast': {
         if (p.ailing(123)) return this.notice('You are stunned.');

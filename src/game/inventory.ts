@@ -103,6 +103,9 @@ export function bodySlots(ref: ItemInfo): number[] {
   if (kind === 111) return [-12, -13, -15, -16];
   if (kind === 112) return [-17];
   if (kind === 180) return [-14];
+  // A mount and its saddle.
+  if (kind === 190) return [-18];
+  if (kind === 191) return [-19];
   if (kind === 181) return [-21 - (ref.MapleId % 10)];
   const slot = [1, 2, 3, 4, 5, 5, 6, 7, 8, 10, 9][kind - 100];
   return slot ? [-slot] : [];

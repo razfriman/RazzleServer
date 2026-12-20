@@ -54,6 +54,8 @@ export interface MapInfo {
   Bgm?: string;
   /** Rectangles party quests check players against, such as box tops. */
   Areas?: { X1: number; Y1: number; X2: number; Y2: number }[];
+  /** A Monster Carnival battle field's rules. */
+  Carnival?: CarnivalField;
 }
 export interface Offer {
   MapleId: number;
@@ -123,6 +125,12 @@ export interface MobInfo {
   /** Attacks players on sight, not only once hit. */
   IsFirstAttack?: boolean;
   BanMap?: number;
+  /** Carnival points its killer's team earns, in the Monster Carnival. */
+  CarnivalPoints?: number;
+  /** Other monsters hurt it, as they do a guarded animal. */
+  IsDamagedByMob?: boolean;
+  /** Seconds between the items it drops by itself. */
+  DropPeriod?: number;
   BanPortal?: string;
   HealthRecovery?: number;
   IsBoss?: boolean;
@@ -166,6 +174,22 @@ export type ItemInfo = Partial<Record<(typeof bonuses)[number], number>> & {
   PetSkills?: string[];
   /** Pet food: fullness it gives, and the pets that eat it. */
   PetFood?: number;
+  /** A mount: 1 the Hog, 2 the Silver Mane, 3 the Red Draco. */
+  Mount?: number;
+  /** A saddle: the mounts it fits. */
+  SaddleFor?: number[];
+  /** Mount food: tiredness it takes away. */
+  MountFood?: number;
+  /** A catching item: the monster it takes, what it becomes, and its reach [left, top, right, bottom]. */
+  Catch?: { Mob: number; Create: number; Box: [number, number, number, number] };
+  /** Used as it is picked up, as the Monster Carnival's items are. */
+  OnPickup?: boolean;
+  /** Carnival points it gives. */
+  CarnivalPoints?: number;
+  /** The carnival curse it lays on the other team, by MCSkill index. */
+  CarnivalCurse?: number;
+  /** It works on the whole party. */
+  Party?: boolean;
   PetFoodFor?: number[];
   Weather?: string;
   WeatherFloat?: number;
@@ -290,6 +314,7 @@ export function loadData(folder: string) {
     items,
     mobs: table<MobInfo>('Mobs'),
     mobSkills: table<Record<number, MobSkill>>('MobSkills'),
+    carnival: read<{ Carnival?: CarnivalTables }>('MobSkills').Carnival ?? { Curses: [], Guardians: [] },
     skills: table<Record<number, Skill>>('Skills'),
     skillMasters: new Map(
       Object.entries(read<{ Masters?: Record<string, number> }>('Skills').Masters ?? {}).map(
@@ -317,3 +342,53 @@ export function loadData(folder: string) {
   };
 }
 export type Data = ReturnType<typeof loadData>;
+
+export interface CarnivalSpot {
+  X: number;
+  Y: number;
+  Foothold?: number;
+  /** Which team's side, on a divided field. */
+  Team?: number;
+}
+export interface CarnivalField {
+  /** The monsters a team may send, with their cost in carnival points. */
+  Mobs: { Id: number; Cost: number; Respawn: number }[];
+  MobSpots: CarnivalSpot[];
+  /** How many monsters each team may send. */
+  MobMax?: number;
+  /** The curses on offer, as indexes into the carnival's curse table. */
+  Curses: number[];
+  /** The guardians on offer, as indexes into the guardian table. */
+  Guardians: number[];
+  GuardianSpots: CarnivalSpot[];
+  GuardianMax?: number;
+  Divided?: boolean;
+  /** Carnival points lost on dying. */
+  DeathCost?: number;
+  /** Seconds a match lasts, and the extra time a draw adds. */
+  Seconds?: number;
+  Extra?: number;
+  /** Seconds the result shows before the teams leave. */
+  Finish?: number;
+  WinMap?: number;
+  LoseMap?: number;
+  ReactorRed?: number;
+  ReactorBlue?: number;
+  /** Points differences that change the drop odds, and how much. */
+  Gaps: number[];
+  Climax?: number;
+  Odds: Record<string, number>[];
+}
+export interface CarnivalSkill {
+  Skill?: number;
+  Level?: number;
+  Cost: number;
+  /** 1 one player, 2 the whole team. */
+  Target?: number;
+  Name?: string;
+  Description?: string;
+}
+export interface CarnivalTables {
+  Curses: CarnivalSkill[];
+  Guardians: CarnivalSkill[];
+}

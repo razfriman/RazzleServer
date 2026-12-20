@@ -216,6 +216,49 @@ function map(id: number, img: Props): Json {
     SpawnPoints: spawns,
     Npcs: npcs,
     Areas: areas.length ? areas : undefined,
+    Carnival: carnival(props(img.get('monsterCarnival'))),
+  });
+}
+
+/** A Monster Carnival battle field's rules, from its map's monsterCarnival node. */
+function carnival(mc: Props): Json | undefined {
+  if (!mc.size) return undefined;
+  const spots = (node: Props) =>
+    numbered(node).map((s) =>
+      clean({ X: num(s, 'x') ?? 0, Y: num(s, 'y') ?? 0, Foothold: num(s, 'fh'), Team: num(s, 'team') }),
+    );
+  const list = (node: Props) =>
+    [...node]
+      .filter(([k]) => /^\d+$/.test(k))
+      .sort(([x], [y]) => Number(x) - Number(y))
+      .map(([, v]) => Number(v));
+  const reward = props(mc.get('reward'));
+  return clean({
+    Mobs: numbered(props(mc.get('mob'))).map((m) => ({
+      Id: num(m, 'id') ?? 0,
+      Cost: num(m, 'spendCP') ?? 0,
+      Respawn: num(m, 'mobTime') ?? 0,
+    })),
+    MobSpots: spots(props(mc.get('mobGenPos'))),
+    MobMax: num(mc, 'mobGenMax'),
+    Curses: list(props(mc.get('skill'))),
+    Guardians: list(props(mc.get('guardian'))),
+    GuardianSpots: spots(props(mc.get('guardianGenPos'))),
+    GuardianMax: num(mc, 'guardianGenMax'),
+    Divided: flag(mc, 'mapDivided') || undefined,
+    DeathCost: num(mc, 'deathCP'),
+    Seconds: num(mc, 'timeDefault'),
+    Extra: num(mc, 'timeExpand'),
+    Finish: num(mc, 'timeFinish'),
+    WinMap: num(mc, 'rewardMapWin'),
+    LoseMap: num(mc, 'rewardMapLose'),
+    ReactorRed: num(mc, 'reactorRed'),
+    ReactorBlue: num(mc, 'reactorBlue'),
+    Gaps: list(props(reward.get('cpDiff'))),
+    Climax: num(reward, 'climax'),
+    Odds: numbered(props(reward.get('probChange'))).map((o) =>
+      Object.fromEntries([...o].map(([k, v]) => [k, Number(v)])),
+    ),
   });
 }
 
@@ -260,6 +303,7 @@ function mob(id: number, img: Props, linked?: Props): Json {
     });
   }
   const banMap = props(props(props(info.get('ban')).get('banMap')).get('0'));
+  const carnivalPoints = num(info, 'getCP');
   const revive = [...props(info.get('revive'))]
     .filter(([k]) => /^\d+$/.test(k))
     .sort(([x], [y]) => Number(x) - Number(y))
@@ -299,6 +343,10 @@ function mob(id: number, img: Props, linked?: Props): Json {
     IsFirstAttack: flag(info, 'firstAttack'),
     // Banish sends players here.
     BanMap: num(banMap, 'field'),
+    CarnivalPoints: carnivalPoints,
+    // Hurt by other monsters, and dropping its item every so many seconds, as a guarded animal is.
+    IsDamagedByMob: flag(info, 'damagedByMob') || undefined,
+    DropPeriod: num(info, 'dropItemPeriod'),
     BanPortal: text(banMap, 'portal') || undefined,
     IsSelfDestruction: info.has('selfDestruction'),
     IsBoss: flag(info, 'boss'),
@@ -411,6 +459,28 @@ function item(id: number, node: Props): Json {
         Success: num(info, 'success') ?? 100,
       };
   }
+  // Mount food: how much tiredness it takes away.
+  if (kind === 226) out.MountFood = -(num(spec, 'incFatigue') ?? 0) || undefined;
+  // A catching item: the monster it takes, the item it turns into, and its reach.
+  if (num(info, 'mob') && kind === 227)
+    out.Catch = {
+      Mob: num(info, 'mob'),
+      Create: num(info, 'create') ?? 0,
+      Box: [
+        num(info, 'left') ?? -100,
+        num(info, 'top') ?? -100,
+        num(info, 'right') ?? 100,
+        num(info, 'bottom') ?? 50,
+      ],
+    };
+  // Monster Carnival items, used as they are picked up: carnival points, a
+  // curse on the other team (its MCSkill index), or a cure for one's party.
+  if (flag(spec, 'consumeOnPickup')) {
+    out.OnPickup = true;
+    out.CarnivalPoints = num(spec, 'cp') || undefined;
+    out.CarnivalCurse = num(spec, 'nuffSkill') ?? undefined;
+    out.Party = flag(spec, 'party') || undefined;
+  }
   // Pet food: how much it fills, and which pets eat it.
   if (kind === 212) {
     out.PetFood = num(spec, 'inc');
@@ -444,12 +514,24 @@ function items(a: WzSource) {
   const out: Record<number, Json> = {};
   // Equipment lives under Character, one image per piece.
   for (const dir of a.list('Character')?.dirs ?? []) {
-    if (['Afterimage', 'Face', 'Hair', 'TamingMob'].includes(dir)) continue;
+    if (['Afterimage', 'Face', 'Hair'].includes(dir)) continue;
     for (const image of a.list('Character/' + dir)?.images ?? []) {
       const id = idOf(image);
       const info = props(a.get(`Character/${dir}/${image}/info`));
       if (id < 1000000) continue;
       out[id] = equip(id, info);
+      // A mount names which of the three it is; a saddle lists the mounts it fits.
+      if (dir === 'TamingMob') {
+        const fits = [...(a.image(`Character/${dir}/${image}`) ?? [])]
+          .map(([k]) => k)
+          .filter((k) => /^\d+$/.test(k))
+          .map(Number);
+        out[id] = clean({
+          ...out[id],
+          Mount: num(info, 'tamingMob') || undefined,
+          SaddleFor: fits.length ? fits : undefined,
+        });
+      }
       // Pet equipment: a hat names the pets it fits; the 181 pieces are the
       // pet's own skills, such as picking up mesos.
       if (dir === 'PetEquip') {
@@ -576,6 +658,22 @@ function skills(a: WzSource) {
   }
   return out;
 }
+/** The Monster Carnival's curses and guardians, each a monster skill at a cost in carnival points. */
+function carnivalTables(a: WzSource) {
+  const table = (path: string) =>
+    numbered(props(a.image(path))).map((s) =>
+      clean({
+        Skill: num(s, 'mobSkillID'),
+        Level: num(s, 'level'),
+        Cost: num(s, 'spendCP') ?? 0,
+        // 1 one player, 2 the whole team.
+        Target: num(s, 'target'),
+        Name: text(s, 'name')?.trim(),
+        Description: text(s, 'desc')?.trim(),
+      }),
+    );
+  return { Curses: table('Skill/MCSkill.img'), Guardians: table('Skill/MCGuardian.img') };
+}
 function mobSkills(a: WzSource) {
   const out: Record<number, Json> = {};
   for (const [k, v] of a.image('Skill/MobSkill.img') ?? []) {
@@ -673,7 +771,7 @@ export function extract(a: WzSource, baseFolder?: string): Extracted {
     Items: { Data: items(a) },
     Npcs: { Data: npcs(a, base('Npcs')) },
     Skills: { Data: skills(a), Requirements: skillRequirements(a), Masters: skillMasters(a) },
-    MobSkills: { Data: mobSkills(a) },
+    MobSkills: { Data: mobSkills(a), Carnival: carnivalTables(a) },
     Strings: strings(a),
     Looks: { Data: looks(a) },
     Quests: { Data: readQuests(a) },

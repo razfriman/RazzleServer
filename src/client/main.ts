@@ -9,6 +9,7 @@ import type {
   Stats,
   MapView,
 } from '../browser/messages.ts';
+import type { CarnivalView } from '../game/carnival.ts';
 import { hero } from './sprites.ts';
 import { Scene } from './scene.ts';
 import { setVolume, sfx, soundOn, tone, toggle, volume } from './sound.ts';
@@ -344,6 +345,10 @@ function signature(kind: string) {
       return JSON.stringify([s.skills, s.sp, s.job, keyVersion, pending, skillBook]);
     case 'quests':
       return JSON.stringify([questLog, questTab]);
+    case 'carnival': {
+      const { seconds: _, ...rest } = carnivalView ?? ({} as Partial<CarnivalView>);
+      return JSON.stringify([rest, carnivalTab]);
+    }
     case 'friends': {
       const { trade: _, stall: __, messenger: ___, game: ____, ...rest } = crowd ?? {};
       return JSON.stringify([rest, friendsTab]);
@@ -1113,7 +1118,12 @@ const petSlots: [number, number, number, string][] = [
   [-27, 6, 3, 'Others'],
 ];
 let bagTab = 2;
-let equipTab: 'character' | 'pet' = 'character';
+// The mount's side: the mount and its saddle.
+const mountSlots: [number, number, number, string][] = [
+  [-18, 1, 1, 'Mount'],
+  [-19, 1, 2, 'Saddle'],
+];
+let equipTab: 'character' | 'pet' | 'mount' = 'character';
 function equipWindow(s: Stats) {
   const equip = frame('w-equip', 'Equipment');
   const tabs = node('div', '', 'tabs');
@@ -1121,6 +1131,7 @@ function equipWindow(s: Stats) {
   for (const [key, name] of [
     ['character', 'Character'],
     ['pet', 'Pet'],
+    ['mount', 'Mount'],
   ] as const) {
     const tab = button(name, () => {
       equipTab = key;
@@ -1130,19 +1141,22 @@ function equipWindow(s: Stats) {
     tab.setAttribute('aria-selected', String(equipTab === key));
     tabs.append(tab);
   }
-  const doll = node('div', '', 'doll' + (equipTab === 'pet' ? ' pet' : ''));
+  const doll = node('div', '', 'doll' + (equipTab === 'character' ? '' : ' pet'));
   const face = node('canvas', '', 'portrait');
   face.width = 288;
-  face.height = equipTab === 'pet' ? 288 : 360;
+  face.height = equipTab === 'character' ? 360 : 288;
   const pet = s.items.find((it) => it.pet?.out);
+  const steed = s.items.find((it) => it.slot === -18);
   if (equipTab === 'pet') {
     if (pet) drawPet(face, pet.id, s.items.find((it) => it.slot === -14)?.id);
+  } else if (equipTab === 'mount') {
+    if (steed) drawMount(face, steed.id, s.items.find((it) => it.slot === -19)?.id);
   } else {
     const look = el('avatar').dataset.look;
     if (look) drawPortrait(face, look);
   }
   doll.append(face);
-  const slots = equipTab === 'pet' ? petSlots : equipSlots;
+  const slots = equipTab === 'pet' ? petSlots : equipTab === 'mount' ? mountSlots : equipSlots;
   for (const [slot, col, row, label] of slots) {
     const i = s.items.findIndex((it) => it.slot === slot);
     const c = cell(s.items[i], i, label);
@@ -1151,12 +1165,41 @@ function equipWindow(s: Stats) {
   }
   const worn = slots.filter(([slot]) => s.items.some((it) => it.slot === slot)).length;
   const summary = node('footer');
-  summary.append(
-    node('b', equipTab === 'pet' ? (pet?.pet?.name ?? 'No pet out') : 'Equipped'),
-    node('output', `${worn} / ${slots.length}`, 'box'),
-  );
+  if (equipTab === 'mount') {
+    const m = s.mount;
+    summary.append(
+      node('b', steed ? `Level ${m?.level ?? 1}` : 'No mount'),
+      node('output', m ? (m.need ? `EXP ${m.exp} / ${m.need}` : 'EXP max') : '—', 'box'),
+      node(
+        'output',
+        m ? `Tired ${m.tiredness}%` : '—',
+        'box' + ((m?.tiredness ?? 0) >= 80 ? ' warn' : ''),
+      ),
+    );
+  } else
+    summary.append(
+      node('b', equipTab === 'pet' ? (pet?.pet?.name ?? 'No pet out') : 'Equipped'),
+      node('output', `${worn} / ${slots.length}`, 'box'),
+    );
   equip.append(tabs, doll, summary);
   return equip;
+}
+/** The worn mount standing, with its saddle when it fits. */
+function drawMount(canvas: HTMLCanvasElement, mount: number, saddle: number | undefined, attempt = 0) {
+  // A mount's frame holds its pieces: the first standing frame's, mount then saddle.
+  const body = art.frames(`Character/TamingMob/0${mount}.img/stand1/0`);
+  const seat = saddle ? art.frames(`Character/TamingMob/0${saddle}.img/${mount}/stand1/0`) : undefined;
+  const c = canvas.getContext('2d')!;
+  if (body?.length && (!saddle || seat)) {
+    const k = canvas.width / 140;
+    c.setTransform(k, 0, 0, k, 0, 0);
+    c.imageSmoothingEnabled = false;
+    c.clearRect(0, 0, 140, canvas.height / k);
+    const y = canvas.height / k - 16;
+    if ([...body, ...(seat ?? [])].every((piece) => art.draw(c, piece, 70, y, true))) return;
+  }
+  if (attempt < 40)
+    setTimeout(() => canvas.isConnected && drawMount(canvas, mount, saddle, attempt + 1), 100);
 }
 /** The pet that is out, standing, with its hat when it wears one. */
 function drawPet(canvas: HTMLCanvasElement, pet: number, hat: number | undefined, attempt = 0) {
@@ -1491,6 +1534,105 @@ function skillWindow(s: Stats) {
 // The quest log: what is in progress with its goals, and what is open to start.
 type QuestLog = Extract<Message, { type: 'quests' }>;
 let questLog: QuestLog | undefined;
+
+// ---- The Monster Carnival: its window, and the score bar over the field ----
+let carnivalView: CarnivalView | undefined;
+let carnivalTab = 0;
+const sides = ['Red', 'Blue'] as const;
+function carnival(view: CarnivalView | undefined) {
+  const was = carnivalView;
+  carnivalView = view;
+  carnivalBar(view);
+  if (view && !was) {
+    signatures.set('carnival', signature('carnival'));
+    desk.show('carnival', { build: () => carnivalWindow(), at: [0.98, 0.2] });
+  } else if (!view && desk.has('carnival')) {
+    quietClose = true;
+    desk.close('carnival');
+    quietClose = false;
+  } else refreshWindows('carnival');
+}
+function carnivalBar(view: CarnivalView | undefined) {
+  let bar = document.getElementById('carnival-bar');
+  if (!view) return bar?.remove();
+  if (!bar) {
+    bar = node('div', '', '');
+    bar.id = 'carnival-bar';
+    bar.setAttribute('role', 'status');
+    document.getElementById('clock')!.after(bar);
+  }
+  bar.replaceChildren(
+    ...view.sides.map((s, i) => {
+      const side = node(
+        'span',
+        '',
+        'side ' + sides[i]!.toLowerCase() + (i === view.team ? ' mine' : ''),
+      );
+      side.append(node('b', sides[i]!), node('output', `${s.total} CP`));
+      return side;
+    }),
+  );
+  const mine = node('span', '', 'side you');
+  mine.append(node('b', 'You'), node('output', `${view.cp} CP`));
+  bar.append(mine);
+  // A button to bring the window back after closing it.
+  if (!desk.has('carnival'))
+    bar.append(button('Carnival', () => carnival(carnivalView && { ...carnivalView }), 'gold'));
+}
+function carnivalWindow() {
+  const v = carnivalView;
+  const w = frame('w-carnival', 'Monster Carnival');
+  if (!v) return w;
+  const tabs = node('div', '', 'tabs');
+  tabs.setAttribute('role', 'tablist');
+  ['Summon', 'Curse', 'Guardian'].forEach((name, t) => {
+    const tab = button(name, () => {
+      carnivalTab = t;
+      refreshWindows('carnival');
+    });
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-selected', String(carnivalTab === t));
+    tabs.append(tab);
+  });
+  const head = node('div', '', 'well cp');
+  head.append(
+    node('b', `${sides[v.team] ?? ''} team · Room ${v.room}`),
+    node('output', `${v.cp} CP to spend`, 'box'),
+  );
+  const list = node('div', '', 'well list');
+  list.dataset.scroll = 'carnival';
+  const rows =
+    carnivalTab === 0
+      ? v.mobs.map((m) => ({ name: m.name, cost: m.cost, about: '', done: false }))
+      : carnivalTab === 1
+        ? v.curses.map((c) => ({ ...c, done: false }))
+        : v.guardians.map((g) => ({ ...g, done: g.placed }));
+  rows.forEach((r, index) => {
+    const row = node('div', '', 'offer');
+    const text = node('div', '', 'what');
+    text.append(node('b', r.name));
+    if (r.about) text.append(node('small', r.about));
+    const go = clientButton(r.done ? 'Placed' : `${r.cost} CP`, () =>
+      send({ type: 'carnival', tab: carnivalTab, index }),
+    );
+    go.disabled = v.over || r.done || v.cp < r.cost;
+    row.append(text, go);
+    list.append(row);
+  });
+  const foot = node('footer');
+  foot.append(
+    node(
+      'small',
+      carnivalTab === 0
+        ? `Sent ${v.sent[v.team] ?? 0} of ${v.mobMax} monsters`
+        : carnivalTab === 2
+          ? `Up to ${v.guardianMax} guardians`
+          : 'Party curses take hold of each at 80%',
+    ),
+  );
+  w.append(tabs, head, list, foot);
+  return w;
+}
 let questTab: 'active' | 'open' = 'active';
 function rewards(r: QuestLog['active'][number]['reward']) {
   const row = node('div', '', 'rewards');
@@ -1880,6 +2022,9 @@ function receive(msg: Message) {
       questLog = msg;
       scene.marks = msg.marks;
       refreshWindows();
+      break;
+    case 'carnival':
+      carnival(msg.view);
       break;
     case 'community':
       community(msg);

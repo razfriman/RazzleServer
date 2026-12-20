@@ -74,6 +74,16 @@ export class Reactors {
       this.list.set(r.oid, r);
     }
   }
+  /** Place a reactor the map doesn't have, as a Carnival guardian. */
+  add(spawn: ReactorSpawn, oid: number) {
+    const r = { oid, spawn, state: 0, hits: 0, resetAt: 0, readyAt: 0 };
+    this.list.set(oid, r);
+    this.stamp++;
+    return r;
+  }
+  remove(oid: number) {
+    if (this.list.delete(oid)) this.stamp++;
+  }
   /** Strike the nearest hittable reactor in front of the player; true when one was struck. */
   strike(p: Player, left: boolean, reach: number) {
     const at = p.body.position;
@@ -85,6 +95,7 @@ export class Reactors {
       const s = r.spawn.kind.states[r.state];
       if (r.resetAt || now < r.readyAt) continue;
       if (s?.hit === undefined && !quest?.hittable?.(this.field, r)) continue;
+      if (quest?.shielded?.(p, this.field, r)) continue;
       const dx = r.spawn.x - at.x;
       if ((left ? -dx : dx) < -30 || Math.abs(dx) > reach || Math.abs(r.spawn.y - at.y) > 90) continue;
       if (Math.abs(dx) < bestDistance) ((best = r), (bestDistance = Math.abs(dx)));

@@ -21,7 +21,10 @@ export interface QuestSpec {
    * A guild quest: a guild master or junior master registers, and members of
    * the guild join during a strategy time before the way opens.
    */
-  team?: { kind: 'guild'; /** Seconds members have to join. */ strategy: number };
+  team?:
+    | { kind: 'guild'; /** Seconds members have to join. */ strategy: number }
+    /** One player alone, party or not, each in a room of their own. */
+    | { kind: 'solo' };
   /** Where the party gathers to start. */
   recruit: number;
   levels: [number, number];
@@ -88,22 +91,28 @@ export class PartyQuest implements Instance {
   /** Start a run for the leader's party, or say why it cannot start. */
   static start(p: Player, spec: QuestSpec): string | undefined {
     if (spec.team?.kind === 'guild') return PartyQuest.register(p, spec);
-    const party = p.social.party(p);
+    const alone = spec.team?.kind === 'solo';
+    const party = alone ? undefined : p.social.party(p);
     // Administrators may enter alone, to try a quest out.
-    const solo = p.admin && !party;
+    const solo = alone || (p.admin && !party);
     if (!party && !solo) return 'You need a party to take on this quest.';
     if (party && party.leader !== p.c.id) return 'Your party leader must talk to me to start.';
-    if (p.c.map !== spec.recruit) return 'Gather your party here first.';
-    for (const run of p.channel.instances)
-      if (run instanceof PartyQuest && run.spec === spec && run.active)
-        return 'Another party is inside right now. Please wait, or try another channel.';
+    if (p.c.map !== spec.recruit)
+      return alone ? 'Come and see me here first.' : 'Gather your party here first.';
+    if (!alone)
+      for (const run of p.channel.instances)
+        if (run instanceof PartyQuest && run.spec === spec && run.active)
+          return 'Another party is inside right now. Please wait, or try another channel.';
     const group = solo ? [p] : p.social.nearby(p);
     const [min, max] = spec.size,
       [low, high] = spec.levels;
-    if (!p.admin && (group.length < min || group.length > max))
+    if (!p.admin && !alone && (group.length < min || group.length > max))
       return `This quest needs ${min === max ? min : `${min} to ${max}`} party members here.`;
     const off = group.find((q) => q.c.level < low || q.c.level > high);
-    if (off && !p.admin) return `Every member must be level ${low} to ${high}; ${off.c.name} is not.`;
+    if (off && !p.admin)
+      return alone
+        ? `You must be level ${low} to ${high}.`
+        : `Every member must be level ${low} to ${high}; ${off.c.name} is not.`;
     const rule = p.admin ? undefined : spec.rule?.(group);
     if (rule) return rule;
     // A member reading an NPC's words is free; trading or shopping is not.
@@ -121,6 +130,7 @@ export class PartyQuest implements Instance {
    * first map at once and members of the guild may join until strategy time ends.
    */
   private static register(p: Player, spec: QuestSpec): string | undefined {
+    const strategy = spec.team?.kind === 'guild' ? spec.team.strategy : 0;
     const g = p.social.guilds.of(p);
     // Administrators may enter alone, to try a quest out, with or without a guild.
     if (!g && !p.admin) return 'You need to be in a guild to take on this quest.';
@@ -140,14 +150,14 @@ export class PartyQuest implements Instance {
     const run = new PartyQuest(spec, p, [p]);
     run.guild = g?.id ?? 0;
     run.joining = true;
-    run.deadline = p.channel.now() + spec.team!.strategy * 1000;
+    run.deadline = p.channel.now() + strategy * 1000;
     p.channel.instances.add(run);
     spec.setup?.(run);
     run.warpAll(spec.entry(run));
     if (g)
       for (const q of p.social.guilds.present(g))
         q.notice(
-          `${g.name} is taking on ${spec.title}. Join through the excavation site's recruiter in the next ${Math.round(spec.team!.strategy / 60)} minutes.`,
+          `${g.name} is taking on ${spec.title}. Join through the excavation site's recruiter in the next ${Math.round(strategy / 60)} minutes.`,
         );
     return undefined;
   }

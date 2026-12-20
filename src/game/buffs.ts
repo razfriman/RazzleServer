@@ -50,6 +50,8 @@ export const Effect = {
   manaReflection: 0x40000000,
   hamstring: 0x100000,
   blind: 0x2000000,
+  /** Monster Rider: which mount is ridden, 1 to 3. */
+  riding: 0x10000000,
 } as const;
 /** The elemental charges, each for a sword (odd ids) or a blunt weapon (even ones). */
 export const charges: Record<number, string> = {
@@ -91,7 +93,7 @@ export class Buffs {
     const booster = this.effects.get(0x800);
     return booster && boosters.get(booster.source)?.includes(kind) ? booster.value : 0;
   }
-  private apply(source: number, duration: number, values: Bonuses) {
+  apply(source: number, duration: number, values: Bonuses) {
     const list = Object.entries(values).filter(([, value]) => value);
     if (!list.length) return false;
     const bits = list.reduce((mask, [key]) => mask | Number(key), 0);
@@ -101,7 +103,8 @@ export class Buffs {
       this.effects.set(Number(key), { source, value: value!, expires });
       w.i16(value!)
         .i32(source)
-        .i16(Math.floor(duration / 100));
+        // The client counts in tenths of a second, up to its 16-bit limit; the server keeps the real end.
+        .i16(Math.min(32767, Math.floor(duration / 100)));
     }
     this.player.send(w.i16(0).zeros(8));
     if (bits & 0x6000) this.clamp();

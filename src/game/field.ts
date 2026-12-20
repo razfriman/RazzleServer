@@ -12,7 +12,7 @@ import type { MiniGame } from './minigame.ts';
 import type { Player } from './player.ts';
 import type { World } from '../config.ts';
 import type { LootTable } from './loot.ts';
-import { Reactors, type ReactorSpawn } from './reactors.ts';
+import { Reactors, type ReactorKind, type ReactorSpawn } from './reactors.ts';
 import type { Busy, MobShow } from './mobai.ts';
 
 export const near = (a: Point, b: Point, radius: number) => Math.hypot(a.x - b.x, a.y - b.y) <= radius;
@@ -135,6 +135,8 @@ export class Channel {
   settings?: LiveSettings;
   /** The reactors a map places, from the client archive when one is installed. */
   reactors?: (map: number) => ReactorSpawn[];
+  /** One reactor's kind by id, for reactors a quest places itself. */
+  reactorKind?: (id: number) => ReactorKind | undefined;
   readonly fields = new Map<number, Field>();
   readonly online = new Map<string, Player>();
   readonly world: World;
@@ -218,6 +220,10 @@ export class Field {
   emptySince: number;
   controller?: Player;
   private next = 100000;
+  /** A fresh object id, for something placed in the field. */
+  oid() {
+    return this.next++;
+  }
   readonly id: number;
   /** The party quest this private copy of a map belongs to. */
   quest?: Instance;

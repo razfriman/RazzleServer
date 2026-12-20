@@ -13,7 +13,7 @@ import {
   type Value,
 } from './archive.ts';
 import { png } from './png.ts';
-import { readReactors } from './reactors.ts';
+import { readReactorKind, readReactors } from './reactors.ts';
 import type { ReactorSpawn } from '../game/reactors.ts';
 
 export interface SkillArt {
@@ -118,6 +118,8 @@ const equipDirs: Record<number, string> = {
   112: 'Accessory',
   180: 'PetEquip',
   181: 'PetEquip',
+  190: 'TamingMob',
+  191: 'TamingMob',
 };
 export function equipPath(id: number) {
   const kind = Math.floor(id / 10000);
@@ -125,6 +127,17 @@ export function equipPath(id: number) {
   return dir && `Character/${dir}/${pad(id, 8)}.img`;
 }
 
+/** While riding: the rider's pose, and the mount's action, for each action the browser asks for. */
+const riddenAs: Record<string, { pose: string; mount: string }> = {
+  stand1: { pose: 'sit', mount: 'stand1' },
+  stand2: { pose: 'sit', mount: 'stand1' },
+  walk1: { pose: 'sit', mount: 'walk1' },
+  walk2: { pose: 'sit', mount: 'walk1' },
+  jump: { pose: 'sit', mount: 'jump' },
+  prone: { pose: 'sit', mount: 'prone' },
+  ladder: { pose: 'ladder', mount: 'ladder' },
+  rope: { pose: 'rope', mount: 'rope' },
+};
 // Actions composed for each look. Missing actions are skipped.
 const lookActions = [
   'stand1',
@@ -334,6 +347,12 @@ export class ClientAssets {
   }
 
   /** The reactors a map places, with their behaviour from Reactor.img. */
+  /** One reactor's states and actions, by its id, as a quest places it. */
+  reactorKind(id: number) {
+    return this.cached('reactor/' + id, () =>
+      readReactorKind(this.archive, `Reactor/${pad(id, 7)}.img`),
+    );
+  }
   reactors(id: number): ReactorSpawn[] {
     return this.cached('reactors/' + id, () => {
       const img = this.archive.image(mapPath(id));
@@ -569,7 +588,11 @@ export class ClientAssets {
       const head = `Character/${pad(12000 + skin, 8)}.img`;
       const faceImg = `Character/Face/${pad(face, 8)}.img`;
       const hairImg = `Character/Hair/${pad(hair, 8)}.img`;
-      const items = equips.map((id) => ({ id, path: equipPath(id) })).filter((e) => e.path);
+      // A mount and saddle are drawn by the riding actions, not worn as layers.
+      const items = equips
+        .filter((id) => Math.floor(id / 10000) < 190)
+        .map((id) => ({ id, path: equipPath(id) }))
+        .filter((e) => e.path);
       const weapon = equips.find((id) => Math.floor(id / 10000) >= 130 && Math.floor(id / 10000) < 170);
       const weaponInfo = weapon ? props(this.archive.get(`${equipPath(weapon)}/info`)) : undefined;
       const cap = equips.find((id) => Math.floor(id / 10000) === 100);
@@ -583,12 +606,33 @@ export class ClientAssets {
         return false;
       };
       const actions: Record<string, LookFrame[]> = {};
-      for (const action of lookActions) {
-        const node = props(this.archive.get(`${body}/${action}`));
+      // A ridden mount and its saddle: the rider sits on the mount's navel point,
+      // and the mount's own frames drive the riding actions.
+      const mountId = equips.find((id) => Math.floor(id / 10000) === 190);
+      const saddleId = equips.find((id) => Math.floor(id / 10000) === 191);
+      const mountImg = mountId ? `Character/TamingMob/${pad(mountId, 8)}.img` : '';
+      const saddleImg = saddleId ? `Character/TamingMob/${pad(saddleId, 8)}.img` : '';
+      const mounted = !!(mountImg && saddleImg && this.archive.has(mountImg));
+      type Plan = { name: string; pose: string; ride?: string };
+      const plans: Plan[] = lookActions.map((name) =>
+        !mounted
+          ? { name, pose: name }
+          : riddenAs[name]
+            ? { name, pose: riddenAs[name]!.pose, ride: riddenAs[name]!.mount }
+            : // Other actions, such as attacks, play on a mount standing still.
+              { name, pose: name, ride: name === 'dead' ? undefined : 'stand1' },
+      );
+      for (const { name: action, pose, ride } of plans) {
+        const node = props(this.archive.get(`${body}/${pose}`));
         if (!node) continue;
         const frames: LookFrame[] = [];
-        for (const f of numeric(node)) {
-          const meta = props(node.get(f));
+        const own = numeric(node);
+        const steed = ride && mounted ? props(this.archive.get(`${mountImg}/${ride}`)) : undefined;
+        // A riding action that the mount moves through takes the mount's frames; attacks keep the rider's.
+        const keys = steed && riddenAs[action] ? numeric(steed) : own;
+        for (const [n, f] of keys.entries()) {
+          const meta = props(node.get(own[n % own.length]!));
+          const steedFrame = steed && riddenAs[action] ? f : '0';
           const sources = [body, head, hairImg, ...items.map((e) => e.path!)];
           type Layer = {
             sprite: Sprite;
@@ -614,13 +658,21 @@ export class ClientAssets {
             }
             return true;
           };
+          const ownFrame = own[n % own.length]!;
           for (const source of sources)
-            if (!collect(`${source}/${action}`, f, source)) collect(`${source}/${action}`, '0', source);
+            if (!collect(`${source}/${pose}`, ownFrame, source))
+              collect(`${source}/${pose}`, '0', source);
           if (num(meta, 'face', 1) !== 0) collect(`${faceImg}/default`, undefined, faceImg);
+          if (steed) {
+            collect(`${mountImg}/${ride}`, steedFrame, mountImg);
+            collect(`${saddleImg}/${mountId}/${ride}`, steedFrame, saddleImg);
+          }
           // Anchor every layer to a named point already placed, starting from the body.
           const anchors = new Map<string, { x: number; y: number }>();
           const placed: Sprite[] = [];
           const order: number[] = [];
+          // A ridden mount stands on the ground: its origin, not the rider's feet, is the frame's.
+          let ground: { x: number; y: number } | undefined;
           let pending = layers.slice();
           const start = pending.findIndex((l) => l.name === 'body');
           const place = (l: Layer, ox: number, oy: number) => {
@@ -628,6 +680,7 @@ export class ClientAssets {
               if (!anchors.has(k)) anchors.set(k, { x: ox + v.x, y: oy + v.y });
             placed.push({ ...l.sprite, x: ox + l.sprite.x, y: oy + l.sprite.y });
             order.push(zmap.get(l.z) ?? zmap.get('body') ?? 0);
+            if (!ground && /amingMob(Mid|Front|Rear)?$/.test(l.z)) ground = { x: ox, y: oy };
           };
           if (start >= 0) place(pending.splice(start, 1)[0]!, 0, 0);
           for (let progress = true; progress && pending.length;) {
@@ -643,11 +696,13 @@ export class ClientAssets {
               return true;
             });
           }
+          if (ground) for (const s of placed) Object.assign(s, { x: s.x - ground.x, y: s.y - ground.y });
           const parts = placed
             .map((s, i) => ({ s, z: order[i]! }))
             .sort((a, b) => b.z - a.z)
             .map((p) => p.s);
-          frames.push({ delay: Math.abs(num(meta, 'delay', 200)) || 200, parts });
+          const timing = steed && riddenAs[action] ? props(steed.get(f)) : meta;
+          frames.push({ delay: Math.abs(num(timing, 'delay', 200)) || 200, parts });
         }
         if (frames.length) actions[action] = frames;
       }

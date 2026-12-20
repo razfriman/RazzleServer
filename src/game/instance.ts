@@ -55,6 +55,12 @@ export interface Instance {
   hittable?(field: Field, r: Reactor): boolean;
   /** A player struck a reactor in one of the instance's maps. */
   hit?(p: Player, field: Field, r: Reactor): void;
+  /** Whether this player may not strike this reactor, as a team's own guardian. */
+  shielded?(p: Player, field: Field, r: Reactor): boolean;
+  /** A dead member asks to come back; true when the instance placed them. */
+  revive?(p: Player): boolean;
+  /** A member picked up an item used as it's picked up; true when the instance used it. */
+  picked?(p: Player, item: number): boolean;
 }
 
 export class Kerning implements Instance {

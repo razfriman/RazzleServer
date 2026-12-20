@@ -8,17 +8,31 @@ import { tab, type Character } from '../game/character.ts';
 import { mobActs } from '../client/wire.ts';
 import { act as mobAct } from './mobs.ts';
 import { Effect } from '../game/buffs.ts';
+import { riding } from '../game/mounts.ts';
 
 export function appearance(c: Character) {
   return [30020, 31040].includes(c.hair) ? 1 : [30000, 31050].includes(c.hair) ? 2 : 0;
 }
-/** Identify the worn look for client art. Cash items cover the matching slot. */
-export function lookKey(c: Pick<Character, 'skin' | 'face' | 'hair' | 'items'>) {
+/**
+ * Identify the worn look for client art. Cash items cover the matching slot.
+ * A mount and saddle show only while ridden, last.
+ */
+export function lookKey(
+  c: Pick<Character, 'skin' | 'face' | 'hair' | 'items'>,
+  ride?: { mount: number; saddle: number },
+) {
   const worn = new Map<number, number>();
   for (const i of c.items) if (i.slot < 0 && i.slot > -100) worn.set(i.slot, i.id);
   for (const i of c.items) if (i.slot <= -100) worn.set(i.slot + 100, i.id);
-  const ids = [...worn.values()].filter((id) => tab(id) === 1).sort((a, b) => a - b);
-  return [c.skin, c.face, c.hair, ...ids.slice(0, 16)].join('.');
+  const mounted = (id: number) => Math.floor(id / 10000) === 190 || Math.floor(id / 10000) === 191;
+  const ids = [...worn.values()].filter((id) => tab(id) === 1 && !mounted(id)).sort((a, b) => a - b);
+  return [
+    c.skin,
+    c.face,
+    c.hair,
+    ...ids.slice(0, ride ? 14 : 16),
+    ...(ride ? [ride.mount, ride.saddle] : []),
+  ].join('.');
 }
 
 interface Entry {
@@ -70,6 +84,7 @@ export function fieldFrame(field: Field, data: Data, stamp: number): FieldFrame 
     const e = g?.emblem;
     const guild = g && (e ? [g.name, e.shape, e.back, e.mark, e.color] : [g.name]);
     const orbs = q.buffs.value(Effect.combo) - 1;
+    const look = lookKey(c, riding(q));
     // A monster's hold on the player shows over them while it lasts.
     const ailing: [number, number][] = [];
     for (const [id, a] of q.ailments) if (a.until > now) ailing.push([id, a.level]);
@@ -80,10 +95,10 @@ export function fieldFrame(field: Field, data: Data, stamp: number): FieldFrame 
       row: `[${c.id},${x},${y},${playerAct(b.stance, c.hp > 0)},${b.stance & 1}${orbs > 0 ? ',' + orbs : ''}]`,
       info: JSON.stringify(
         ailing.length
-          ? [c.name, appearance(c), lookKey(c), guild ?? 0, ailing]
+          ? [c.name, appearance(c), look, guild ?? 0, ailing]
           : guild
-            ? [c.name, appearance(c), lookKey(c), guild]
-            : [c.name, appearance(c), lookKey(c)],
+            ? [c.name, appearance(c), look, guild]
+            : [c.name, appearance(c), look],
       ),
     });
   }

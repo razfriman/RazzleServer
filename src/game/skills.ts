@@ -7,6 +7,7 @@ import { equipped } from './equipment.ts';
 import { remove } from './inventory.ts';
 import { requirements } from './ability.ts';
 import { charges, Effect, mapleWarriors } from './buffs.ts';
+import { dismount, monsterRider, mount } from './mounts.ts';
 
 /** Whether the skills the client lists before this one are high enough. */
 export function prerequisite(p: Player, id: number) {
@@ -93,6 +94,15 @@ export function cast(p: Player, id: number, level: number) {
   const c = p.c,
     s = p.data.skills.get(id)?.[level];
   const infinite = p.buffs.value(Effect.infinity) > 0;
+  // Monster Rider mounts up, or gets down again.
+  if (id === monsterRider && s && level && c.skills[id] === level) {
+    if (p.buffs.active(monsterRider)) dismount(p);
+    else {
+      const refusal = mount(p, (s.BuffTime ?? 2100000) * 1000);
+      if (refusal) p.notice(refusal);
+    }
+    return p.stats();
+  }
   if (
     !s ||
     !level ||

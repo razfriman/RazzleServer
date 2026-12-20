@@ -48,7 +48,10 @@ export class Runtime {
     }
     if (this.client)
       this.art = new ArtLibrary(this.client.archive, config.ReplacementFolder, data, this.store);
-    for (const channel of this.channels) channel.reactors = (map) => this.client?.reactors(map) ?? [];
+    for (const channel of this.channels) {
+      channel.reactors = (map) => this.client?.reactors(map) ?? [];
+      channel.reactorKind = (id) => this.client?.reactorKind(id);
+    }
   }
   channel(world: number, index: number) {
     return this.channels.find((ch) => ch.world.Id === world && ch.index === index);

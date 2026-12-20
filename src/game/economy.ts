@@ -4,6 +4,8 @@ import { In, Out } from '../protocol/opcodes.ts';
 import { itemData, appearance } from '../protocol/character.ts';
 import { canTrade, find, grant, move, quantityChange, remove } from './inventory.ts';
 import { readBook } from './jobs.ts';
+import { feedMount } from './mounts.ts';
+import { catchMob } from './catching.ts';
 import { maxMeso, tab } from './character.ts';
 import type { NpcInfo, Offer } from './data.ts';
 import { near, type Drop } from './field.ts';
@@ -76,6 +78,15 @@ export function inventory(p: Player, op: number, r: Reader) {
       } else if (ref.PetFood) {
         if (!p.companions.feed(ref)) return p.stats();
         p.send(remove(c, item, 1));
+      } else if (ref.MountFood) {
+        if (!feedMount(p, ref.MountFood)) {
+          p.notice('Only a tired mount you are wearing will eat that.');
+          return p.stats();
+        }
+        p.send(remove(c, item, 1));
+      } else if (ref.Catch) {
+        if (!catchMob(p, ref.Catch)) return p.stats();
+        p.send(remove(c, item, 1));
       } else if (ref.Book) {
         if (!readBook(p, ref.Book)) return p.stats();
         p.send(remove(c, item, 1));
@@ -102,6 +113,11 @@ export function takeDrop(p: Player, d: Drop) {
   if (!field.drops.has(d.oid) || (d.owner && d.owner !== c.id && p.channel.now() - d.created < 15000))
     return false;
   const w = new Writer(Out.Message).u8(0).bool(!d.item);
+  // An item used as it's picked up, such as a Carnival's points, goes to its instance.
+  if (d.item && p.data.items.get(d.item)?.OnPickup && p.instance?.picked?.(p, d.item)) {
+    field.removeDrop(d.oid, c.id);
+    return true;
+  }
   if (d.item) {
     if (!p.give(d.item, d.amount, d.instance)) return false;
     w.i32(d.item).i32(d.amount).zeros(8);

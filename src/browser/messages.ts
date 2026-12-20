@@ -1,3 +1,4 @@
+import type { CarnivalView } from '../game/carnival.ts';
 import type { marketView } from '../game/market.ts';
 import type { MobShow } from '../game/mobai.ts';
 import type { journal } from '../game/quests.ts';
@@ -134,6 +135,8 @@ export const command = z.discriminatedUnion('type', [
   z.object({ type: z.literal('stat'), key: z.enum(['str', 'dex', 'int', 'luk', 'maxHp', 'maxMp']) }),
   z.object({ type: z.literal('learn'), id }),
   z.object({ type: z.literal('cast'), id }),
+  /** Spend Carnival points: 0 a monster, 1 a curse, 2 a guardian, by its place in the window. */
+  z.object({ type: z.literal('carnival'), tab: z.int().min(0).max(2), index: z.int().min(0).max(31) }),
   z.object({ type: z.literal('npc'), id }),
   z.object({ type: z.literal('item'), index: id }),
   /** Drop some of a stack in the bag onto the field, as dragging it out of the window does. */
@@ -453,6 +456,8 @@ export interface FrameWire {
 export interface Stats {
   type: 'stats';
   name: string;
+  /** The worn mount's level, EXP (of the total its next level needs), tiredness, and whether it's ridden. */
+  mount?: { level: number; exp: number; need: number; tiredness: number; riding: boolean };
   level: number;
   job: number;
   fame: number;
@@ -633,6 +638,8 @@ export type Event =
     }
   /** The quest log, sent when it changes. Marks are keyed by NPC template. */
   | ({ type: 'quests' } & Journal)
+  /** The Monster Carnival match the player is in; with no view, they've left it. */
+  | { type: 'carnival'; view?: CarnivalView }
   | { type: 'kicked' | 'broadcast'; text: string }
   | ({ type: 'cash' } & ReturnType<typeof cashView>)
   | ({ type: 'market' } & ReturnType<typeof marketView>)
