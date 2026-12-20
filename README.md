@@ -102,6 +102,7 @@ Edit [Data/appsettings.json](Data/appsettings.json) or set `RAZZLE_CONFIG` to a 
 | Worlds | Each world has a unique numeric ID and a number of channels. The browser plays the first world. |
 | ExperienceRate, MesoRate, DropRate | Per-world multipliers for experience, currency quantity and drop probability. |
 | SpawnRate | Per-world multiplier for how fast killed monsters come back: 2 halves each spawn point's wait (7 seconds unless the map sets one), 0 stops respawns. Defaults to 1. |
+| NxPrice | Per-world price of one NX of Cash Shop points, in mesos (1 to 1,000,000). Defaults to 100. |
 | DefaultMapId | Starting field. The supplied guide is on map 180000000. |
 | EnableMultiLeveling | Allow a single award to cross more than one level. |
 | MaxConnections | Most players connected at once. |
@@ -117,6 +118,7 @@ Administrators can change these while the server runs. Changes apply at once and
 | Chat name | Setting | Applies to |
 | --- | --- | --- |
 | `exp`, `meso`, `drop`, `spawn` | ExperienceRate, MesoRate, DropRate, SpawnRate (0–1000, decimals allowed) | The administrator's world. Everyone in the world is told. |
+| `nx` | NxPrice, the mesos one NX costs (1–1,000,000) | The administrator's world. |
 | `ticker` | TickerMessage, the scrolling message, up to 200 characters | The world. It updates for everyone at once. |
 | `creation` | EnableCharacterCreation | The world. |
 | `register`, `multilevel`, `trials` | EnableAutoRegister, EnableMultiLeveling, RequireJobTrials | The whole server. |

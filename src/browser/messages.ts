@@ -189,8 +189,8 @@ export const command = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('cash'),
     op: z.enum(['open', 'buy', 'gift', 'exchange', 'claim']),
-    // A catalogue number, a locker position from 1, or a number of points.
-    n: z.int().min(1).max(100000).optional(),
+    // A product's serial number, a locker position from 1, or an amount of NX.
+    n: z.int().min(1).max(99999999).optional(),
     name: z.string().trim().min(1).max(12).optional(),
   }),
   // Administrators moderate: list returns players online, open reports and the audit log.

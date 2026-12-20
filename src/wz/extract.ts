@@ -8,6 +8,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isCanvas, isProps, isVector, type Props, type Value, type WzSource } from './archive.ts';
 import { readQuests } from './quests.ts';
+import { readCatalogue } from './commodity.ts';
 
 type Json = Record<string, unknown>;
 const props = (v: Value | undefined): Props => (isProps(v) ? v : isCanvas(v) ? v.children : new Map());
@@ -60,6 +61,7 @@ export interface Extracted {
   Strings: Json;
   Looks: Json;
   Quests: Json;
+  CashShop: Json;
 }
 
 // ---- Names ----
@@ -608,6 +610,7 @@ export function extract(a: WzSource, baseFolder?: string): Extracted {
     Strings: strings(a),
     Looks: { Data: looks(a) },
     Quests: { Data: readQuests(a) },
+    CashShop: { Data: readCatalogue(a) },
   };
 }
 

@@ -4,7 +4,7 @@
 // objects, and are written back to the settings file when there is one.
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { z } from 'zod';
-import { rate, ticker, type Config, type World } from '../config.ts';
+import { nxPrice, rate, ticker, type Config, type World } from '../config.ts';
 import type { Channel } from '../game/field.ts';
 import { Writer } from '../protocol/packet.ts';
 import { Out } from '../protocol/opcodes.ts';
@@ -14,6 +14,7 @@ export const worldKeys = [
   'MesoRate',
   'DropRate',
   'SpawnRate',
+  'NxPrice',
   'TickerMessage',
   'EnableCharacterCreation',
 ] as const;
@@ -27,6 +28,7 @@ const schemas: Record<SettingKey, z.ZodType<SettingValue>> = {
   MesoRate: rate,
   DropRate: rate,
   SpawnRate: rate,
+  NxPrice: nxPrice,
   TickerMessage: ticker.transform((s) => s.trim()),
   EnableCharacterCreation: z.boolean(),
   EnableAutoRegister: z.boolean(),
@@ -39,6 +41,7 @@ export const aliases: Record<string, SettingKey> = {
   meso: 'MesoRate',
   drop: 'DropRate',
   spawn: 'SpawnRate',
+  nx: 'NxPrice',
   ticker: 'TickerMessage',
   creation: 'EnableCharacterCreation',
   register: 'EnableAutoRegister',
@@ -50,6 +53,7 @@ export const labels: Record<SettingKey, string> = {
   MesoRate: 'Meso rate',
   DropRate: 'Drop rate',
   SpawnRate: 'Spawn rate',
+  NxPrice: 'Mesos per NX',
   TickerMessage: 'Ticker message',
   EnableCharacterCreation: 'Character creation',
   EnableAutoRegister: 'Auto-registration',

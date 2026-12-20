@@ -6,6 +6,7 @@ import type { Store } from '../server/store.ts';
 import { tab, type Item, type Character } from './character.ts';
 import type { Data } from './data.ts';
 import { grant, remove } from './inventory.ts';
+import { permits, specials } from './data.ts';
 import type { Player } from './player.ts';
 
 export interface Wallet {
@@ -13,23 +14,52 @@ export interface Wallet {
   wishlist: number[];
   items: Item[];
 }
-// Local commodity IDs until the client's own catalogue (Etc/Commodity.img) is read.
-// Prices and item IDs always come from this catalogue.
-export const catalog = new Map<number, { item: number; cost: number; days?: number }>([
-  [1, { item: 5071000, cost: 5 }],
-  [2, { item: 5120000, cost: 10 }],
-  [3, { item: 5040000, cost: 20 }],
-  [4, { item: 5050000, cost: 50 }],
-  [5, { item: 5000000, cost: 100, days: 90 }],
-  [6, { item: 5000001, cost: 100, days: 90 }],
-  [7, { item: 5000002, cost: 100, days: 90 }],
-  [8, { item: 5140000, cost: 200 }],
-  [9, { item: 5072000, cost: 15 }],
-  // Garnox's dragon evolutions and Bartos's lesson ask for these.
-  [10, { item: 5000029, cost: 150, days: 90 }],
-  [11, { item: 5380000, cost: 40 }],
-  [12, { item: 5460000, cost: 10 }],
+/** A product the shop sells: its item, how many, price in NX and days it lasts (0 for ever). */
+export interface Offer {
+  item: number;
+  count: number;
+  cost: number;
+  days?: number;
+  gender: number;
+  priority: number;
+}
+/** Products of our own, beside v55's: the Baby Dragon Garnox's quests need. */
+const extras = new Map<number, Offer>([
+  [90000001, { item: 5000029, count: 1, cost: 4900, gender: 2, priority: 9 }],
 ]);
+/**
+ * What the shop sells: equipment the game lets a character wear (hats through
+ * capes; not rings, cash weapons or pet equipment yet), and the cash items that
+ * do something here.
+ */
+const sellable = (id: number) =>
+  (tab(id) === 1 && Math.floor(id / 10000) >= 100 && Math.floor(id / 10000) <= 110) ||
+  specials.has(id) ||
+  permits.includes(id) ||
+  (id >= 5000000 && id < 5010000) ||
+  id === 5380000 ||
+  id === 5460000;
+const catalogs = new WeakMap<Data, Map<number, Offer>>();
+/** v55's catalogue (Etc/Commodity.img), by serial number, kept to what works here. */
+export function catalogue(data: Data) {
+  let found = catalogs.get(data);
+  if (!found) {
+    found = new Map();
+    for (const p of data.cashShop.products)
+      if (sellable(p.item) && data.items.get(p.item)?.IsCash)
+        found.set(p.sn, {
+          item: p.item,
+          count: p.count,
+          cost: p.price,
+          ...(p.days && { days: p.days }),
+          gender: p.gender,
+          priority: p.priority,
+        });
+    for (const [sn, offer] of extras) if (data.items.has(offer.item)) found.set(sn, offer);
+    catalogs.set(data, found);
+  }
+  return found;
+}
 const packet = (code: number) => new Writer(Out.CashShopOperation).u8(code);
 const failure = (code: number) => [packet(33).u8(code).i32(0)];
 const balance = (w: Wallet) => new Writer(Out.CashShopAmounts).i32(0).i32(w.points);
@@ -64,14 +94,14 @@ function buy(
   now: number,
   recipient = c.account,
 ) {
-  const product = catalog.get(sn);
+  const product = catalogue(data).get(sn);
   if (!product || !data.items.get(product.item)?.IsCash || wallet.points < product.cost) return;
   const destination = recipient === c.account ? wallet : store.wallet(c.world, recipient);
   destination.items = destination.items.filter((i) => !i.expires || i.expires > now);
   if (destination.items.length >= 50) return;
   const item: Item = {
     id: product.item,
-    quantity: 1,
+    quantity: product.count,
     product: sn,
     slot: 0,
     serial: (randomBytes(8).readBigUInt64LE() >> 1n).toString(),
@@ -108,7 +138,7 @@ export function shopAction(store: Store, data: Data, c: Character, op: number, r
     return i ? [cashItem(packet(34), c, i), balance(wallet)] : failure(0x53);
   }
   if (code === 4) {
-    wallet.wishlist = Array.from({ length: 10 }, () => r.i32()).filter((n) => catalog.has(n));
+    wallet.wishlist = Array.from({ length: 10 }, () => r.i32()).filter((n) => catalogue(data).has(n));
     store.saveWallet(c, wallet);
     return [wish(wallet, true)];
   }
@@ -146,21 +176,29 @@ export function shopCommand(p: Player, cmd: string, arg?: string, name?: string)
     wallet = current(store, c, now);
   const n = Number(arg);
   if (cmd === 'catalog') {
-    for (const [id, product] of catalog)
-      p.notice(id + ' · ' + data.names.Items[product.item] + ' (' + product.cost + ' points)');
+    // Up to ten products whose name has the words given.
+    const words = (arg ?? '').toLowerCase();
+    const found = [...catalogue(data)].filter(([, o]) =>
+      (data.names.Items[o.item] ?? '').toLowerCase().includes(words),
+    );
+    for (const [sn, o] of found.slice(0, 10))
+      p.notice(`${sn} · ${data.names.Items[o.item]}${o.count > 1 ? ' ×' + o.count : ''} (${o.cost} NX)`);
+    if (!found.length) p.notice('No product by that name.');
+    else if (found.length > 10) p.notice(`${found.length - 10} more: add words to narrow it down.`);
     return;
   }
   if (cmd === 'points')
-    return p.notice(wallet.points + ' points, ' + wallet.items.length + ' locker items.');
+    return p.notice(wallet.points + ' NX, ' + wallet.items.length + ' locker items.');
   if (!Number.isSafeInteger(n) || n <= 0) return p.notice('Enter a positive number.');
   if (cmd === 'exchange') {
-    if (n > 100000 || c.meso < n * 1000 || wallet.points + n > 2147483647)
-      return p.notice('Exchange costs 1000 mesos per point.');
+    const price = p.channel.world.NxPrice;
+    if (n > 100000 || c.meso < n * price || wallet.points + n > 2147483647)
+      return p.notice(`Exchange costs ${price.toLocaleString()} mesos per NX.`);
     wallet.points += n;
-    store.saveWallet({ ...c, meso: c.meso - n * 1000 }, wallet);
-    c.meso -= n * 1000;
+    store.saveWallet({ ...c, meso: c.meso - n * price }, wallet);
+    c.meso -= n * price;
     p.send(update(c, 'meso'));
-    return p.notice('Balance is now ' + wallet.points + ' points.');
+    return p.notice('Balance is now ' + wallet.points.toLocaleString() + ' NX.');
   }
   if (cmd === 'claim') {
     const item = wallet.items[n - 1];
@@ -174,20 +212,31 @@ export function shopCommand(p: Player, cmd: string, arg?: string, name?: string)
     return p.notice('Check the product, recipient, balance and locker space.');
   p.notice('Delivered to the locker.');
 }
-/** What the Cash Shop window shows: points, the catalogue and the locker. */
-export function cashView(p: Player) {
+/**
+ * What the Cash Shop window shows: NX, the mesos one NX costs and the locker;
+ * with full, also the shop's tabs and every product for the character's gender.
+ */
+export function cashView(p: Player, full = false) {
   const { c, store, data } = p;
   const wallet = current(store, c, p.channel.now());
+  const shown = full
+    ? [...catalogue(data)].filter(([, o]) => o.gender === 2 || o.gender === c.gender)
+    : undefined;
   return {
     points: wallet.points,
-    rate: 1000,
-    catalog: [...catalog].map(([sn, product]) => ({
-      sn,
-      id: product.item,
-      name: data.names.Items[product.item] ?? 'Item ' + product.item,
-      cost: product.cost,
-      ...(product.days && { days: product.days }),
-    })),
+    rate: p.channel.world.NxPrice,
+    ...(shown && {
+      tabs: data.cashShop.categories,
+      catalog: shown.map(([sn, o]) => ({
+        sn,
+        id: o.item,
+        name: data.names.Items[o.item] ?? 'Item ' + o.item,
+        cost: o.cost,
+        ...(o.count > 1 && { count: o.count }),
+        ...(o.days && { days: o.days }),
+        ...(o.priority && { priority: o.priority }),
+      })),
+    }),
     locker: wallet.items.map((i) => ({
       id: i.id,
       name: data.names.Items[i.id] ?? 'Item ' + i.id,

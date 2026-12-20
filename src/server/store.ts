@@ -133,7 +133,7 @@ export class Store {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
     this.db = new DatabaseSync(path);
     const version = Number(this.db.prepare('PRAGMA user_version').get()?.user_version);
-    if (version > 7) {
+    if (version > 8) {
       this.db.close();
       throw Error('Database schema is newer than this server');
     }
@@ -234,7 +234,18 @@ export class Store {
     if (version < 6) this.fromV40();
     // Version 7: the game's own quests gave way to v55's, which reuse some of their IDs.
     if (version < 7) this.dropOldQuests();
-    this.db.exec('PRAGMA user_version=7');
+    // Version 8: Cash Shop points became NX at v55's own prices, ten to the old point.
+    if (version < 8) this.pointsToNx();
+    this.db.exec('PRAGMA user_version=8');
+  }
+  private pointsToNx() {
+    const put = this.db.prepare('UPDATE wallets SET state=? WHERE account=? AND world=?');
+    for (const row of this.db.prepare('SELECT account, world, state FROM wallets').all()) {
+      const state = JSON.parse(String(row.state)) as { points?: number };
+      if (!state.points) continue;
+      state.points = Math.min(2147483647, state.points * 10);
+      put.run(JSON.stringify(state), row.account as number, row.world as number);
+    }
   }
   /** Forget progress on the hand-written quests that came before v55's, and their kill counts. */
   private dropOldQuests() {

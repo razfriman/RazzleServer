@@ -8,7 +8,7 @@ import { In } from '../src/protocol/opcodes.ts';
 import { scripts } from '../src/scripts/npcs.ts';
 import { townNpc } from '../src/scripts/towns.ts';
 import { partyNpc } from '../src/scripts/partyquests.ts';
-import { catalog } from '../src/game/shop.ts';
+import { catalogue } from '../src/game/shop.ts';
 import { scrollRule } from '../src/game/equipment.ts';
 import { service } from '../src/scripts/services.ts';
 import { specialNpc } from '../src/game/travel.ts';
@@ -58,7 +58,8 @@ for (const q of data.quests.values()) {
   for (const act of q.act)
     for (const i of act.items ?? []) assert(known(i.id), `${q.name}: unknown prize ${i.id}`);
 }
-for (const product of catalog.values()) assert(data.items.get(product.item)?.IsCash && product.cost > 0);
+for (const product of catalogue(data).values())
+  assert(data.items.get(product.item)?.IsCash && product.cost > 0 && product.count > 0);
 const channel = new Channel(config.Worlds[0]!, 0, data, new Map());
 const store = new Store(':memory:');
 const player = new Player({

@@ -1,5 +1,6 @@
 import { translateQuests } from './questwords.ts';
 import type { QuestData } from './questdata.ts';
+import type { Catalogue } from '../wz/commodity.ts';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -244,6 +245,8 @@ export function loadData(folder: string) {
     creation,
     forbidden: new Set(creation.ForbiddenNames.map((x) => x.toLowerCase())),
     names,
+    /** The client's Cash Shop catalogue and tabs, from Etc; empty for a client without them. */
+    cashShop: optional<{ Data: Catalogue }>('CashShop')?.Data ?? { products: [], categories: [] },
     /** The client's quests, from Quest.wz; none for a client without them. */
     quests: translateQuests(
       new Map(

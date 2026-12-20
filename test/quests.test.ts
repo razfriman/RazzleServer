@@ -140,3 +140,22 @@ test('the old hand-written quests are forgotten when a save is upgraded', async 
   assert.deepEqual(saved.completed, { 1000: 1 });
   store.close();
 });
+
+test('Cash Shop points become NX, ten to the old point, when a save is upgraded', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'razzle-nx-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, 'game.sqlite');
+  let store = new Store(path);
+  const account = await store.login('Spender', 'test', true);
+  assert(typeof account === 'object');
+  const c = character('Spender', account.id);
+  store.create(c);
+  store.saveWallet(c, { points: 37, items: [], wishlist: [] });
+  store.close();
+  const db = new DatabaseSync(path);
+  db.exec('PRAGMA user_version=7');
+  db.close();
+  store = new Store(path);
+  assert.equal(store.wallet(c.world, account.id).points, 370);
+  store.close();
+});

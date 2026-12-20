@@ -4,6 +4,7 @@ import { z } from 'zod';
 const port = z.int().min(1).max(65535);
 export const rate = z.number().min(0).max(1000).default(1);
 export const ticker = z.string().max(200).default('');
+export const nxPrice = z.int().min(1).max(1000000).default(100);
 export const settings = z
   .strictObject({
     // The web server players connect to. Keep 127.0.0.1 unless the game is
@@ -41,6 +42,8 @@ export const settings = z
           DropRate: rate,
           // How fast killed monsters come back: 2 halves the wait, 0 stops respawns.
           SpawnRate: rate,
+          // What one NX of Cash Shop points costs in mesos.
+          NxPrice: nxPrice,
         }),
       )
       .min(1),

@@ -28,28 +28,37 @@ test(
     const me = await player(host.port, 'Shopper', false);
     const friend = await player(host.port, 'Giftee', true);
     open.push(me.ws, friend.ws);
-    me.send({ type: 'admin', op: 'meso', value: 20000 });
-    await me.read('stats', (s) => s.meso === 20000);
+    me.send({ type: 'admin', op: 'meso', value: 200000 });
+    await me.read('stats', (s) => s.meso === 200000);
 
+    // v55's own catalogue, in NX, with the shop's tabs.
     me.send({ type: 'cash', op: 'open' });
     const shop = await me.read('cash');
     assert.equal(shop.points, 0);
-    assert.equal(shop.catalog[0]?.name, 'Megaphone');
+    assert.equal(shop.rate, 100);
+    const megaphone = shop.catalog!.find((p) => p.sn === 30100000)!;
+    assert.equal(megaphone.name, 'Megaphone');
+    assert.equal(megaphone.cost, 300);
+    assert(shop.catalog!.find((p) => p.sn === 30100001)?.count === 11);
+    assert(shop.tabs!.some((t) => t.name === 'Messenger'));
+    assert(!shop.catalog!.some((p) => p.id === 5130000), 'no Safety Charm: it does nothing here yet');
 
-    me.send({ type: 'cash', op: 'exchange', n: 15 });
-    assert.equal((await me.read('cash')).points, 15);
-    await me.read('stats', (s) => s.meso === 5000);
+    me.send({ type: 'cash', op: 'exchange', n: 700 });
+    const after = await me.read('cash');
+    assert.equal(after.points, 700);
+    assert.equal(after.catalog, undefined, 'the catalogue comes only on opening');
+    await me.read('stats', (s) => s.meso === 130000);
 
     // Buy a Megaphone for yourself and gift one to a friend.
-    me.send({ type: 'cash', op: 'buy', n: 1 });
+    me.send({ type: 'cash', op: 'buy', n: 30100000 });
     const bought = await me.read('cash');
-    assert.equal(bought.points, 10);
+    assert.equal(bought.points, 400);
     assert.deepEqual(
       bought.locker.map((i) => i.name),
       ['Megaphone'],
     );
-    me.send({ type: 'cash', op: 'gift', n: 1, name: 'Giftee' });
-    assert.equal((await me.read('cash')).points, 5);
+    me.send({ type: 'cash', op: 'gift', n: 30100000, name: 'Giftee' });
+    assert.equal((await me.read('cash')).points, 100);
     friend.send({ type: 'cash', op: 'open' });
     assert.equal((await friend.read('cash')).locker[0]?.name, 'Megaphone');
 
@@ -59,7 +68,7 @@ test(
     await me.read('stats', (s) => s.items.some((i) => i.id === 5071000 && i.slot > 0));
 
     // Too few points says so.
-    me.send({ type: 'cash', op: 'buy', n: 5 });
+    me.send({ type: 'cash', op: 'buy', n: 60000000 });
     await me.read('notice', (n) => n.text === 'Check the product, recipient, balance and locker space.');
   },
 );

@@ -1475,7 +1475,7 @@ export class Adventure {
           shopCommand(p, msg.op, String(msg.n ?? 0), msg.name);
           this.statsDirty = true;
         }
-        return this.send({ type: 'cash', ...cashView(p) });
+        return this.send({ type: 'cash', ...cashView(p, msg.op === 'open') });
       }
       case 'party':
         this.communityDirty = true;

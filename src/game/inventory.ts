@@ -50,11 +50,13 @@ export function grant(
     quantity -= amount;
     if (!quantity) break;
   }
-  for (let slot = 1; quantity && slot <= bagSize; slot++) {
+  for (let slot = 1, fresh = 0; quantity && slot <= bagSize; slot++) {
     if (find(c, tab(id), slot)) continue;
     const amount = Math.min(limit, quantity);
+    // A locker entry of several cash items, one to a slot, gives each its own serial.
     const equipment =
-      source ?? (tab(id) === 1 ? { uid: randomUUID(), slots: ref.UpgradesAvailable ?? 0 } : undefined);
+      (source && fresh++ ? { ...source, serial: undefined } : source) ??
+      (tab(id) === 1 ? { uid: randomUUID(), slots: ref.UpgradesAvailable ?? 0 } : undefined);
     changes.push({ item: { ...equipment, id, slot, quantity: 0 }, amount });
     quantity -= amount;
   }

@@ -3,7 +3,7 @@ import type { Player } from '../game/player.ts';
 import { grant, remove } from '../game/inventory.ts';
 import { Trial } from '../game/instance.ts';
 import { award } from '../game/combat.ts';
-import { catalog, shopCommand } from '../game/shop.ts';
+import { catalogue, shopCommand } from '../game/shop.ts';
 import { salonFor } from './towns.ts';
 
 const portals = new Map<string, number>([
@@ -191,12 +191,21 @@ export function service(p: Player, key: string): Script | undefined {
     };
   if (key.startsWith('pet') || key.startsWith('gachapon') || key.startsWith('neko'))
     return function* () {
-      const products = [...catalog.entries()].filter(
-        ([, v]) => !key.startsWith('pet') || v.item >= 5000000,
-      );
+      // Pet shops sell pets; the others the cash items that do something when used.
+      const pets = key.startsWith('pet');
+      const products = [...catalogue(p.data)]
+        .filter(([, v]) =>
+          pets
+            ? Math.floor(v.item / 10000) === 500
+            : Math.floor(v.item / 1000000) === 5 && Math.floor(v.item / 10000) !== 500,
+        )
+        .filter(([, v]) => v.gender === 2 || v.gender === p.c.gender)
+        .slice(0, 40);
       const i = yield choose(
-        'Shop points. Use !exchange 1 to exchange 1000 mesos for a point.',
-        products.map(([, v]) => p.data.names.Items[v.item] + ' (' + v.cost + ')'),
+        `Cash Shop goods, priced in NX. Use !exchange 100 to buy 100 NX for ${(100 * p.channel.world.NxPrice).toLocaleString()} mesos.`,
+        products.map(
+          ([, v]) => `${p.data.names.Items[v.item]}${v.count > 1 ? ' ×' + v.count : ''} (${v.cost} NX)`,
+        ),
       );
       shopCommand(p, 'buy', String(products[i]![0]));
       yield say('Use !claim 1 to take the first item from your locker.');

@@ -831,6 +831,56 @@ const views: Record<Section, (view: HTMLElement) => Promise<void>> = {
           ),
         );
       };
+      // What one NX of Cash Shop points costs, in mesos.
+      const price = () => {
+        const key = 'NxPrice',
+          label = 'NX price';
+        const input = h('input', {
+          type: 'number',
+          min: '1',
+          max: '1000000',
+          step: '1',
+          value: String(v[key]),
+          'aria-label': 'Mesos per NX',
+        });
+        const apply = () => {
+          const n = Math.round(Number(input.value));
+          if (input.value === '' || !(n >= 1)) return toast(label + ' must be at least 1.', true);
+          if (n !== v[key]) void save(key, n);
+        };
+        input.addEventListener('change', apply);
+        input.addEventListener('keydown', (e) => e.key === 'Enter' && apply());
+        return h(
+          'div',
+          { class: 'setting-row' },
+          h(
+            'div',
+            null,
+            h('b', null, label),
+            h('small', null, 'Mesos one NX of Cash Shop points costs.'),
+          ),
+          h(
+            'div',
+            { class: 'row' },
+            h(
+              'div',
+              { class: 'presets' },
+              ...[10, 100, 1000].map((n) =>
+                h(
+                  'button',
+                  {
+                    class: 'btn small' + (v[key] === n ? ' blue' : ''),
+                    type: 'button',
+                    onclick: () => v[key] !== n && save(key, n),
+                  },
+                  n.toLocaleString(),
+                ),
+              ),
+            ),
+            h('div', { class: 'rate-input' }, input, 'mesos'),
+          ),
+        );
+      };
       const toggle = (key: string, label: string, hint: string) =>
         h(
           'div',
@@ -899,6 +949,7 @@ const views: Record<Section, (view: HTMLElement) => Promise<void>> = {
                 rate('MesoRate', 'Mesos', 'Mesos dropped by monsters and boxes.'),
                 rate('DropRate', 'Drops', 'How often monsters drop items.'),
                 rate('SpawnRate', 'Spawns', 'How fast monsters come back. 0 stops respawns.'),
+                price(),
               ),
             ),
             card(

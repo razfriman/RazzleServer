@@ -2234,7 +2234,8 @@ small.hungry {
 }
 
 /* Item inventory: tabs, a 6-wide grid, an info bar and the mesos strip. */
-.w-item .tabs {
+.w-item .tabs,
+.w-cash .tabs {
   display: flex;
   gap: 4px;
   height: auto;
@@ -2245,7 +2246,10 @@ small.hungry {
 }
 .w-item .tabs button,
 .w-item .tabs button:hover,
-.w-item .tabs button:active {
+.w-item .tabs button:active,
+.w-cash .tabs button,
+.w-cash .tabs button:hover,
+.w-cash .tabs button:active {
   flex: 1;
   height: 30px;
   padding: 0;
@@ -2264,24 +2268,28 @@ small.hungry {
   text-shadow: none;
   transform: none;
 }
-.w-item .tabs button:hover {
+.w-item .tabs button:hover,
+.w-cash .tabs button:hover {
   filter: brightness(1.04);
 }
-.w-item .tabs button[aria-selected='true'] {
+.w-item .tabs button[aria-selected='true'],
+.w-cash .tabs button[aria-selected='true'] {
   border-color: #b4520a;
   background: linear-gradient(#ffc274, #f08a24);
   box-shadow: inset 0 1px #ffe2b8;
   color: #fff;
   text-shadow: 0 1px #7a3604;
 }
-.w-item .tabs small {
+.w-item .tabs small,
+.w-cash .tabs small {
   min-width: 15px;
   padding: 1px 4px;
   border-radius: 8px;
   background: #22304a26;
   font-size: 9px;
 }
-.w-item .tabs [aria-selected='true'] small {
+.w-item .tabs [aria-selected='true'] small,
+.w-cash .tabs [aria-selected='true'] small {
   background: #7a360440;
 }
 .w-item .slots {
@@ -4802,7 +4810,77 @@ body.binding .cap:not(.fixed) {
 
 /* Cash Shop: the balance and meso exchange on top, goods and locker below. */
 .w.w-cash {
-  width: 700px;
+  width: 820px;
+}
+.w-cash .cols {
+  grid-template-columns: 1.45fr 1fr;
+}
+.w.w-cash .tabs {
+  display: flex;
+  flex-wrap: nowrap;
+}
+.w-cash .tabs button,
+.w-cash .tabs button:hover,
+.w-cash .tabs button:active {
+  min-width: 0;
+  padding: 0 4px;
+}
+.w-cash .subtabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0 -2px 6px;
+}
+.w-cash .subtabs:empty {
+  display: none;
+}
+.w-cash .subtabs .chip,
+.w-cash .subtabs .chip:hover,
+.w-cash .subtabs .chip:active {
+  min-width: 0;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid #c9d3e0;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: none;
+  color: #4d5b74;
+  font:
+    800 11.5px/1 Nunito,
+    system-ui,
+    sans-serif;
+  text-shadow: none;
+  text-transform: none;
+  letter-spacing: 0;
+  transform: none;
+}
+.w-cash .subtabs .chip:hover {
+  border-color: #f0a24a;
+}
+.w-cash .subtabs .chip.on {
+  border-color: #b4520a;
+  background: #fff1dd;
+  color: #8a3d00;
+}
+.w-cash .tools {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.w-cash .tools input {
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid #c3cfdf;
+  border-radius: 8px;
+  font:
+    700 12.5px Nunito,
+    sans-serif;
+}
+.w-cash .trow small .nx {
+  color: #b4520a;
+  font-weight: 900;
 }
 .w-cash .balance {
   display: flex;
@@ -4851,23 +4929,11 @@ body.binding .cap:not(.fixed) {
   color: #8a5a00;
   font-weight: 700;
 }
-.w-cash section:first-child > input {
-  width: 100%;
-  height: 30px;
-  margin: 0 0 6px;
-  padding: 0 10px;
-  border: 1px solid #c3cfdf;
-  border-radius: 8px;
-  font:
-    700 12.5px Nunito,
-    sans-serif;
+.w-cash .goods .list {
+  height: 280px;
 }
-.w-cash .list,
-.w-cash section:first-child .list {
-  height: 300px;
-}
-.w-cash section:last-child .list {
-  height: 336px;
+.w-cash .locker .list {
+  height: 384px;
 }
 .w-cash .trow .cb {
   min-width: 54px;

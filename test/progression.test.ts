@@ -209,10 +209,11 @@ test('shop charges once, persists gifts, and preserves serial numbers across loc
   const { add, store } = await world(t);
   const p = await add('Customer'),
     q = await add('Receiver');
-  p.money(250000);
-  shopCommand(p, 'exchange', '250');
-  shopCommand(p, 'gift', '5', q.c.name);
-  assert.equal(store.wallet(0, p.c.account).points, 150);
+  p.money(600000);
+  shopCommand(p, 'exchange', '5500');
+  // A Brown Kitty, then a 90-day Megaphone, both for the receiver.
+  shopCommand(p, 'gift', '60000000', q.c.name);
+  assert.equal(store.wallet(0, p.c.account).points, 600);
   const gift = store.wallet(0, q.c.account).items[0]!;
   assert.equal(gift.id, 5000000);
   shopCommand(q, 'claim', '1');
@@ -231,8 +232,14 @@ test('shop charges once, persists gifts, and preserves serial numbers across loc
   assert.equal(action(withdraw), 33);
   assert.equal(store.wallet(0, q.c.account).items.length, 0);
   assert.equal(store.list(q.c.account, 0)[0]!.items.filter((i) => i.serial === gift.serial).length, 1);
-  q.tick(gift.expires! + 1);
-  assert(!find(q.c, 5, 1));
+  shopCommand(p, 'gift', '30100000', q.c.name);
+  assert.equal(store.wallet(0, p.c.account).points, 300);
+  const megaphone = store.wallet(0, q.c.account).items[0]!;
+  assert(megaphone.expires);
+  shopCommand(q, 'claim', '1');
+  assert(q.c.items.some((i) => i.serial === megaphone.serial));
+  q.tick(megaphone.expires + 1);
+  assert(!q.c.items.some((i) => i.serial === megaphone.serial));
 });
 test('second advancement trials isolate spawns and issue proof once', async (t) => {
   let now = 10000;
@@ -404,4 +411,19 @@ test('the world spawn rate sets how fast killed monsters come back', async (t) =
   now += 100;
   channel.tick(now);
   assert.equal(field.mobs.size, count);
+});
+test('a pack of cash items lands one to a slot, each with its own serial', async (t) => {
+  const { add, store } = await world(t);
+  const p = await add('Shouter');
+  p.money(300000);
+  shopCommand(p, 'exchange', '3000');
+  // Eleven Megaphones for 3,000 NX: one locker entry, eleven items once taken.
+  shopCommand(p, 'buy', '30100001');
+  const pack = store.wallet(0, p.c.account).items[0]!;
+  assert.equal(pack.quantity, 11);
+  shopCommand(p, 'claim', '1');
+  const megaphones = p.c.items.filter((i) => i.id === 5071000);
+  assert.equal(megaphones.length, 11);
+  assert.equal(new Set(megaphones.map((i) => i.serial)).size, 11);
+  assert(megaphones.some((i) => i.serial === pack.serial));
 });
