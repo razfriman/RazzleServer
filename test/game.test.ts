@@ -61,6 +61,29 @@ test('full inventories and invalid equip destinations leave all stacks unchanged
   assert(move(c, data, find(c, 1, -11)!, 1));
   assert(move(c, data, find(c, 1, 1)!, -11));
 });
+test('rings go on four fingers, pendants round the neck, and hats only on pets they fit', () => {
+  const c = character('Jeweller');
+  c.level = 70;
+  const own = (id: number) => {
+    const serial = String(Math.floor(Math.random() * 1e15));
+    assert(grant(c, data, id, 1, { id, slot: 0, quantity: 0, serial }), 'grant ' + id);
+    return c.items.find((i) => i.serial === serial)!;
+  };
+  // A wedding ring fits any finger but not the pendant's place.
+  assert.equal(move(c, data, own(1112803), -17), undefined);
+  for (const finger of [-12, -13, -15, -16]) assert(move(c, data, own(1112803), finger));
+  const bowtie = own(1122002);
+  assert(move(c, data, bowtie, -17));
+  assert.equal(move(c, data, own(1122000), -17), undefined, 'the Horntail Necklace needs level 120');
+  // A Red Ribbon fits a Brown Kitty, so it won't go on until one is carried.
+  const ribbon = own(1802000);
+  assert.equal(move(c, data, ribbon, -14), undefined);
+  own(5000000);
+  assert(move(c, data, ribbon, -14));
+  // Each pet skill piece has its own slot.
+  assert.equal(move(c, data, own(1812001), -21), undefined);
+  assert(move(c, data, own(1812006), -27));
+});
 test('experience limits, world validation and drop table filtering', (t) => {
   const c = character('Leveler');
   gainExp(c, 1000, false);

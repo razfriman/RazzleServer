@@ -92,9 +92,33 @@ export function remove(c: Character, item: Item, quantity: number) {
   c.items.splice(c.items.indexOf(item), 1);
   return operation(3, item);
 }
+/**
+ * The body slots a piece of equipment can go in: one for most, four for rings,
+ * the pendant's, the pet's hat, and one each for the pet's skill pieces (the
+ * Meso Magnet at -21 to the Magic Scales at -27).
+ */
+export function bodySlots(ref: ItemInfo): number[] {
+  const kind = Math.floor(ref.MapleId / 10000);
+  if (ref.IsWeapon) return [-11];
+  if (kind === 111) return [-12, -13, -15, -16];
+  if (kind === 112) return [-17];
+  if (kind === 180) return [-14];
+  if (kind === 181) return [-21 - (ref.MapleId % 10)];
+  const slot = [1, 2, 3, 4, 5, 5, 6, 7, 8, 10, 9][kind - 100];
+  return slot ? [-slot] : [];
+}
+/** What the worn pet skill pieces let a pet do, such as 'pickupMeso'. */
+export function petSkills(c: Character, data: Data) {
+  const out = new Set<string>();
+  for (const i of c.items)
+    if (i.slot <= -21 && i.slot >= -27)
+      for (const s of data.items.get(i.id)?.PetSkills ?? []) out.add(s);
+  return out;
+}
 function wearable(c: Character, ref: ItemInfo, slot: number) {
   const kind = Math.floor(ref.MapleId / 10000);
-  const expected = ref.IsWeapon ? 11 : [1, 2, 3, 4, 5, 5, 6, 7, 8, 10, 9][kind - 100];
+  // A pet's hat fits only the pets its art was drawn for.
+  if (kind === 180 && !c.items.some((i) => i.pet && ref.PetsWorn?.includes(i.id))) return false;
   const family = Math.trunc(c.job / 100);
   if (kind === 105 && find(c, 1, -6)) return false;
   if (kind === 106 && Math.trunc((find(c, 1, -5)?.id ?? 0) / 10000) === 105) return false;
@@ -107,7 +131,7 @@ function wearable(c: Character, ref: ItemInfo, slot: number) {
   )
     return false;
   return (
-    expected === -slot &&
+    bodySlots(ref).includes(slot) &&
     c.level >= (ref.RequiredLevel ?? 0) &&
     c.str >= (ref.RequiredStrength ?? 0) &&
     c.dex >= (ref.RequiredDexterity ?? 0) &&

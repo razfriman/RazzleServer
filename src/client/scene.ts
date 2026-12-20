@@ -4,6 +4,7 @@ import * as art from './art.ts';
 import { music, sfx } from './sound.ts';
 import type { Minimap } from './minimap.ts';
 import { drawEmblem } from './emblem.ts';
+import type { Sprite } from '../wz/assets.ts';
 const mobSound = (template: number, kind: 'Damage' | 'Die') =>
   `Mob/${String(template).padStart(7, '0')}/${kind}`;
 type Pen = CanvasRenderingContext2D;
@@ -224,6 +225,14 @@ interface MobState {
   act: Mob['act'];
   since: number;
 }
+const hatTiming = new WeakMap<Sprite[], Sprite[]>();
+/** A pet's hat frames with the pet's own frame timing, made once per pair. */
+function timed(hat: Sprite[], pet: Sprite[]) {
+  let out = hatTiming.get(hat);
+  if (!out) hatTiming.set(hat, (out = hat.map((f, i) => ({ ...f, delay: pet[i]?.delay ?? f.delay }))));
+  return out;
+}
+
 export class Scene {
   private canvas: HTMLCanvasElement;
   private ctx: Pen;
@@ -576,7 +585,7 @@ export class Scene {
       art.animate(c, e.frames, t, at.x, at.y, e.flip);
     }
   }
-  /** Draw a pet, summon or Mystic Door from the client's own art. */
+  /** Draw a pet, summon, its hat or a Mystic Door from the client's own art. */
   private companion(c: Pen, m: Companion, x: number, y: number, now: number) {
     const since = this.acts.get(m.id)?.since ?? 0;
     const t = now - since;
@@ -609,6 +618,12 @@ export class Scene {
     const loop = m.act !== 'attack1' && m.act !== 'summoned';
     if (frames?.length)
       art.animate(c, frames, loop ? now + m.id * 131 : Math.min(t, 1500), x, y, !m.left);
+    // A pet's hat has a frame for each of the pet's, without their timing.
+    if (m.kind === 'pet' && m.hat && frames?.length) {
+      const hat = `Character/PetEquip/0${m.hat}.img/${m.template}/`;
+      const worn = art.frames(hat + m.act) ?? art.frames(hat + 'stand0');
+      if (worn?.length) art.animate(c, timed(worn, frames), now + m.id * 131, x, y, !m.left);
+    }
     if (m.kind === 'pet' && m.name) tag(c, m.name, x, y + 2, '#fff4c8');
   }
   /**

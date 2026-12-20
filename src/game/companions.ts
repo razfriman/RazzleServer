@@ -2,13 +2,14 @@ import type { Player } from './player.ts';
 import type { ItemInfo, Skill } from './data.ts';
 import type { Line } from '../browser/messages.ts';
 import type { Body } from '../protocol/character.ts';
-import { type Point, Writer, type Reader } from '../protocol/packet.ts';
+import { type Point, Writer, Reader } from '../protocol/packet.ts';
 import { movement } from '../protocol/movement.ts';
 import { In, Out } from '../protocol/opcodes.ts';
 import { damageMob } from './combat.ts';
 import { near } from './field.ts';
 import { inventory, takeDrop } from './economy.ts';
-import { find } from './inventory.ts';
+import { find, petSkills } from './inventory.ts';
+import type { Drop } from './field.ts';
 
 type Summon = Body & {
   id: number;
@@ -34,8 +35,6 @@ export const petLevel = (n: number) => Math.max(1, closeness.filter((need) => ne
 /** Actions a browser sees, as indexes into these lists. */
 export const petActs = ['stand0', 'move', 'jump', 'hang', 'rest0'] as const;
 export const summonActs = ['stand', 'fly', 'attack1', 'summoned'] as const;
-/** The Meso Magnet lets a pet pick up mesos as well as items. */
-const mesoMagnet = 1812000;
 
 /** What a browser draws for a pet, summon or door. */
 export interface CompanionView {
@@ -46,6 +45,8 @@ export interface CompanionView {
   left: boolean;
   template: number;
   name: string;
+  /** A pet's hat, by item id. */
+  hat?: number;
 }
 export class Companions {
   private p: Player;
@@ -57,6 +58,7 @@ export class Companions {
   private idleSince = 0;
   private nextHunger = 0;
   private nextLoot = 0;
+  private nextPotion = 0;
   private summonAct = 0;
   private summonLeft = false;
   private summonSince = 0;
@@ -188,7 +190,7 @@ export class Companions {
     } else if (op === In.PetLoot) {
       if (r.remaining < 8) return;
       const drop = p.field.drops.get(r.data.readInt32LE(r.offset + 4));
-      if (drop && this.mayLoot(drop.item) && near(drop.position, body.position, 100))
+      if (drop && this.mayLoot(drop) && near(drop.position, body.position, 100))
         inventory(p, In.DropPickup, r);
     }
   }
@@ -365,8 +367,47 @@ export class Companions {
     if (level > pet.level) this.p.notice(`${pet.name} grew to level ${level}!`);
     pet.level = level;
   }
-  private mayLoot(item: number) {
-    return item > 0 || this.p.c.items.some((i) => i.id === mesoMagnet && i.slot < 0);
+  /**
+   * Whether the pet may pick a drop up. As in v55, it takes items only with an
+   * Item Pouch and mesos only with a Meso Magnet, and what players threw down
+   * only with Magic Scales.
+   */
+  private mayLoot(d: Pick<Drop, 'item' | 'thrown'>, skills = petSkills(this.p.c, this.p.data)) {
+    if (d.thrown && !skills.has('pickupOthers')) return false;
+    return skills.has(d.item ? 'pickupItem' : 'pickupMeso');
+  }
+  /** The hat the pet out wears, when it fits that pet. */
+  private hat() {
+    const item = this.petItem(),
+      hat = find(this.p.c, 1, -14);
+    return item && hat && this.p.data.items.get(hat.id)?.PetsWorn?.includes(item.id)
+      ? hat.id
+      : undefined;
+  }
+  /**
+   * The Auto HP and MP Potion Pouches: the pet gives its owner the first
+   * potion in the bag that restores what has fallen under half.
+   */
+  private autoPotion(now: number, skills: Set<string>) {
+    if (now < this.nextPotion) return;
+    this.nextPotion = now + 1000;
+    const p = this.p,
+      { c } = p;
+    for (const [skill, low, heals] of [
+      ['consumeHP', c.hp < p.buffs.maxHp / 2, (r: ItemInfo) => r.CHealth || r.CHealthPercentage],
+      ['consumeMP', c.mp < p.buffs.maxMp / 2, (r: ItemInfo) => r.CMana || r.CManaPercentage],
+    ] as const) {
+      if (!skills.has(skill) || !low || c.hp <= 0) continue;
+      const potion = c.items
+        .filter((i) => i.slot > 0 && Math.floor(i.id / 1000000) === 2)
+        .sort((a, b) => a.slot - b.slot)
+        .find((i) => {
+          const r = p.data.items.get(i.id);
+          return r && !r.PetFood && r.CMoveTo === undefined && heals(r);
+        });
+      if (potion)
+        inventory(p, In.UseItem, new Reader(new Writer().i16(potion.slot).i32(potion.id).build()));
+    }
   }
   /**
    * Move what follows a browser player: the pet trots after its owner along
@@ -385,13 +426,26 @@ export class Companions {
       o = p.body.position,
       ownerLeft = (p.body.stance & 1) === 1,
       climbing = [14, 16].includes(p.body.stance & ~1);
+    const skills = petSkills(p.c, p.data);
+    this.autoPotion(now, skills);
     let { x, y } = pet.position;
     // Too far behind, as after a portal or a fall, it catches up at once.
     if (Math.abs(o.x - x) > 520 || Math.abs(o.y - y) > 380) {
       x = o.x;
       y = o.y;
     }
-    const tx = o.x + (ownerLeft ? 52 : -52),
+    // With Wing Boots it runs to loot it may take near its owner.
+    let goal: Drop | undefined;
+    if (skills.has('sweepForDrop'))
+      for (const d of p.field.drops.values())
+        if (
+          Math.abs(d.position.x - o.x) < 260 &&
+          Math.abs(d.position.y - o.y) < 60 &&
+          this.mayLoot(d, skills) &&
+          (!goal || Math.abs(d.position.x - x) < Math.abs(goal.position.x - x))
+        )
+          goal = d;
+    const tx = goal ? goal.position.x : o.x + (ownerLeft ? 52 : -52),
       dx = tx - x;
     let act = 0;
     if (climbing) {
@@ -428,10 +482,12 @@ export class Companions {
     this.petAct = act;
     if (now >= this.nextLoot) {
       this.nextLoot = now + 150;
+      // The Binocular lets it reach three times as far.
+      const reach = skills.has('longRange') ? 150 : 50;
       for (const d of p.field.drops.values())
         if (
-          this.mayLoot(d.item) &&
-          Math.abs(d.position.x - pet.position.x) < 50 &&
+          this.mayLoot(d, skills) &&
+          Math.abs(d.position.x - pet.position.x) < reach &&
           Math.abs(d.position.y - pet.position.y) < 45 &&
           takeDrop(p, d)
         )
@@ -496,6 +552,7 @@ export class Companions {
         left: this.petLeft,
         template: item.id,
         name: item.pet.name,
+        ...(this.hat() && { hat: this.hat() }),
       });
     const s = this.summon;
     if (s)

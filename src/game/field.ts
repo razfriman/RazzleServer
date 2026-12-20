@@ -46,6 +46,8 @@ export interface Drop {
   amount: number;
   created: number;
   instance?: Item;
+  /** Thrown down by a player: pets leave it unless they wear Magic Scales. */
+  thrown?: boolean;
 }
 
 function mobPacket(m: Mob, control = false, fresh = false) {
@@ -288,9 +290,10 @@ export class Field {
     amount: number,
     instance?: Item,
     origin: Point = position,
+    thrown?: boolean,
   ) {
     if (this.drops.size >= 200 || amount <= 0) return false;
-    const d = {
+    const d: Drop = {
       oid: this.next++,
       owner,
       source,
@@ -300,6 +303,7 @@ export class Field {
       amount,
       instance,
       created: this.channel.now(),
+      ...(thrown && { thrown }),
     };
     this.drops.set(d.oid, d);
     this.broadcast(dropPacket(d));

@@ -114,6 +114,10 @@ export type ItemInfo = Partial<Record<(typeof bonuses)[number], number>> & {
   /** For weather items, the art under Map/MapHelper.img/weather and how it drifts. */
   /** Pets: fullness lost a minute while out. */
   PetHunger?: number;
+  /** Pet hats: the pets they fit. */
+  PetsWorn?: number[];
+  /** Pet skill pieces, such as the Meso Magnet: what they let the pet do. */
+  PetSkills?: string[];
   /** Pet food: fullness it gives, and the pets that eat it. */
   PetFood?: number;
   PetFoodFor?: number[];

@@ -1071,8 +1071,8 @@ function askAmount(
     n.select();
   });
 }
-// Equipment around the character: a column each side, weapon, rings and pet
-// accessory along the bottom. [slot, column, row, label]
+// Equipment around the character: a column each side, weapon, rings and
+// pendant along the bottom. [slot, column, row, label]
 const equipSlots: [number, number, number, string][] = [
   [-1, 1, 1, 'Cap'],
   [-2, 1, 2, 'Face'],
@@ -1089,29 +1089,79 @@ const equipSlots: [number, number, number, string][] = [
   [-13, 3, 6, 'Ring'],
   [-15, 4, 6, 'Ring'],
   [-16, 5, 6, 'Ring'],
-  [-14, 6, 6, 'Pet'],
+  [-17, 6, 6, 'Pendant'],
+];
+// The pet's side: its hat, and its skill pieces from the Meso Magnet on.
+const petSlots: [number, number, number, string][] = [
+  [-14, 1, 1, 'Hat'],
+  [-21, 1, 2, 'Mesos'],
+  [-22, 1, 3, 'Items'],
+  [-23, 1, 4, 'Auto HP'],
+  [-24, 1, 5, 'Auto MP'],
+  [-25, 6, 1, 'Sweep'],
+  [-26, 6, 2, 'Reach'],
+  [-27, 6, 3, 'Others'],
 ];
 let bagTab = 2;
+let equipTab: 'character' | 'pet' = 'character';
 function equipWindow(s: Stats) {
   const equip = frame('w-equip', 'Equipment');
-  const doll = node('div', '', 'doll');
+  const tabs = node('div', '', 'tabs');
+  tabs.setAttribute('role', 'tablist');
+  for (const [key, name] of [
+    ['character', 'Character'],
+    ['pet', 'Pet'],
+  ] as const) {
+    const tab = button(name, () => {
+      equipTab = key;
+      refreshWindows('equip');
+    });
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-selected', String(equipTab === key));
+    tabs.append(tab);
+  }
+  const doll = node('div', '', 'doll' + (equipTab === 'pet' ? ' pet' : ''));
   const face = node('canvas', '', 'portrait');
   face.width = 288;
-  face.height = 360;
-  const look = el('avatar').dataset.look;
-  if (look) drawPortrait(face, look);
+  face.height = equipTab === 'pet' ? 288 : 360;
+  const pet = s.items.find((it) => it.pet?.out);
+  if (equipTab === 'pet') {
+    if (pet) drawPet(face, pet.id, s.items.find((it) => it.slot === -14)?.id);
+  } else {
+    const look = el('avatar').dataset.look;
+    if (look) drawPortrait(face, look);
+  }
   doll.append(face);
-  for (const [slot, col, row, label] of equipSlots) {
+  const slots = equipTab === 'pet' ? petSlots : equipSlots;
+  for (const [slot, col, row, label] of slots) {
     const i = s.items.findIndex((it) => it.slot === slot);
     const c = cell(s.items[i], i, label);
     c.style.gridArea = `${row} / ${col}`;
     doll.append(c);
   }
-  const worn = equipSlots.filter(([slot]) => s.items.some((it) => it.slot === slot)).length;
+  const worn = slots.filter(([slot]) => s.items.some((it) => it.slot === slot)).length;
   const summary = node('footer');
-  summary.append(node('b', 'Equipped'), node('output', `${worn} / ${equipSlots.length}`, 'box'));
-  equip.append(doll, summary);
+  summary.append(
+    node('b', equipTab === 'pet' ? (pet?.pet?.name ?? 'No pet out') : 'Equipped'),
+    node('output', `${worn} / ${slots.length}`, 'box'),
+  );
+  equip.append(tabs, doll, summary);
   return equip;
+}
+/** The pet that is out, standing, with its hat when it wears one. */
+function drawPet(canvas: HTMLCanvasElement, pet: number, hat: number | undefined, attempt = 0) {
+  const body = art.frames(`Item/Pet/${pet}.img/stand0`);
+  const worn = hat ? art.frames(`Character/PetEquip/0${hat}.img/${pet}/stand0`) : undefined;
+  const c = canvas.getContext('2d')!;
+  if (body?.length && (!hat || worn)) {
+    const k = canvas.width / 80;
+    c.setTransform(k, 0, 0, k, 0, 0);
+    c.imageSmoothingEnabled = false;
+    c.clearRect(0, 0, 80, canvas.height / k);
+    const y = canvas.height / k - 14;
+    if (art.draw(c, body[0]!, 40, y, true) && (!worn?.[0] || art.draw(c, worn[0], 40, y, true))) return;
+  }
+  if (attempt < 40) setTimeout(() => canvas.isConnected && drawPet(canvas, pet, hat, attempt + 1), 100);
 }
 function inventoryWindow(s: Stats) {
   const inv = frame('w-item', 'Inventory');

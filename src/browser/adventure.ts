@@ -2,6 +2,7 @@ import type { Player } from '../game/player.ts';
 import { point, type Skill } from '../game/data.ts';
 import { specialKind, specials } from '../client/cashitems.ts';
 import { tab } from '../game/character.ts';
+import { bodySlots } from '../game/inventory.ts';
 import { experience } from '../game/experience.ts';
 import { In, Out } from '../protocol/opcodes.ts';
 import { statBits } from '../protocol/character.ts';
@@ -1344,15 +1345,15 @@ export class Adventure {
       );
     else if (tab(item.id) === 5 && item.pet) this.packet(In.PetEnterField, new Writer().i16(item.slot));
     else if (tab(item.id) === 1) {
-      const kind = Math.floor(item.id / 10000);
-      const slot = ref.IsWeapon ? 11 : [1, 2, 3, 4, 5, 5, 6, 7, 8, 10, 9][kind - 100];
-      if (!slot) return;
+      const slots = bodySlots(ref);
+      if (!slots.length) return;
+      // A ring goes on the first free finger, or swaps with the first.
       const to =
         item.slot < 0
           ? Array.from({ length: 24 }, (_, i) => i + 1).find(
               (n) => !c.items.some((t) => tab(t.id) === 1 && t.slot === n),
             )
-          : -slot;
+          : (slots.find((s) => !c.items.some((t) => t.slot === s)) ?? slots[0]);
       if (to) this.packet(In.InventoryChangeSlot, new Writer().u8(1).i16(item.slot).i16(to).i16(1));
     }
   }

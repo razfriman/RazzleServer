@@ -115,7 +115,9 @@ const equipDirs: Record<number, string> = {
   109: 'Shield',
   110: 'Cape',
   111: 'Ring',
+  112: 'Accessory',
   180: 'PetEquip',
+  181: 'PetEquip',
 };
 export function equipPath(id: number) {
   const kind = Math.floor(id / 10000);

@@ -391,6 +391,8 @@ export interface Companion extends Point {
   template: number;
   /** A pet's name, or a stall's title. */
   name: string;
+  /** The hat a pet wears, by item id. */
+  hat?: number;
   /** The animation: a pet's or summon's action, a door's "town" or "field", a stall's number of customers, or a game room's players (2 while playing: "play"). */
   act: string;
   left: boolean;
@@ -412,7 +414,7 @@ export interface FrameWire {
   /** Pets, summons and doors: id, x, y, act code, facing left (1) or right (0). Absent when none. */
   c?: [number, number, number, number, 0 | 1][];
   /** New ones: kind (0 pet, 1 summon, 2 door, 3 stall), item, skill or permit id, and a pet's name or stall's title. */
-  ci?: Record<number, [0 | 1 | 2 | 3 | 4, number, string]>;
+  ci?: Record<number, [0 | 1 | 2 | 3 | 4, number, string, number?]>;
   /** New or changed players: name, style, look. */
   /** Name, hair style, look key and, for a guild member, [guild name, emblem shape, back, mark, colour]. */
   pi?: Record<number, [string, number, string, GuildTag?]>;

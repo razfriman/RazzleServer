@@ -405,6 +405,15 @@ function item(id: number, node: Props): Json {
   if (!(out.Summons as unknown[]).length) out.Summons = [];
   return clean(out);
 }
+const petSkills = [
+  'pickupMeso',
+  'pickupItem',
+  'consumeHP',
+  'consumeMP',
+  'sweepForDrop',
+  'longRange',
+  'pickupOthers',
+] as const;
 function items(a: WzSource) {
   const out: Record<number, Json> = {};
   // Equipment lives under Character, one image per piece.
@@ -413,7 +422,22 @@ function items(a: WzSource) {
     for (const image of a.list('Character/' + dir)?.images ?? []) {
       const id = idOf(image);
       const info = props(a.get(`Character/${dir}/${image}/info`));
-      if (id >= 1000000) out[id] = equip(id, info);
+      if (id < 1000000) continue;
+      out[id] = equip(id, info);
+      // Pet equipment: a hat names the pets it fits; the 181 pieces are the
+      // pet's own skills, such as picking up mesos.
+      if (dir === 'PetEquip') {
+        const pets = [...(a.image(`Character/${dir}/${image}`) ?? [])]
+          .map(([k]) => k)
+          .filter((k) => /^\d+$/.test(k))
+          .map(Number);
+        const skills = petSkills.filter((k) => flag(info, k));
+        out[id] = clean({
+          ...out[id],
+          PetsWorn: pets.length ? pets : undefined,
+          PetSkills: skills.length ? skills : undefined,
+        });
+      }
     }
   }
   // Use, set-up, etc and cash items share images of a hundred or so each.

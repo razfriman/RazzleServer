@@ -85,7 +85,7 @@ export class Expander {
       const info = w.ci?.[id] ?? this.companions.get(id);
       if (!info) continue;
       companions.set(id, info);
-      const [kind, template, name] = info;
+      const [kind, template, name, hat] = info;
       frame.companions.push({
         id,
         x,
@@ -93,6 +93,7 @@ export class Expander {
         kind: companionKinds[kind],
         template,
         name,
+        ...(hat && { hat }),
         act:
           kind === 0
             ? (petActs[act] ?? 'stand0')

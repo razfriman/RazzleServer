@@ -2194,6 +2194,12 @@ small.hungry {
   justify-content: center;
   padding: 10px;
 }
+.w-equip .doll.pet {
+  grid-template-rows: repeat(5, 44px);
+}
+.w-equip .doll.pet .portrait {
+  grid-area: 1 / 2 / 6 / 6;
+}
 .w-equip .doll .slot:not(.empty) {
   background: linear-gradient(#f6f9fd, #dde8f5);
   border-color: #9fb1ca;
@@ -2234,7 +2240,7 @@ small.hungry {
 }
 
 /* Item inventory: tabs, a 6-wide grid, an info bar and the mesos strip. */
-.w-item .tabs,
+:is(.w-item, .w-equip) .tabs,
 .w-cash .tabs {
   display: flex;
   gap: 4px;
@@ -2244,9 +2250,9 @@ small.hungry {
   border: 0;
   background: none;
 }
-.w-item .tabs button,
-.w-item .tabs button:hover,
-.w-item .tabs button:active,
+:is(.w-item, .w-equip) .tabs button,
+:is(.w-item, .w-equip) .tabs button:hover,
+:is(.w-item, .w-equip) .tabs button:active,
 .w-cash .tabs button,
 .w-cash .tabs button:hover,
 .w-cash .tabs button:active {
@@ -2268,11 +2274,11 @@ small.hungry {
   text-shadow: none;
   transform: none;
 }
-.w-item .tabs button:hover,
+:is(.w-item, .w-equip) .tabs button:hover,
 .w-cash .tabs button:hover {
   filter: brightness(1.04);
 }
-.w-item .tabs button[aria-selected='true'],
+:is(.w-item, .w-equip) .tabs button[aria-selected='true'],
 .w-cash .tabs button[aria-selected='true'] {
   border-color: #b4520a;
   background: linear-gradient(#ffc274, #f08a24);
@@ -2280,7 +2286,7 @@ small.hungry {
   color: #fff;
   text-shadow: 0 1px #7a3604;
 }
-.w-item .tabs small,
+:is(.w-item, .w-equip) .tabs small,
 .w-cash .tabs small {
   min-width: 15px;
   padding: 1px 4px;
@@ -2288,7 +2294,7 @@ small.hungry {
   background: #22304a26;
   font-size: 9px;
 }
-.w-item .tabs [aria-selected='true'] small,
+:is(.w-item, .w-equip) .tabs [aria-selected='true'] small,
 .w-cash .tabs [aria-selected='true'] small {
   background: #7a360440;
 }

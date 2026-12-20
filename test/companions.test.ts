@@ -77,16 +77,42 @@ test(
     });
     assert(caught.companions.some((c) => c.kind === 'pet'));
 
-    // It picks up items it walks over, but not mesos without a Meso Magnet.
+    // As in v55 it picks up nothing on its own: items need an Item Pouch and
+    // mesos a Meso Magnet, each worn in its own pet slot.
     const field = me().field;
     const potions = count(2000000);
     const now = me().companions.views()[0]!;
     const spot = { x: now.x, y: now.y - 5 };
     assert(field.drop(me().c.id, 0, spot, 2000000, 3));
     assert(field.drop(me().c.id, 0, spot, 0, 500));
+    await wait(500);
+    assert.equal(count(2000000), potions);
+    const wear = async (id: number, slot: number) => {
+      await admin('item', id);
+      await until(() => at(id) >= 0);
+      ada.send({ type: 'item', index: at(id) });
+      await until(() => me().c.items.some((i) => i.id === id && i.slot === slot));
+    };
+    await wear(1812001, -22);
     await until(() => count(2000000) === potions + 3);
     await wait(400);
     assert([...field.drops.values()].some((d) => !d.item && d.amount === 500));
+    const meso = me().c.meso;
+    await wear(1812000, -21);
+    await until(() => me().c.meso === meso + 500);
+    // What a player throws down it leaves alone.
+    assert(field.drop(0, me().c.id, spot, 2000000, 2, undefined, undefined, true));
+    await wait(500);
+    assert.equal(count(2000000), potions + 3);
+
+    // A hat it fits sits on it for everyone to see; one it doesn't won't go on.
+    await wear(1802000, -14);
+    await ada.read('frame', (f) => f.companions.some((c) => c.kind === 'pet' && c.hat === 1802000));
+    // The Auto HP Potion Pouch has it hand over a potion when HP falls under half.
+    await wear(1812002, -23);
+    me().c.hp = 10;
+    await until(() => me().c.hp > 10);
+    assert.equal(count(2000000), potions + 2);
 
     // Each minute out it grows hungrier, and a starving pet goes back to the bag.
     const companions = me().companions;

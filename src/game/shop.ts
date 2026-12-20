@@ -29,16 +29,21 @@ const extras = new Map<number, Offer>([
 ]);
 /**
  * What the shop sells: equipment the game lets a character wear (hats through
- * capes; not rings, cash weapons or pet equipment yet), and the cash items that
- * do something here.
+ * capes, and the pet's hats and skill pieces; not rings, whose name tags,
+ * chat balloons and couple effects aren't drawn, or cash weapons), and the cash
+ * items that do something here.
  */
-const sellable = (id: number) =>
-  (tab(id) === 1 && Math.floor(id / 10000) >= 100 && Math.floor(id / 10000) <= 110) ||
-  specials.has(id) ||
-  permits.includes(id) ||
-  (id >= 5000000 && id < 5010000) ||
-  id === 5380000 ||
-  id === 5460000;
+const sellable = (id: number) => {
+  const kind = Math.floor(id / 10000);
+  return (
+    (tab(id) === 1 && ((kind >= 100 && kind <= 110) || kind === 180 || kind === 181)) ||
+    specials.has(id) ||
+    permits.includes(id) ||
+    (id >= 5000000 && id < 5010000) ||
+    id === 5380000 ||
+    id === 5460000
+  );
+};
 const catalogs = new WeakMap<Data, Map<number, Offer>>();
 /** v55's catalogue (Etc/Commodity.img), by serial number, kept to what works here. */
 export function catalogue(data: Data) {
