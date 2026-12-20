@@ -12,6 +12,7 @@
     "dev": "pnpm build && node --watch src/main.ts",
     "start": "pnpm build && node dist/main.js",
     "play": "pnpm start",
+    "probe": "pnpm build && RAZZLE_PROBE=1 node dist/main.js",
     "account": "node src/account.ts",
     "data": "node src/data.ts",
     "drops": "node src/drops.ts",
@@ -36,6 +37,7 @@
   "devDependencies": {
     "@types/node": "24.19.5",
     "@types/ws": "8.18.2",
+    "playwright-core": "1.66.1",
     "prettier": "3.10.3",
     "typescript": "5.9.3"
   },

@@ -611,6 +611,92 @@ export class Scene {
       art.animate(c, frames, loop ? now + m.id * 131 : Math.min(t, 1500), x, y, !m.left);
     if (m.kind === 'pet' && m.name) tag(c, m.name, x, y + 2, '#fff4c8');
   }
+  /**
+   * Everything the field shows right now, as drawn: positions are the
+   * interpolated ones on screen, in field units, with where each lands on the
+   * page (CSS pixels) for clicking. For the probe and tests.
+   */
+  probe(now = performance.now()) {
+    const field = this.field;
+    if (!field) return;
+    const v = this.view(now);
+    const { ox, oy, zoom } = this.transform;
+    const box = this.canvas.getBoundingClientRect();
+    const round = (n: number) => Math.round(n * 10) / 10;
+    const at = (x: number, y: number) => ({
+      x: round(x),
+      y: round(y),
+      screen: { x: Math.round(box.left + (x + ox) * zoom), y: Math.round(box.top + (y + oy) * zoom) },
+    });
+    const width = box.width / zoom,
+      height = box.height / zoom;
+    return {
+      map: field.id,
+      name: field.name,
+      channel: field.channel,
+      self: field.self,
+      view: {
+        left: round(-ox),
+        top: round(-oy),
+        width: round(width),
+        height: round(height),
+        zoom: round(zoom),
+      },
+      players: (v?.players ?? []).map(({ p, x, y }) => ({
+        id: p.id,
+        name: p.name,
+        me: p.id === field.self,
+        ...at(x, y),
+        act: p.act,
+        left: p.left,
+        guild: p.guild?.[0],
+        look: p.look,
+      })),
+      mobs: (v?.mobs ?? []).map(({ p, x, y }) => ({
+        id: p.id,
+        template: p.template,
+        name: p.name,
+        hp: p.hp,
+        max: p.max,
+        ...at(x, y),
+        act: p.act,
+        left: p.left,
+        ...(p.boss && { boss: true }),
+      })),
+      dying: this.dying.map((m) => ({ template: m.template, ...at(m.x, m.y) })),
+      drops: (this.frame?.drops ?? []).map((d) => ({
+        id: d.id,
+        item: d.item,
+        ...(d.meso !== undefined && { meso: d.meso }),
+        ...at(d.x, d.y),
+      })),
+      companions: (v?.companions ?? []).map(({ p, x, y }) => ({
+        id: p.id,
+        kind: p.kind,
+        template: p.template,
+        name: p.name,
+        act: p.act,
+        ...at(x, y),
+      })),
+      npcs: field.npcs.map((n) => ({
+        id: n.id,
+        template: n.template,
+        name: n.name,
+        ...at(n.x, n.y),
+        ...(this.marks[n.template] && { quest: this.marks[n.template] }),
+      })),
+      reactors: [...this.reactors.values()].map((r) => ({
+        id: r.id,
+        art: r.path,
+        state: r.state,
+        ...(r.from >= 0 && now - r.since < 3000 && { struck: r.from }),
+        ...at(r.x, r.y),
+      })),
+      portals: field.portals.map((p) => ({ name: p.name, ...at(p.x, p.y) })),
+      effects: this.effects.length,
+      popups: this.pops.map((p) => ({ text: p.text, ...at(p.at.x, p.at.y) })),
+    };
+  }
   pop(text: string, color = '#ffe473', at?: Point) {
     const pos = at ?? this.positions.get(this.field?.self ?? -1);
     if (pos) this.pops.push({ text, color, at: { ...pos }, start: performance.now() });

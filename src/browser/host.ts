@@ -13,6 +13,7 @@ import { command, creationKeys, type Command, type Event } from './messages.ts';
 import type { ClientAssets } from '../wz/assets.ts';
 import { itemDetail } from './items.ts';
 import { Portal } from '../server/portal.ts';
+import { ProbeHub } from './probe.ts';
 import { artModes, type ArtLibrary, type ArtMode } from '../server/art.ts';
 
 class BrowserSession {
@@ -345,13 +346,21 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
     // Without a build the page loads nothing but the HTML; pnpm build makes one.
   }
   for (const file of modules) add('/' + file, 'dist/client/' + file, 'text/javascript');
+  // The probe lets a page evaluate test predicates, so only then may scripts use eval.
+  const probe = runtime.config.EnableProbe ? new ProbeHub(runtime, () => address.port) : undefined;
   const security = {
     'X-Content-Type-Options': 'nosniff',
     'Content-Security-Policy':
-      "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
+      "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'" +
+      (probe ? "; script-src 'self' 'unsafe-eval'" : ''),
   };
   const http = createServer((req, res) => {
     const url = req.url ?? '';
+    if (url === '/debug' || url.startsWith('/debug/') || url.startsWith('/debug?')) {
+      if (!probe) return res.writeHead(404).end();
+      if (!probe.allowed(req, allowedHost(req.headers.host ?? ''))) return res.writeHead(403).end();
+      if (probe.handle(req, res)) return;
+    }
     if (portal && url.startsWith('/admin')) {
       // The portal answers only on this machine's own names (or listed proxy
       // names), like the game connection, so other sites cannot reach it.
@@ -414,7 +423,8 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
         }),
       );
     }
-    const asset = assets.get(url);
+    // A query string (such as ?probe=name) does not change which file is served.
+    const asset = assets.get(url.split('?')[0]!);
     if (req.method !== 'GET' || !asset) return res.writeHead(404).end();
     try {
       asset.body ??= readFileSync(asset.path);
@@ -431,6 +441,13 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
   http.on('upgrade', (req, socket, head) => {
     const host = req.headers.host ?? '';
     const origin = req.headers.origin;
+    if (
+      probe &&
+      req.url === '/probe' &&
+      probe.allowed(req, allowedHost(host)) &&
+      (origin === 'http://' + host || origin === 'https://' + host)
+    )
+      return probe.upgrade(req, socket, head);
     if (
       req.url !== '/play' ||
       !allowedHost(host) ||
@@ -494,8 +511,10 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
   }, 1000 / 30);
   return {
     port: address.port,
+    probe,
     async close() {
       clearInterval(timer);
+      await probe?.shutdown();
       const stopped = new Promise<void>((resolve) => http.close(() => resolve()));
       const finished = new Promise<void>((resolve) => ws.close(() => resolve()));
       for (const client of sessions.keys()) client.terminate();

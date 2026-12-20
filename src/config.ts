@@ -26,6 +26,8 @@ export const settings = z
     MaxConnections: z.int().positive().default(1000),
     // The web admin portal at /admin, for administrator accounts only.
     EnableAdminPortal: z.boolean().default(true),
+    /** Local-only debugging: every browser page reports its state and takes scripted actions under /debug. Never on a public server. */
+    EnableProbe: z.boolean().default(false),
     Worlds: z
       .array(
         z.strictObject({
@@ -57,5 +59,6 @@ export function loadConfig(path = configFile()) {
     Bind: process.env.RAZZLE_BIND ?? input.Bind,
     WebPort: process.env.RAZZLE_WEB_PORT ? Number(process.env.RAZZLE_WEB_PORT) : input.WebPort,
     ClientArchive: process.env.RAZZLE_WZ ?? input.ClientArchive,
+    EnableProbe: process.env.RAZZLE_PROBE ? process.env.RAZZLE_PROBE === '1' : input.EnableProbe,
   });
 }

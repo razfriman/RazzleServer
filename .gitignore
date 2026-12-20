@@ -20,3 +20,4 @@ coverage/
 /Data/WZ/
 *.sqlite
 *.sqlite-*
+probe.secret

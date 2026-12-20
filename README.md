@@ -51,6 +51,8 @@ pnpm bench
 
 The checks run strict TypeScript, formatting and tests. The smoke test starts an isolated server with an in-memory database on a free port, signs in the requested number of browser players (2–100) over WebSockets, puts them on one map and verifies every player receives every chat message. The soak test keeps players walking and chatting for the given number of seconds. Run `pnpm bench` to compare [message handling and frame delivery](docs/architecture.md#message-processing-and-benchmarks) across changes. Each prints JSON.
 
+To build or test a feature with real clients but no screenshots, start the server with `pnpm probe`. Every browser page then reports its whole game state as JSON and takes scripted actions over a local `/debug` API, and the server can start headless clients of its own. See [The probe](docs/probe.md).
+
 ### Accounts and saves
 
 The server creates `Data/DB/razzle.sqlite` on first boot. It stores salted scrypt password digests, characters, shared vaults and player reports. Use a new database for this version. The previous EF Core database has a different schema and is left untouched. Stop the server before copying a database backup.
@@ -138,6 +140,7 @@ To put the game on the internet from a home server and have it update itself fro
 - [NPC scripting guide](docs/scripting.md) covers prompts, rewards and adding scripts.
 - [Architecture](docs/architecture.md) explains how the server and browser client fit together, field lifetimes, persistence and data imports.
 - [Feature coverage](docs/features.md) lists implemented systems and limitations.
+- [The probe](docs/probe.md) reads and drives browser clients, visible or headless, as data.
 
 Use `pnpm dev` for restart-on-change server development (run `pnpm build` again after changing the browser client in `src/client`) and `pnpm format` before submitting changes. Restarting disconnects players.
 

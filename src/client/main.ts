@@ -20,6 +20,7 @@ import { Minimap } from './minimap.ts';
 import { emblemSvg, marks, palette, shapes } from './emblem.ts';
 import { Weather } from './weather.ts';
 import { Expander } from './wire.ts';
+import { record, startProbe } from './probe.ts';
 import * as keyset from './keys.ts';
 import { isPermit, specialKind, type SpecialKind } from './cashitems.ts';
 import type { Binding, WinKey } from './keys.ts';
@@ -1815,7 +1816,18 @@ void setupLobby();
 uiScale();
 addEventListener('resize', uiScale);
 const socket = new WebSocket('ws://' + location.host + '/play');
-socket.onmessage = (e) => receive(JSON.parse(e.data));
+socket.onmessage = (e) => {
+  const msg = JSON.parse(e.data) as Message;
+  record(msg);
+  receive(msg);
+};
+// On a local server with the probe on, tests and tools can read and drive this page.
+void startProbe({
+  scene,
+  send,
+  connected: () => socket.readyState === WebSocket.OPEN,
+  game: () => ({ hello, roster, field, stats }),
+});
 socket.onclose = () => {
   reset();
   scene.stop();
