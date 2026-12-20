@@ -121,6 +121,19 @@ const quests: Record<number, Outcome[]> = {
   ],
   9202000: [item(1032033)],
   9202009: [item(1032033)],
+  // Their rooms' chests: the Longinus Spears, the Rusty Key, the vassals' food
+  // and drink, and Sharen III's clothes, one in each maze's end. The banquet
+  // and cellar also hold empty look-alikes (9202010 and 9202011).
+  9202001: [item(4001025)],
+  9202002: [item(4001037)],
+  9202003: [item(4001029)],
+  9202004: [item(4001030)],
+  9202005: [item(4001031)],
+  9202006: [item(4001032)],
+  9202007: [item(4001033)],
+  9202008: [item(4001034)],
+  // The Gargoyle's offering wakes eight Jr. Gargoyles, who carry Marks of Evil.
+  9201000: [mob(9300033, 8, { x: -100, y: 50 })],
   // Ludibrium party quest: boxes that hold Passes of Dimension.
   2201001: [item(4001022)],
   2202003: [item(4001022)],

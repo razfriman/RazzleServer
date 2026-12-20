@@ -194,6 +194,7 @@ function map(id: number, img: Props): Json {
     VrBottom: num(info, 'VRBottom'),
     TimeLimit: num(info, 'timeLimit') || undefined,
     DecreaseHp: num(info, 'decHP') || undefined,
+    ProtectItem: num(info, 'protectItem') || undefined,
     RecoveryHp: num(info, 'recovery') || undefined,
     IsPersonalShop: flag(info, 'personalShop'),
     IsEverlastDrops: flag(info, 'everlast'),

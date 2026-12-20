@@ -38,6 +38,8 @@ export interface MapInfo {
   TimeLimit?: number;
   ForcedReturnMapId?: number;
   DecreaseHp?: number;
+  /** Worn, this item keeps the map from draining HP. */
+  ProtectItem?: number;
   IsTown?: boolean;
   ReturnMapId?: number;
   Portals: Portal[];

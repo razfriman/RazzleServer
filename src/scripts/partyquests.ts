@@ -14,6 +14,15 @@ import {
   orbis,
   revealPiece,
   todaysRecord,
+  doorStatues,
+  gq,
+  gqPattern,
+  guildQuest,
+  judgeOfferings,
+  offeredAtFountain,
+  offerings,
+  rubian,
+  showPattern,
   type QuestSpec,
 } from '../game/partyquest.ts';
 import { award } from '../game/combat.ts';
@@ -547,6 +556,271 @@ const npcs = new Map<number, (p: Player) => Script>([
   [2013001, eak],
   [2013002, minerva],
 ]);
+
+// ---- The guild quest: Sharenian ----
+function shuang(p: Player): Script {
+  return function* () {
+    const pick = yield choose(
+      "I'm Shuang of the Union of Guilds. The ruins of Sharenian lie below this camp, and somewhere in them is the Rubian. Only a guild working together can reach it.",
+      ['Register my guild', "Join my guild's quest", 'Tell me more'],
+    );
+    if (pick === 2) {
+      yield say(
+        'A guild master or junior master registers the guild here. Members of the guild then have three minutes to join from this camp; ' +
+          'at least six must go in, and up to thirty may. You have ninety minutes once the way opens.',
+        true,
+      );
+      yield say(
+        'The ruins test more than strength. Bring a member of level 30 or below, a magician with Teleport, a thief with Haste and Dark Sight, ' +
+          'and good long-range attackers and jumpers. And remember: past the first hills, wear a Protector Rock or the air will kill you.',
+      );
+      return;
+    }
+    const why = pick === 0 ? PartyQuest.start(p, guildQuest) : PartyQuest.join(p, guildQuest);
+    if (why) yield say(why);
+  };
+}
+function shawn(_p: Player): Script {
+  return function* () {
+    const pick = yield choose(
+      'The Union of Guilds spent years reading the Emerald Tablet. It led us here, to Sharenian, a kingdom that once ruled all of Victoria Island. What would you like to know?',
+      ['What was Sharenian?', 'What is the Rubian?', 'Why a guild quest?'],
+    );
+    yield say(
+      [
+        'The temples and shrines across Victoria Island that nobody remembers building were built by Sharenian. Its last king, Sharen III, was wise and kind, yet the kingdom fell overnight, and no record says why.',
+        'The Rubian is said to grant everlasting youth. Every owner it ever had came to ruin. We believe it brought Sharenian down.',
+        'The explorers we sent alone never came back. The ruins answer teamwork, not strength, so we ask whole guilds to go together.',
+      ][pick]!,
+    );
+  };
+}
+function guildRanks(p: Player): Script {
+  return function* () {
+    const top = p.social.guilds.ranking(10);
+    yield say(
+      top.length
+        ? 'The guilds with the most guild points:\n' +
+            top.map((g, i) => `${i + 1}. ${g.name} — ${g.points.toLocaleString()} points`).join('\n')
+        : 'No guild has earned any guild points yet.',
+    );
+  };
+}
+function bulletin(_p: Player): Script {
+  return function* () {
+    yield say(
+      'NOTICE from the Union of Guilds: guilds with courage and trust are wanted for the Sharenian expedition. ' +
+        'At least six members of one guild must go in together, registered by their master or a junior master. ' +
+        'The expedition ends early if fewer than six remain.',
+    );
+  };
+}
+function returningRock(p: Player): Script {
+  return function* () {
+    if (!(yield confirm('Do you want to leave the guild quest and return to the excavation site?')))
+      return;
+    if (p.instance instanceof PartyQuest && p.instance.spec === guildQuest)
+      p.instance.quit(p, guildQuest.recruit);
+    else p.warp(guildQuest.recruit);
+  };
+}
+function nuris(p: Player): Script {
+  return function* () {
+    const pq = run(p, guildQuest);
+    if (
+      !(yield confirm('So you have explored Sharenian. Shall I take you back to the excavation site?'))
+    )
+      return;
+    if (pq?.finished && !pq.state['prize' + p.c.id]) {
+      if (!pq.prize(p))
+        return void (yield say(
+          'Make some room in your inventory first, and I will give you your share.',
+        ));
+      pq.state['prize' + p.c.id] = 1;
+    }
+    if (pq) pq.quit(p, guildQuest.recruit);
+    else p.warp(guildQuest.recruit);
+  };
+}
+function gatekeeper(p: Player): Script {
+  return function* () {
+    const pq = run(p, guildQuest);
+    if (!pq) return void (yield say('Only an expedition may take my test.'));
+    if (pq.cleared.has(1)) return void (yield say('Well done. The castle door is open to you.'));
+    if (!leader(p, pq)) return void (yield say('I will speak only with the leader of your expedition.'));
+    const phase = pq.state.phase ?? 1;
+    if (pq.state.statues === 1)
+      return void (yield say('Watch the statues. They are still showing the pattern.'));
+    if (pq.state.statues === 2) {
+      const pattern = gqPattern(pq)!;
+      const right =
+        pattern.guess.length === pattern.combo.length &&
+        pattern.guess.every((oid, i) => oid === pattern.combo[i]);
+      pq.state.statues = 0;
+      if (!right) {
+        pq.wrong(p.field);
+        pq.state.phase = 1;
+        return void (yield say(
+          'That is not the pattern I showed. You must begin again from the first part.',
+        ));
+      }
+      if (phase >= 3) {
+        const gate = p.field.reactors.named('statuegate');
+        if (gate) p.field.reactors.force(gate, gate.spawn.kind.states.length - 1);
+        pq.clear(1, p.field);
+        pq.guildPoints(15, "passing the Gatekeeper's test");
+        return void (yield say('Excellent. You have passed my test. Go on through the castle door.'));
+      }
+      pq.state.phase = phase + 1;
+      pq.notice(`Part ${phase} of the Gatekeeper's test is done.`);
+      return void (yield say(
+        'Very good, but there is more. Speak with me when your guild is ready for the next part.',
+      ));
+    }
+    if (!doorStatues(p.field).length) return void (yield say('The statues are silent today.'));
+    const ready = yield confirm(
+      phase === 1
+        ? `The statues around me will light up one after another, ${phase + 3} of them. When they finish, strike the same statues in the same order, then tell me. Three parts, each longer. Ready?`
+        : `Part ${phase} of 3: this time ${phase + 3} statues. Ready?`,
+    );
+    if (!ready) return;
+    showPattern(pq, p.field);
+    pq.notice('Watch the statues. The pattern begins in five seconds.');
+  };
+}
+function vassals(p: Player): Script {
+  return function* () {
+    const pq = run(p, guildQuest);
+    if (!pq) return void (yield say('The fountain murmurs, but no one is here to listen.'));
+    if (pq.cleared.has(3))
+      return void (yield say('The vassals are content. The passage below is open.'));
+    if (!leader(p, pq)) return void (yield say('Have the leader of your expedition speak with me.'));
+    const names = offerings.map((id) => p.data.names.Items[id] ?? 'an offering');
+    if (!pq.state.code) {
+      // Four vassals, each wanting one of four offerings; the same offering may please more than one.
+      let code = 0;
+      for (let i = 0; i < 4; i++) code = code * 4 + Math.floor(pq.channel.random() * 4);
+      pq.state.code = code + 1;
+      pq.state.tries = 1;
+      yield say(
+        'This fountain guards the hidden way to the throne. Four vassals stand before it, and each wants an offering: ' +
+          names.join(', ') +
+          '. Place one in front of each vassal and speak with me. They will say how many are pleased, how many were given the wrong thing, ' +
+          'and how many were given something none of them want. You have seven tries.',
+      );
+      return;
+    }
+    const placed = offeredAtFountain(p.field);
+    if (!placed)
+      return void (yield say(
+        'Place exactly one offering in front of each of the four vassals, then speak with me.',
+      ));
+    let n = pq.state.code - 1;
+    const code = [0, 0, 0, 0];
+    for (let i = 3; i >= 0; i--) {
+      code[i] = n % 4;
+      n = Math.floor(n / 4);
+    }
+    const { pleased, wrong, unknown } = judgeOfferings(code, placed.guess);
+    if (pleased === 4) {
+      for (const d of placed.drops) p.field.removeDrop(d.oid);
+      const gate = p.field.reactors.named('watergate');
+      if (gate) p.field.reactors.force(gate, gate.spawn.kind.states.length - 1);
+      pq.clear(3, p.field);
+      pq.guildPoints(25, "pleasing the Fountain's vassals");
+      return void (yield say('The vassals are pleased. The fountain parts, and the way down is open.'));
+    }
+    pq.wrong(p.field);
+    const tries = pq.state.tries ?? 1;
+    const verdict = [
+      pleased && `${pleased} pleased`,
+      wrong && `${wrong} given the wrong offering`,
+      unknown && `${unknown} given something none of them want`,
+    ]
+      .filter(Boolean)
+      .join(', ');
+    if (tries >= 7) {
+      pq.state.code = 0;
+      for (let i = 0; i < 6; i++) {
+        pq.place(p.field, 9300036, -350 + Math.floor(pq.channel.random() * 750), 150);
+        pq.place(p.field, 9300037, -350 + Math.floor(pq.channel.random() * 750), 150);
+      }
+      return void (yield say(
+        `Vassals: ${verdict}. That was your last try. The knights wake! Gather yourselves and speak with me to start again.`,
+      ));
+    }
+    pq.state.tries = tries + 1;
+    pq.place(p.field, 9300036, -350, 150);
+    pq.place(p.field, 9300037, 400, 150);
+    yield say(`Vassals: ${verdict}. That was try ${tries} of 7.`);
+  };
+}
+function sharensWill(_p: Player): Script {
+  return function* () {
+    yield say(
+      '"I fought the Rubian and lost. Now I am bound inside the very gate that bars your way. My old clothes still hold holy power: ' +
+        'lay them on my grave and I can open the gate. Please, in order from the ground up: shoes, then trousers, then top, and my crown last."\n— Sharen III',
+    );
+  };
+}
+function sharensSoul(p: Player): Script {
+  return function* () {
+    const pq = run(p, guildQuest);
+    if (!pq) return;
+    if (pq.cleared.has(4))
+      return void (yield say(
+        'At last someone has come to save Sharenian. I can rest now. Go, the gate is open.',
+      ));
+    if (!leader(p, pq)) return void (yield say('I would speak with the leader of your expedition.'));
+    const gate = p.field.reactors.named('ghostgate');
+    if (gate) p.field.reactors.force(gate, gate.spawn.kind.states.length - 1);
+    pq.clear(4, p.field);
+    pq.guildPoints(30, "laying Sharen III's soul to rest");
+    yield say(
+      'I thought my sleep would never end. You have dressed my grave; now I will open the way for you. Defeat Ergoth and take back the Rubian!',
+    );
+  };
+}
+function tigerStatue(p: Player): Script {
+  return function* () {
+    const pq = run(p, guildQuest);
+    if (!pq) return void (yield say('The statue stares ahead in silence.'));
+    if (pq.finished) return void (yield say('The Rubian is safe. Sharenian is at peace.'));
+    if (!leader(p, pq) || !held(p, rubian))
+      return void (yield say(
+        'This is your last challenge. Defeat the evil within the Rubian, and let the leader of your expedition bring it to me.',
+      ));
+    exchange(p, [[rubian, held(p, rubian)]]);
+    // The faster the guild, the more guild points: 1,000 less one every six seconds, at least 100.
+    const took = pq.channel.now() - (pq.state.start ?? pq.channel.now());
+    pq.guildPoints(Math.max(100, 1000 - Math.floor(took / 6000)), 'recovering the Rubian');
+    pq.finish();
+    pq.notice('The Rubian is recovered! Sharen III opens his treasure room to your guild.');
+    pq.warpAll(gq.treasure);
+    pq.setTime(60);
+  };
+}
+function knightArmor(_p: Player): Script {
+  return function* () {
+    yield say(
+      'The plaque reads: "The knights of Sharenian are proud warriors. Their Longinus Spears guard the castle: taken from their towers at the top of this hall, they seal the way in."\n\n' +
+        'Scratched beside it, barely legible: "evil stole the spears, chained them behind traps. put them back on top of the towers. the big one, grab it from higher up."',
+    );
+  };
+}
+npcs.set(9040000, shuang);
+npcs.set(9040001, nuris);
+npcs.set(9040002, shawn);
+npcs.set(9040003, sharensSoul);
+npcs.set(9040004, guildRanks);
+npcs.set(9040005, returningRock);
+npcs.set(9040006, vassals);
+npcs.set(9040007, sharensWill);
+npcs.set(9040008, guildRanks);
+npcs.set(9040009, gatekeeper);
+npcs.set(9040010, tigerStatue);
+npcs.set(9040011, bulletin);
+npcs.set(9040012, knightArmor);
 
 export function partyNpc(p: Player, id: number): Script | undefined {
   return npcs.get(id)?.(p);

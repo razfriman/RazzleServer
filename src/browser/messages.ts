@@ -561,6 +561,8 @@ export type Event =
   | { type: 'sound'; name: string }
   /** A countdown for timed maps and party quests; 0 hides it. */
   | { type: 'clock'; seconds: number }
+  /** The map's NPCs changed, as when a quest calls one up. */
+  | { type: 'npcs'; npcs: (Point & { name: string; id: number; template: number; flip: boolean })[] }
   /** A party quest stage was cleared, or a wrong answer given. */
   | { type: 'stage'; ok: boolean }
   | { type: 'pickup'; id: number; by: number }

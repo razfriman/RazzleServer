@@ -289,6 +289,21 @@ export class Field {
       this.removeDrop(d.oid);
     return true;
   }
+  /** Bring an NPC into the map, as when a quest calls one up. */
+  addNpc(id: number, x: number, y: number, facesLeft = false) {
+    for (const [oid, n] of this.npcs) if (n.MapleId === id) return oid;
+    const n = {
+      MapleId: id,
+      Position: { X: x, Y: y },
+      FacesLeft: facesLeft,
+      MinimumClickX: x - 50,
+      MaximumClickX: x + 50,
+    };
+    const oid = this.next++;
+    this.npcs.set(oid, n);
+    this.broadcast(npcPacket(oid, n));
+    return oid;
+  }
   removeDrop(oid: number, picker = 0) {
     this.drops.delete(oid);
     this.broadcast(

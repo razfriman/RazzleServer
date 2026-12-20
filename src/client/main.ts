@@ -1698,6 +1698,9 @@ function receive(msg: Message) {
     case 'clock':
       clock(msg.seconds);
       break;
+    case 'npcs':
+      if (field) field.npcs = msg.npcs;
+      break;
     case 'stage':
       announce(msg.ok ? 'Stage clear!' : 'Not quite. Try again!');
       break;

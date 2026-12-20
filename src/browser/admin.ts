@@ -11,6 +11,7 @@ import { permanent, type Stat } from '../protocol/character.ts';
 import { bagSize } from '../game/character.ts';
 import { find } from '../game/inventory.ts';
 import { bestAmmo, bestGear, bodySlot, perfect } from '../game/gear.ts';
+import { PartyQuest } from '../game/partyquest.ts';
 import type { AdminFlags, Command, Event } from './messages.ts';
 
 type AdminCommand = Extract<Command, { type: 'admin' }>;
@@ -70,6 +71,8 @@ export class AdminTools {
         if (!p.money(value)) this.notice('That would put mesos out of range.');
         return;
       case 'warp':
+        // Inside a party quest, a map of the quest is its private copy, to try a stage out.
+        if (p.instance instanceof PartyQuest && p.instance.enter(p, msg.id ?? -1)) return;
         if (!data.maps.has(msg.id ?? -1) || !p.warp(msg.id!)) this.notice('Cannot warp there.');
         return;
       case 'job': {
@@ -145,6 +148,7 @@ export class AdminTools {
         const key = msg.key;
         if (key !== 'autoLoot' && key !== 'godMode' && key !== 'oneHit') return;
         this.flags[key] = !!msg.on;
+        if (key === 'godMode') p.invulnerable = !!msg.on;
         return;
       }
     }

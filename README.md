@@ -62,7 +62,7 @@ pnpm account myaccount female player
 pnpm account myaccount male admin
 ```
 
-Administrators can use `!map 40000` and `!item 2000000 5`, and in the browser the Admin window (`` ` ``) to spawn monsters, give items, warp, edit their character (job, level, stats, skills) and change [live settings](#live-settings). Its Character tab can also master every skill, put on the best gear for the job (for the character's level or the best in the game, each piece with the best roll), or max out a character in one click: level 200, top main stat, Max HP and MP, every skill and the best gear. Disable `EnableAutoRegister` after provisioning accounts for a closed playtest.
+Administrators can use `!map 40000` (with a portal name to arrive there, as in `!map 101030104 east00`) and `!item 2000000 5`, and in the browser the Admin window (`` ` ``) to spawn monsters, give items, warp, edit their character (job, level, stats, skills) and change [live settings](#live-settings). Its Character tab can also master every skill, put on the best gear for the job (for the character's level or the best in the game, each piece with the best roll), or max out a character in one click: level 200, top main stat, Max HP and MP, every skill and the best gear. Disable `EnableAutoRegister` after provisioning accounts for a closed playtest.
 
 #### Admin portal
 

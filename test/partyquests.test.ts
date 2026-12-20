@@ -3,7 +3,15 @@ import assert from 'node:assert/strict';
 import { Writer } from '../src/protocol/packet.ts';
 import { In } from '../src/protocol/opcodes.ts';
 import { point } from '../src/game/data.ts';
-import { PartyQuest } from '../src/game/partyquest.ts';
+import {
+  PartyQuest,
+  gq,
+  gqPattern,
+  offerings,
+  protectorRock,
+  rubian,
+  sharenClothes,
+} from '../src/game/partyquest.ts';
 import { held } from '../src/scripts/exchange.ts';
 import type { Player } from '../src/game/player.ts';
 import type { ReactorSpawn } from '../src/game/reactors.ts';
@@ -392,5 +400,232 @@ test('Orbis party quest: clouds, six statue pieces, the garden and Minerva', asy
   }
   assert(players.every((p) => p.c.map === 200080101 && !p.instance && p.c.flags.pq_orbis === 1));
   assert.equal(held(a, 4001063) + held(a, 4001044), 0);
+  assert.equal(channel.instances.size, 0);
+});
+
+/** A reactor of the guild quest: a hit that loops (a statue), or item states in turn. */
+function sharenian(
+  name: string,
+  x: number,
+  y: number,
+  opts: { loop?: boolean; take?: number[]; states?: number; script?: string },
+): ReactorSpawn {
+  const take = opts.take ?? [];
+  const states = take.length
+    ? [
+        ...take.map((id, i) => ({
+          end: false,
+          hitFrames: true,
+          item: { id, count: 1, lt: { x: -40, y: -30 }, rb: { x: 40, y: 30 }, next: i + 1 },
+        })),
+        { end: false, hitFrames: false },
+      ]
+    : opts.loop
+      ? [{ end: false, hitFrames: true, hit: 0 }]
+      : Array.from({ length: opts.states ?? 2 }, () => ({ end: false, hitFrames: false }));
+  return {
+    kind: { path: 'Reactor/9208000.img', states, actions: [], script: opts.script },
+    x,
+    y,
+    flip: false,
+    layer: 0,
+    name,
+  };
+}
+
+test('Guild quest: register, join in strategy time, then Sharenian stage by stage', async (t) => {
+  const { players, channel, advance } = await team(t, 6, 40, 101030104);
+  const [a, b, ...rest] = players as [Player, Player, ...Player[]];
+  // A master founds the guild and the others join it; the last joiner arrives late.
+  a.c.meso = 5_000_000;
+  assert(a.social.guilds.create(a, 'Sharenites').ok);
+  for (const p of [b, ...rest]) {
+    assert(a.social.guilds.invite(a, p).ok);
+    assert(p.social.guilds.accept(p).ok);
+  }
+  const statues = [1, 2, 3, 4, 5, 6].map((i) => sharenian(String(i), i * 200, 160, { loop: true }));
+  channel.reactors = (map) =>
+    map === gq.door
+      ? [...statues, sharenian('statuegate', 563, 165, {})]
+      : map === gq.hall
+        ? [
+            sharenian('speargate', 256, 96, { states: 5 }),
+            sharenian('stonegate', -767, -532, { take: [4001026] }),
+          ]
+        : map === gq.justice
+          ? [1, 2, 3, 4].map((i) => sharenian('spear' + i, i * 300, -1054, { take: [4001025] }))
+          : map === gq.faith
+            ? [sharenian('metalgate', 927, -352, { take: [4001037] })]
+            : map === gq.fountain
+              ? [sharenian('watergate', -557, 68, {})]
+              : map === gq.grave
+                ? [
+                    sharenian('', 1438, 180, { take: sharenClothes, script: 'syarenNPC0' }),
+                    sharenian('ghostgate', 1641, 180, {}),
+                  ]
+                : map === gq.corridor
+                  ? [sharenian('kinggate', 261, 83, { take: [protectorRock] })]
+                  : [];
+
+  // Only the master or a junior master registers; a plain member cannot.
+  talk(b, 9040000);
+  pick(b, 0);
+  assert(!b.instance);
+  talk(a, 9040000);
+  pick(a, 0);
+  const pq = a.instance as PartyQuest;
+  assert(pq && a.c.map === gq.wait && pq.joining);
+  // Members join from the camp while strategy time lasts; the way on stays shut until then.
+  for (const p of [b, ...rest.slice(0, 3)]) {
+    talk(p, 9040000);
+    pick(p, 1);
+  }
+  assert.equal(pq.players.length, 5);
+  portal(a, 'join00');
+  assert.equal(a.c.map, gq.wait);
+  const late = rest[3]!;
+  talk(late, 9040000);
+  pick(late, 1);
+  assert.equal(pq.players.length, 6);
+  advance(181000);
+  assert(!pq.joining);
+  // Strategy time is over: no one else may join, and the valley opens.
+  portal(a, 'join00');
+  assert.equal(a.c.map, gq.valley);
+
+  // Past the valley the air kills at once, unless one wears a Protector Rock.
+  const bare = rest[0]!;
+  for (const p of players)
+    if (p !== bare)
+      p.c.items.push({ id: protectorRock, uid: 'rock' + p.c.id, quantity: 1, slot: -4, slots: 0 });
+  for (const p of players) pq.enter(p, gq.door);
+  advance(10000);
+  assert.equal(bare.c.hp, 0, 'the air kills a member without the rock');
+  assert(a.c.hp > 0);
+  for (const p of players) p.c.hp = p.c.maxHp;
+  bare.c.items.push({ id: protectorRock, uid: 'rock' + bare.c.id, quantity: 1, slot: -4, slots: 0 });
+  // The castle door: three parts of the statues' pattern, each a statue longer.
+  const door = a.field;
+  for (let part = 1; part <= 3; part++) {
+    talk(a, 9040009);
+    yes(a);
+    advance(5000 + 3500 * (part + 3));
+    assert.equal(pq.state.statues, 2);
+    for (const oid of gqPattern(pq)!.combo) {
+      const r = door.reactors.list.get(oid)!;
+      a.body.position = { x: r.spawn.x - 10, y: r.spawn.y };
+      assert(door.reactors.strike(a, false, 60));
+      advance(500);
+    }
+    talk(a, 9040009);
+  }
+  assert(pq.cleared.has(1));
+  assert.equal(door.reactors.named('statuegate')!.state, 1);
+  portal(a, 'next00');
+  assert.equal(a.c.map, gq.road);
+
+  // The Hall of the Knight: the Key opens the stone door, and the four spears go back on their towers.
+  for (const p of players) pq.enter(p, gq.hall);
+  const hall = a.field;
+  portal(a, 'in02');
+  assert.equal(a.c.map, gq.hall, 'the stone door is shut');
+  const stone = hall.reactors.named('stonegate')!;
+  assert(hall.reactors.dropped(a, 4001026, 1, { x: stone.spawn.x, y: stone.spawn.y }));
+  portal(a, 'in02');
+  assert.equal(a.c.map, gq.faith);
+  pq.enter(a, gq.justice);
+  const justice = a.field;
+  for (let i = 1; i <= 4; i++) {
+    const spear = justice.reactors.named('spear' + i)!;
+    assert(justice.reactors.dropped(a, 4001025, 1, { x: spear.spawn.x, y: spear.spawn.y }));
+  }
+  assert(pq.cleared.has(2));
+  assert.equal(hall.reactors.named('speargate')!.state, 4);
+
+  // The Fountain: the vassals answer each try, then accept the right four offerings.
+  for (const p of players) pq.enter(p, gq.fountain);
+  const fountain = a.field;
+  talk(a, 9040006);
+  assert(pq.state.code);
+  const areas = fountain.info.Areas!;
+  let n = pq.state.code! - 1;
+  const code = [0, 0, 0, 0];
+  for (let i = 3; i >= 0; i--) ((code[i] = n % 4), (n = Math.floor(n / 4)));
+  const offer = (guess: number[]) =>
+    guess.forEach((g, i) => {
+      const box = areas[i]!;
+      fountain.drop(0, 0, { x: (box.X1 + box.X2) / 2, y: box.Y2 - 5 }, offerings[g]!, 1);
+    });
+  const wrongGuess = code.map((c) => (c + 1) % 4);
+  offer(wrongGuess);
+  talk(a, 9040006);
+  assert(!pq.cleared.has(3) && pq.state.tries === 2);
+  assert(fountain.mobs.size >= 2, 'a wrong try wakes two knights');
+  for (const d of [...fountain.drops.values()]) fountain.removeDrop(d.oid);
+  offer(code);
+  talk(a, 9040006);
+  assert(pq.cleared.has(3));
+  assert.equal([...fountain.drops.values()].filter((d) => offerings.includes(d.item)).length, 0);
+
+  // The Underground Waterway: only a member of 30 or below fits the fourth way.
+  for (const p of players) pq.enter(p, gq.waterway);
+  portal(a, 'in03');
+  assert.equal(a.c.map, gq.waterway);
+  // Sharen III's grave takes his clothes from shoes to crown, then his soul opens the gate.
+  for (const p of players) pq.enter(p, gq.grave);
+  const grave = a.field;
+  const tomb = [...grave.reactors.list.values()].find((r) => r.spawn.kind.script === 'syarenNPC0')!;
+  for (const id of sharenClothes)
+    assert(grave.reactors.dropped(a, id, 1, { x: tomb.spawn.x, y: tomb.spawn.y }));
+  assert([...grave.npcs.values()].some((s) => s.MapleId === 9040003));
+  talk(b, 9040003);
+  assert(!pq.cleared.has(4), 'only the leader');
+  talk(a, 9040003);
+  assert(pq.cleared.has(4));
+  portal(a, 'next00');
+  assert.equal(a.c.map, gq.corridor);
+
+  // The King's Corridor wants a Protector Rock; then Ergoth's throne.
+  const corridor = a.field;
+  portal(a, 'boss00');
+  assert.equal(a.c.map, gq.corridor);
+  const king = corridor.reactors.named('kinggate')!;
+  assert(corridor.reactors.dropped(a, protectorRock, 1, { x: king.spawn.x, y: king.spawn.y }));
+  portal(a, 'boss00');
+  assert.equal(a.c.map, gq.throne);
+  for (const p of players) pq.enter(p, gq.throne);
+  const points = a.social.guilds.of(a)!.points;
+  assert(a.give(rubian, 1));
+  talk(a, 9040010);
+  assert(pq.finished && players.every((p) => p.c.map === gq.treasure));
+  assert(a.social.guilds.of(a)!.points >= points + 100, 'the Rubian earns the guild points');
+  advance(61000);
+  assert(players.every((p) => p.c.map === gq.returning));
+  for (const p of players) {
+    talk(p, 9040001);
+    yes(p);
+  }
+  assert(players.every((p) => p.c.map === 101030104 && !p.instance && p.c.flags.pq_guild === 1));
+  assert.equal(held(a, rubian) + held(a, 4001025), 0);
+  assert.equal(channel.instances.size, 0);
+});
+
+test('Guild quest is called off when too few of the guild join in strategy time', async (t) => {
+  const { players, advance, channel } = await team(t, 3, 40, 101030104);
+  const [a, b] = players as [Player, Player];
+  a.c.meso = 5_000_000;
+  assert(a.social.guilds.create(a, 'Fewfolk').ok);
+  assert(a.social.guilds.invite(a, b).ok);
+  assert(b.social.guilds.accept(b).ok);
+  talk(a, 9040000);
+  pick(a, 0);
+  talk(b, 9040000);
+  pick(b, 1);
+  // A third player outside the guild cannot join.
+  talk(players[2]!, 9040000);
+  pick(players[2]!, 1);
+  assert.equal((a.instance as PartyQuest).players.length, 2);
+  advance(181000);
+  assert(!a.instance && !b.instance && a.c.map === 101030104);
   assert.equal(channel.instances.size, 0);
 });

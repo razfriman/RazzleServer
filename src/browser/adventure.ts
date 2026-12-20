@@ -95,6 +95,8 @@ export class Adventure {
     this.statsDirty = true;
     this.viewer.reset();
     this.lastJournal = '';
+    // The browser forgets the reactors with each new map, even one entered again from inside it.
+    this.reactorField = undefined;
     const lines = terrain(field.info);
     // Ladders and ropes exist only in the client archive, not in the data cache.
     const ladders = this.client?.ladders(c.map) ?? [];
@@ -120,18 +122,23 @@ export class Adventure {
       self: c.id,
       lines,
       ladders,
-      npcs: Array.from(field.npcs, ([id, n]) => ({
-        ...point(n.Position),
-        id,
-        template: n.MapleId,
-        flip: !n.FacesLeft,
-        name: n.MapleId === 9900000 ? 'KIN · Guide' : (data.names.Npcs[n.MapleId] ?? 'Villager'),
-      })),
+      npcs: this.npcList(),
       portals: field.info.Portals.filter(
         (t) => t.Label !== 'sp' && data.maps.has(t.DestinationMapId ?? 0),
       ).map((t) => ({ ...point(t.Position), name: t.Label })),
     };
     this.send(this.map);
+  }
+  /** The map's NPCs as the browser draws them. */
+  private npcList() {
+    const { field, data } = this.p;
+    return Array.from(field.npcs, ([id, n]) => ({
+      ...point(n.Position),
+      id,
+      template: n.MapleId,
+      flip: !n.FacesLeft,
+      name: n.MapleId === 9900000 ? 'KIN · Guide' : (data.names.Npcs[n.MapleId] ?? 'Villager'),
+    }));
   }
   // Turn the game's responses into browser events. Raw responses and
   // character/account objects stay on the server side of the browser boundary.
@@ -156,6 +163,15 @@ export class Adventure {
       case Out.MapClock:
         if (r.u8() === 2) this.send({ type: 'clock', seconds: r.i32() });
         break;
+      case Out.NpcEnterField: {
+        // An NPC that appeared after the map was drawn, as one a quest calls up.
+        const oid = r.i32();
+        if (this.map?.id === this.p.c.map && !this.map.npcs.some((n) => n.id === oid)) {
+          this.map.npcs = this.npcList();
+          this.send({ type: 'npcs', npcs: this.map.npcs });
+        }
+        break;
+      }
       case Out.GroupMessage: {
         const mode = r.u8();
         const channel = (['buddy', 'party', 'guild'] as const)[mode];

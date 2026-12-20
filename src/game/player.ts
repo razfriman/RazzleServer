@@ -74,6 +74,8 @@ export class Player {
   inTransit?: { departure: number; arrival: number; destination: number; ship: number };
   private deadline = 0;
   private nextDamage = 0;
+  /** An administrator's god mode: nothing in the world hurts them, the air of a map included. */
+  invulnerable = false;
   get social() {
     return this.channel.social;
   }
@@ -214,11 +216,20 @@ export class Player {
       // Some event maps name themselves as their return map; their scripts move players on.
       const back = info.ForcedReturnMapId ?? info.ReturnMapId ?? 0;
       if (back !== this.field.id) this.warp(back);
-    } else if ((info.DecreaseHp || this.poisonUntil > now) && now >= this.nextDamage && this.c.hp > 0) {
+    } else if (
+      (info.DecreaseHp || this.poisonUntil > now) &&
+      now >= this.nextDamage &&
+      this.c.hp > 0 &&
+      !this.invulnerable
+    ) {
       this.nextDamage = now + 10000;
+      // The map's protective item, worn, keeps its air from hurting.
+      const shielded =
+        !!info.ProtectItem && this.c.items.some((i) => i.slot < 0 && i.id === info.ProtectItem);
+      const drain = shielded ? 0 : (info.DecreaseHp ?? 0);
       this.c.hp = Math.max(
         0,
-        this.c.hp - (info.DecreaseHp ?? 0) - (this.poisonUntil > now ? Math.ceil(this.c.maxHp / 20) : 0),
+        this.c.hp - drain - (this.poisonUntil > now ? Math.ceil(this.c.maxHp / 20) : 0),
       );
       this.stats('hp');
     }
@@ -433,7 +444,9 @@ export class Player {
           'item',
           `${quantity} × ${this.data.names.Items[Number(arg)] ?? arg}`,
         );
-    } else if (cmd === 'map' && this.admin && this.data.maps.has(Number(arg))) this.warp(Number(arg));
+    } else if (cmd === 'map' && this.admin && this.data.maps.has(Number(arg)))
+      // An optional portal name picks where to arrive: !map 101030104 pt00.
+      this.warp(Number(arg), count || undefined);
     else {
       this.notice(
         ['town', 'where', 'quests', 'rates', 'party leave', 'leave', 'help']

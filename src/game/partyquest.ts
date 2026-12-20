@@ -7,7 +7,7 @@ import { Writer } from '../protocol/packet.ts';
 import { Out } from '../protocol/opcodes.ts';
 import { award } from './combat.ts';
 import { discard, held } from '../scripts/exchange.ts';
-import { guildRules } from './guilds.ts';
+import { guildRules, Rank } from './guilds.ts';
 import type { Instance } from './instance.ts';
 import type { Player } from './player.ts';
 import type { Portal } from './data.ts';
@@ -17,6 +17,11 @@ import type { Reactor } from './reactors.ts';
 export interface QuestSpec {
   key: string;
   title: string;
+  /**
+   * A guild quest: a guild master or junior master registers, and members of
+   * the guild join during a strategy time before the way opens.
+   */
+  team?: { kind: 'guild'; /** Seconds members have to join. */ strategy: number };
   /** Where the party gathers to start. */
   recruit: number;
   levels: [number, number];
@@ -46,6 +51,12 @@ export interface QuestSpec {
   closed?(pq: PartyQuest, from: number, to: number): boolean;
   /** What happens when time runs out; ending the run by default. */
   timeout?(pq: PartyQuest): void;
+  /** A member arrived in a quest map. */
+  entered?(pq: PartyQuest, p: Player, map: number): void;
+  /** Whether players may strike a reactor that has no hit of its own. */
+  hittable?(pq: PartyQuest, field: Field, r: Reactor): boolean;
+  /** A player struck a reactor in a quest map. */
+  hit?(pq: PartyQuest, p: Player, field: Field, r: Reactor): void;
 }
 
 export class PartyQuest implements Instance {
@@ -59,12 +70,17 @@ export class PartyQuest implements Instance {
   finished = false;
   deadline: number;
   /** How many started, so an administrator's solo run is not ended for being small. */
-  private readonly size: number;
+  private size: number;
+  /** A guild quest's guild, when one runs it. */
+  guild = 0;
+  /** While a guild quest's members may still join. */
+  joining = false;
   private readonly fields = new Map<number, Field>();
   private active = true;
 
   /** Start a run for the leader's party, or say why it cannot start. */
   static start(p: Player, spec: QuestSpec): string | undefined {
+    if (spec.team?.kind === 'guild') return PartyQuest.register(p, spec);
     const party = p.social.party(p);
     // Administrators may enter alone, to try a quest out.
     const solo = p.admin && !party;
@@ -89,6 +105,80 @@ export class PartyQuest implements Instance {
     spec.setup?.(run);
     run.warpAll(spec.entry(run));
     return undefined;
+  }
+
+  /**
+   * A guild master or junior master registers the guild. The quest opens its
+   * first map at once and members of the guild may join until strategy time ends.
+   */
+  private static register(p: Player, spec: QuestSpec): string | undefined {
+    const g = p.social.guilds.of(p);
+    // Administrators may enter alone, to try a quest out, with or without a guild.
+    if (!g && !p.admin) return 'You need to be in a guild to take on this quest.';
+    const rank = g?.members.get(p.c.id)?.rank ?? Rank.lowest;
+    if (g && rank > Rank.junior && !p.admin)
+      return 'Your guild master or a junior master must register the guild.';
+    if (p.c.map !== spec.recruit) return 'Register here, at the excavation site.';
+    for (const run of p.channel.instances)
+      if (run instanceof PartyQuest && run.spec === spec && run.active)
+        return run.guild && run.guild === g?.id
+          ? 'Your guild is already registered. Choose to join it instead.'
+          : 'Another guild is inside right now. Please wait, or try another channel.';
+    const [low, high] = spec.levels;
+    if (!p.admin && (p.c.level < low || p.c.level > high))
+      return `Every member must be level ${low} to ${high}.`;
+    if (p.instance || p.inTransit || !p.c.hp) return 'You must be here, alive and free.';
+    const run = new PartyQuest(spec, p, [p]);
+    run.guild = g?.id ?? 0;
+    run.joining = true;
+    run.deadline = p.channel.now() + spec.team!.strategy * 1000;
+    p.channel.instances.add(run);
+    spec.setup?.(run);
+    run.warpAll(spec.entry(run));
+    if (g)
+      for (const q of p.social.guilds.present(g))
+        q.notice(
+          `${g.name} is taking on ${spec.title}. Join through the excavation site's recruiter in the next ${Math.round(spec.team!.strategy / 60)} minutes.`,
+        );
+    return undefined;
+  }
+  /** A guild quest: a member of the registered guild joins while strategy time lasts. */
+  static join(p: Player, spec: QuestSpec): string | undefined {
+    const g = p.social.guilds.of(p);
+    if (!g) return 'Only members of a guild can join a guild quest.';
+    const run = [...p.channel.instances].find(
+      (i): i is PartyQuest => i instanceof PartyQuest && i.spec === spec && i.active && i.guild === g.id,
+    );
+    if (!run) return 'Your guild is not registered on this channel.';
+    if (!run.joining) return 'Your guild has already set out. You can no longer join.';
+    if (run.players.length >= spec.size[1]) return 'Your guild has as many members inside as can go.';
+    const [low, high] = spec.levels;
+    if (p.c.level < low || p.c.level > high) return `Every member must be level ${low} to ${high}.`;
+    if (p.c.map !== spec.recruit) return 'Join from here, at the excavation site.';
+    if (p.instance || p.inTransit || !p.c.hp) return 'You must be here, alive and free.';
+    run.players.push(p);
+    p.instance = run;
+    run.enter(p, spec.entry(run));
+    run.notice(`${p.c.name} joined. ${run.players.length} of the guild are here.`);
+    return undefined;
+  }
+  /** Strategy time is over: the members who joined are the team from now on. */
+  setOut(minutes: number) {
+    this.joining = false;
+    this.size = this.players.length;
+    this.setTime(minutes * 60);
+  }
+  /** Guild points for the guild running the quest, as a stage clears. */
+  guildPoints(points: number, what: string) {
+    const guilds = this.leader.social.guilds;
+    const g = guilds.get(this.guild);
+    if (!g || points <= 0) return;
+    guilds.award(g, this.leader.store, points);
+    this.notice(`${g.name} earned ${points} guild points for ${what}.`);
+  }
+  /** Whether enough members remain to go on. */
+  get short() {
+    return this.players.length < Math.min(this.spec.size[0], this.size);
   }
 
   private constructor(spec: QuestSpec, leader: Player, players: Player[]) {
@@ -126,6 +216,7 @@ export class PartyQuest implements Instance {
     if (!this.spec.maps.includes(map)) return false;
     p.warp(map, portal, false, this.field(map));
     p.send(new Writer(Out.MapClock).u8(2).i32(this.seconds));
+    this.spec.entered?.(this, p, map);
     return true;
   }
   warpAll(map: number, portal?: number | string) {
@@ -191,7 +282,7 @@ export class PartyQuest implements Instance {
     p.flush();
     if (!this.active) return;
     if (p === this.leader && this.players.length) this.leader = this.players[0]!;
-    if (!this.finished && this.players.length < Math.min(this.spec.size[0], this.size)) this.end();
+    if (!this.finished && !this.joining && this.short) this.end();
     else if (!this.players.length) this.end();
   }
   /** Everyone leaves. */
@@ -212,6 +303,12 @@ export class PartyQuest implements Instance {
   }
   reactor(p: Player, field: Field, r: Reactor) {
     this.spec.reactor?.(this, p, field, r);
+  }
+  hittable(field: Field, r: Reactor) {
+    return this.spec.hittable?.(this, field, r) ?? false;
+  }
+  hit(p: Player, field: Field, r: Reactor) {
+    this.spec.hit?.(this, p, field, r);
   }
   dropped(p: Player, field: Field, item: number, at: Point) {
     return this.spec.dropped?.(this, p, field, item, at) ?? false;
@@ -803,6 +900,365 @@ export const orbis: QuestSpec = {
   },
 };
 
-export const partyQuests = { henesys, maze, ludibrium, orbis };
+// ---- The guild quest: the ruins of Sharenian ----
+// A guild master registers at the excavation site; members of the guild join
+// during three minutes of strategy time, then have ninety minutes. Past the
+// first two maps the air kills anyone not wearing a Protector Rock, which the
+// glowing rocks drop. Then: repeat the statues' pattern at the castle door;
+// return the four Longinus Spears to the Hall of the Knight; offer the right
+// four things to the Fountain's vassals; dress Sharen III's grave from shoes
+// to crown so his soul opens the way; offer a Protector Rock at the King's
+// Corridor; defeat Ergoth and bring the Rubian back.
+export const gq = {
+  wait: 990000000,
+  valley: 990000100,
+  entrance: 990000200,
+  door: 990000300,
+  road: 990000301,
+  hall: 990000400,
+  middle: 990000401,
+  glory: 990000410,
+  courage: 990000420,
+  faith: 990000430,
+  pledge: 990000431,
+  justice: 990000440,
+  fountain: 990000500,
+  banquet: 990000501,
+  cellar: 990000502,
+  waterway: 990000600,
+  mazeA: 990000610,
+  endA: 990000611,
+  mazeB: 990000620,
+  mazeC: 990000630,
+  endC: 990000631,
+  mazeD: 990000640,
+  endD: 990000641,
+  grave: 990000700,
+  corridor: 990000800,
+  throne: 990000900,
+  treasure: 990001000,
+  returning: 990001100,
+} as const;
+export const protectorRock = 1032033;
+export const rubian = 4001024;
+/** The vassals' offerings, in the order their code counts them. */
+export const offerings = [4001027, 4001028, 4001029, 4001030];
+/** Sharen III's clothes, in the order his grave takes them: shoes to crown. */
+export const sharenClothes = [4001032, 4001031, 4001033, 4001034];
+/** Statue patterns at the castle door: the statues to repeat, and their progress. */
+interface Pattern {
+  combo: number[];
+  guess: number[];
+  shows: { at: number; oid: number }[];
+}
+const patterns = new WeakMap<PartyQuest, Pattern>();
+export const gqPattern = (pq: PartyQuest) => patterns.get(pq);
+/** The statues at the castle door: every reactor there but the gate, by its number. */
+export const doorStatues = (field: Field) =>
+  [...field.reactors.list.values()].filter((r) => /^\d+$/.test(r.spawn.name ?? ''));
+/** Where each maze's end sends members on to the grave, and where the grave sends them back. */
+const mazeEnds: Record<string, string> = {
+  guild1F01: 'maze102',
+  guild1F02: 'maze202',
+  guild1F03: 'maze402',
+  guild1F04: 'maze301',
+};
+/** A gate reactor in one of the quest's maps is open. */
+const opened = (pq: PartyQuest, map: number, name: string) =>
+  (pq.existing(map)?.reactors.named(name)?.state ?? 0) > 0;
+/** Show the statues' pattern: the first lights in five seconds, then one every three and a half. */
+export function showPattern(pq: PartyQuest, field: Field) {
+  const statues = doorStatues(field);
+  const length = Math.min(statues.length, (pq.state.phase ?? 1) + 3);
+  const free = [...statues];
+  const combo: number[] = [];
+  while (combo.length < length)
+    combo.push(free.splice(Math.floor(pq.channel.random() * free.length), 1)[0]!.oid);
+  const now = pq.channel.now();
+  patterns.set(pq, {
+    combo,
+    guess: [],
+    shows: combo.map((oid, i) => ({ at: now + 5000 + 3500 * i, oid })),
+  });
+  pq.state.statues = 1;
+}
+/** The vassals' verdict on four offerings against the code: pleased, wrong and unknown counts. */
+export function judgeOfferings(code: number[], guess: number[]) {
+  let pleased = 0;
+  const want = [0, 0, 0, 0],
+    given = [0, 0, 0, 0];
+  for (let i = 0; i < 4; i++) {
+    if (code[i] === guess[i]) pleased++;
+    else {
+      want[code[i]!]!++;
+      given[guess[i]!]!++;
+    }
+  }
+  // An offering the code does not call for at all is "unknown"; one that belongs elsewhere is "wrong".
+  let unknown = 0;
+  for (let i = 0; i < 4; i++) unknown += Math.max(0, given[i]! - want[i]!);
+  return { pleased, wrong: 4 - pleased - unknown, unknown };
+}
+/** The four offerings on the ground before the vassals, one per vassal, as indexes into offerings. */
+export function offeredAtFountain(field: Field) {
+  const areas = field.info.Areas ?? [];
+  const ground = [...field.drops.values()].filter((d) => offerings.includes(d.item));
+  if (ground.length !== 4 || areas.length < 4) return undefined;
+  const guess: number[] = [-1, -1, -1, -1];
+  for (const d of ground) {
+    const { x, y } = d.position;
+    const at = areas.findIndex(
+      (a) => x >= a.X1 - 10 && x <= a.X2 + 10 && y >= a.Y1 - 40 && y <= a.Y2 + 10,
+    );
+    if (at < 0 || at > 3 || guess[at] !== -1) return undefined;
+    guess[at] = offerings.indexOf(d.item);
+  }
+  return { guess, drops: ground };
+}
+const treasure: [number, number][] = [
+  [2000004, 5],
+  [2000005, 3],
+  [2020014, 5],
+  [2020015, 5],
+  [2001001, 5],
+  [2001002, 5],
+  [2000006, 10],
+  [2040504, 1],
+  [2040501, 1],
+  [2040513, 1],
+  [2040516, 1],
+  [2041007, 1],
+  [2041010, 1],
+  [2041004, 1],
+  [2041001, 1],
+  [2040301, 1],
+  [2040704, 1],
+  [2040701, 1],
+  [2040804, 1],
+  [2040801, 1],
+  [2040004, 1],
+  [2040001, 1],
+  [2100000, 1],
+];
+export const guildQuest: QuestSpec = {
+  key: 'guild',
+  title: 'the Sharenian guild quest',
+  team: { kind: 'guild', strategy: 180 },
+  recruit: 101030104,
+  levels: [1, 200],
+  size: [6, 30],
+  maps: Object.values(gq),
+  entry: () => gq.wait,
+  exit: 101030104,
+  minutes: 90,
+  exclusive: [protectorRock, ...Array.from({ length: 14 }, (_, i) => 4001024 + i)],
+  prizes: treasure,
+  setup(pq) {
+    // Nothing waits in the excavation site's camp.
+    pq.field(gq.wait).mobs.clear();
+  },
+  entered(pq, p, map) {
+    if (map === gq.wait && pq.joining)
+      p.notice(
+        `Strategy time: the way into Sharenian opens in ${pq.seconds} seconds. Plan with your guild.`,
+      );
+    else if (map === gq.valley)
+      p.notice(
+        'Past these hills the air of Sharenian kills at once. Strike the glowing rocks and wear the Protector Rock they drop before you go on.',
+      );
+    else if (map === gq.door && !pq.cleared.has(1))
+      p.notice("The Gatekeeper tests your guild's memory. Your leader speaks with him to begin.");
+  },
+  closed(pq, from, to) {
+    return from === gq.wait && to === gq.valley && pq.joining;
+  },
+  scripted(pq, p, portal) {
+    const gate = (ok: boolean, map: number, label: string | undefined, why: string) => {
+      if (!ok) {
+        p.notice(why);
+        return false;
+      }
+      return pq.enter(p, map, label);
+    };
+    const script = portal.Script ?? '';
+    switch (script) {
+      case 'statuegate_open':
+        return gate(
+          pq.cleared.has(1),
+          gq.road,
+          undefined,
+          "The castle door is sealed. Pass the Gatekeeper's test first.",
+        );
+      case 'stonegate_open':
+        return gate(
+          opened(pq, gq.hall, 'stonegate'),
+          gq.faith,
+          'out00',
+          'A stone door blocks the way. Drop a Key before it.',
+        );
+      case 'metalgate_open':
+        return gate(
+          opened(pq, gq.faith, 'metalgate'),
+          gq.pledge,
+          'out00',
+          'A rusted iron door blocks the way. Drop a Rusty Key before it.',
+        );
+      case 'speargate_open':
+        return gate(
+          pq.cleared.has(2),
+          gq.middle,
+          undefined,
+          'The gate stays shut until all four Longinus Spears are back on their towers.',
+        );
+      case 'watergate_open':
+        return gate(pq.cleared.has(3), gq.waterway, undefined, 'The fountain still hides the passage.');
+      case 'under30gate':
+        return gate(
+          p.c.level <= 30 || p.admin,
+          gq.mazeD,
+          'out00',
+          'Only a member of level 30 or below fits through.',
+        );
+      case 'secretgate1_open':
+        return gate(
+          opened(pq, gq.mazeA, 'secretgate1'),
+          gq.endA,
+          'out00',
+          'The seal needs 9 Marks of Evil.',
+        );
+      case 'secretgate2_open':
+        return gate(
+          opened(pq, gq.mazeC, 'secretgate2'),
+          gq.endC,
+          'out00',
+          'The seal needs 8 Marks of Evil.',
+        );
+      case 'secretgate3_open':
+        return gate(
+          opened(pq, gq.mazeD, 'secretgate3'),
+          gq.endD,
+          'out00',
+          'The seal needs 20 Marks of Evil.',
+        );
+      case 'guild1F01':
+      case 'guild1F02':
+      case 'guild1F03':
+      case 'guild1F04':
+        pq.state['from' + p.c.id] = Number(script.slice(-1));
+        return pq.enter(p, gq.grave, 'st00');
+      case 'guild1F00': {
+        const from = pq.state['from' + p.c.id];
+        return pq.enter(p, gq.waterway, from ? mazeEnds['guild1F0' + from] : 'st00');
+      }
+      case 'ghostgate_open':
+        return gate(
+          pq.cleared.has(4),
+          gq.corridor,
+          undefined,
+          "Sharen III's gate will not open for you yet.",
+        );
+      case 'kinggate_open':
+      case 'kinggate2_open':
+        return gate(
+          opened(pq, gq.corridor, 'kinggate'),
+          gq.throne,
+          undefined,
+          "The king's door is sealed. Offer a Protector Rock before it.",
+        );
+    }
+    return false;
+  },
+  hit(pq, _p, field, r) {
+    const pattern = patterns.get(pq);
+    if (!pattern || pq.state.statues !== 2) return;
+    pattern.guess.push(r.oid);
+    if (pattern.guess.length === pattern.combo.length)
+      for (const q of field.players.values())
+        q.notice('That is the whole pattern. Your leader may now speak with the Gatekeeper.');
+  },
+  reactor(pq, p, field, r) {
+    const name = r.spawn.name ?? '';
+    if (field.id === gq.justice && /^spear\d$/.test(name)) {
+      const placed = [...field.reactors.list.values()].filter(
+        (s) => /^spear\d$/.test(s.spawn.name ?? '') && s.state > 0,
+      ).length;
+      const hall = pq.field(gq.hall);
+      const gate = hall.reactors.named('speargate');
+      if (gate) hall.reactors.force(gate, Math.min(placed, gate.spawn.kind.states.length - 1));
+      pq.notice(`A Longinus Spear is back on its tower: ${placed} of 4.`);
+      if (placed >= 4 && !pq.cleared.has(2)) {
+        pq.clear(2, hall);
+        pq.clear(2, field);
+        pq.guildPoints(20, "returning the knights' spears");
+      }
+      return;
+    }
+    if (field.id === gq.grave && r.spawn.kind.script === 'syarenNPC0') {
+      for (const q of field.players.values())
+        q.notice('A bright flash of light, and someone familiar appears before the sealed gate.');
+      field.addNpc(9040003, r.spawn.x - 140, r.spawn.y, true);
+      return;
+    }
+    if (r.spawn.kind.script === 'syarenItem12') {
+      // Sharen III's treasure: a spray of potions and scrolls.
+      for (let i = 0; i < 3; i++) {
+        const [id, n] = treasure[Math.floor(pq.channel.random() * treasure.length)]!;
+        if (p.data.items.has(id))
+          field.drop(0, 0, { x: r.spawn.x + (i - 1) * 30, y: r.spawn.y - 10 }, id, n, undefined, {
+            x: r.spawn.x,
+            y: r.spawn.y,
+          });
+      }
+      field.drop(
+        0,
+        0,
+        { x: r.spawn.x + 45, y: r.spawn.y - 10 },
+        0,
+        500 + Math.floor(pq.channel.random() * 1500),
+      );
+    }
+  },
+  tick(pq, now) {
+    // Light the statues one by one, then listen for the guild's answer.
+    const pattern = patterns.get(pq);
+    if (!pattern || pq.state.statues !== 1) return;
+    const field = pq.existing(gq.door);
+    if (!field) return;
+    while (pattern.shows.length && now >= pattern.shows[0]!.at) {
+      const r = field.reactors.list.get(pattern.shows.shift()!.oid);
+      if (r) field.reactors.flash(r);
+    }
+    if (!pattern.shows.length) {
+      pq.state.statues = 2;
+      pattern.guess = [];
+      for (const q of field.players.values())
+        q.notice('Now strike the statues in the same order. Your leader then tells the Gatekeeper.');
+    }
+  },
+  timeout(pq) {
+    if (pq.joining) {
+      if (pq.players.length < pq.spec.size[0] && !pq.leader.admin) {
+        pq.notice(
+          `At least ${pq.spec.size[0]} members of the guild must join. The quest is called off.`,
+        );
+        pq.end();
+        return;
+      }
+      pq.setOut(pq.spec.minutes);
+      pq.state.start = pq.channel.now();
+      pq.notice('Strategy time is over. The way into Sharenian is open!');
+      return;
+    }
+    if (pq.finished && !pq.state.home) {
+      pq.state.home = 1;
+      pq.warpAll(gq.returning);
+      pq.setTime(120);
+      return;
+    }
+    pq.end();
+  },
+};
+
+export const partyQuests = { henesys, maze, ludibrium, orbis, guildQuest };
 /** Which stage of the Ludibrium party quest a map belongs to. */
 export { lpqStage, held };

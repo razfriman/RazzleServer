@@ -80,15 +80,25 @@ export class Reactors {
     const now = this.field.channel.now();
     let best: Reactor | undefined;
     let bestDistance = Infinity;
+    const quest = this.field.quest;
     for (const r of this.list.values()) {
       const s = r.spawn.kind.states[r.state];
-      if (s?.hit === undefined || r.resetAt || now < r.readyAt) continue;
+      if (r.resetAt || now < r.readyAt) continue;
+      if (s?.hit === undefined && !quest?.hittable?.(this.field, r)) continue;
       const dx = r.spawn.x - at.x;
       if ((left ? -dx : dx) < -30 || Math.abs(dx) > reach || Math.abs(r.spawn.y - at.y) > 90) continue;
       if (Math.abs(dx) < bestDistance) ((best = r), (bestDistance = Math.abs(dx)));
     }
     if (!best) return false;
-    this.move(best, best.spawn.kind.states[best.state]!.hit!, p);
+    const next = best.spawn.kind.states[best.state]?.hit;
+    if (next !== undefined) this.move(best, next, p);
+    else {
+      // A puzzle piece with no hit of its own: it lights up but stays as it is.
+      this.flash(best);
+      best.readyAt = now + 450;
+    }
+    // A quest may count strikes, as the statues of a pattern puzzle.
+    quest?.hit?.(p, this.field, best);
     return true;
   }
   /** A player dropped an item. Returns true when a reactor took it. */
@@ -154,6 +164,11 @@ export class Reactors {
   named(name: string) {
     for (const r of this.list.values()) if (r.spawn.name === name) return r;
     return undefined;
+  }
+  /** Play a reactor's hit animation without changing its state, as a statue lighting up. */
+  flash(r: Reactor) {
+    r.hits++;
+    this.stamp++;
   }
   /** Set a reactor's state directly, as a party quest does to show progress. */
   force(r: Reactor, state: number) {

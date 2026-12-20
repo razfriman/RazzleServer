@@ -49,6 +49,10 @@ export interface Instance {
   dropped?(p: Player, field: Field, item: number, at: Point): boolean;
   /** A reactor in one of the instance's maps reached its last state. */
   reactor?(p: Player, field: Field, r: Reactor): void;
+  /** Whether players may strike a reactor that has no hit of its own, such as a puzzle statue. */
+  hittable?(field: Field, r: Reactor): boolean;
+  /** A player struck a reactor in one of the instance's maps. */
+  hit?(p: Player, field: Field, r: Reactor): void;
 }
 
 export class Kerning implements Instance {
