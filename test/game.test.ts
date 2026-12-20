@@ -61,7 +61,7 @@ test('full inventories and invalid equip destinations leave all stacks unchanged
   assert(move(c, data, find(c, 1, -11)!, 1));
   assert(move(c, data, find(c, 1, 1)!, -11));
 });
-test('experience limits, world validation and v40 loot filtering', (t) => {
+test('experience limits, world validation and drop table filtering', (t) => {
   const c = character('Leveler');
   gainExp(c, 1000, false);
   assert.equal(c.level, 2);
@@ -70,8 +70,8 @@ test('experience limits, world validation and v40 loot filtering', (t) => {
   assert(c.level > 3);
   assert.throws(() => settings.parse({ ...config, PublicHosts: ['bad host'] }));
   assert.throws(() => settings.parse({ ...config, Worlds: [config.Worlds[0], config.Worlds[0]] }));
-  assert.equal(loot.size, 155);
-  assert.equal([...loot.values()].flat().length, 3069);
+  assert.equal(loot.size, 553);
+  assert.equal([...loot.values()].flat().length, 10727);
   assert.equal(rollLoot(loot, 100100, 0, 10, () => 0).length, 0);
   assert.deepEqual(rollLoot(loot, 100100, 10, 10, () => 0)[0], { item: 0, quantity: 40 });
   const path = join(temp(t), 'drops.sql');

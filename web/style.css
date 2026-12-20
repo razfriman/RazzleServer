@@ -2816,12 +2816,17 @@ small.hungry {
   margin: 4px 0 0;
   padding: 0;
   display: grid;
+  grid-template-columns: 1fr;
+  justify-content: stretch;
+  justify-items: stretch;
   gap: 4px;
   list-style: none;
 }
 .w-npc .choices button,
 .w-npc .choices button:hover,
 .w-npc .choices button:active {
+  display: flex;
+  align-items: center;
   width: 100%;
   min-height: 34px;
   padding: 4px 10px 4px 6px;

@@ -181,6 +181,13 @@ export function loadData(folder: string) {
   function read<T>(file: string): T {
     return JSON.parse(readFileSync(join(folder, file + '.cache'), 'utf8'));
   }
+  function optional<T>(file: string): T | undefined {
+    try {
+      return read<T>(file);
+    } catch {
+      return undefined;
+    }
+  }
   function table<T>(file: string) {
     const entries = read<{ Data: Record<string, T> }>(file).Data;
     return new Map(Object.entries(entries).map(([key, val]) => [Number(key), val]));
@@ -211,6 +218,10 @@ export function loadData(folder: string) {
       read<Record<'Skins' | 'MaleHairs' | 'FemaleHairs' | 'MaleFaces' | 'FemaleFaces', number[]>>(
         'AvailableStyles',
       ),
+    looks: optional<{ Data: { Faces: number[]; Hairs: number[] } }>('Looks')?.Data ?? {
+      Faces: [],
+      Hairs: [],
+    },
     maps: table<MapInfo>('Maps'),
     npcs,
     items,

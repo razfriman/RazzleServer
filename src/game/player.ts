@@ -1,3 +1,4 @@
+import { townNpc } from '../scripts/towns.ts';
 import { zakum } from '../scripts/zakum.ts';
 import { crafting } from '../scripts/crafting.ts';
 import { island } from '../scripts/island.ts';
@@ -327,6 +328,7 @@ export class Player {
     };
     const script =
       scripts.get(ctx.npc) ??
+      townNpc(this, ctx.npc) ??
       zakum(this, ctx.script) ??
       crafting(this, ctx.npc) ??
       island(this, ctx.npc) ??

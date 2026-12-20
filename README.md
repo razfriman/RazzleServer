@@ -25,7 +25,14 @@ The checked-in data cache is built from the GMS v55 client. `pnpm data` rebuilds
 pnpm data path/to/client Data/DataCacheOther
 ```
 
-The first argument is a folder of split `.wz` files, as v55 ships, or a single older `Data.wz`. The reader detects the client's version and its string encryption (none, GMS or KMS) by itself, separately for folder names and for images, because some repacked clients mix them. Maps with their portals, footholds, seats, music and life, monsters with their attacks, items and equipment, NPCs, skills, monster skills and every name come from the client. Shops, storage fees, drop tables, quizzes and character creation are not in a client, so they are carried over from the current `CacheFolder`. Point `CacheFolder` at the new folder and `ClientArchive` at the client to play on it. `test/extract.test.ts` checks that the shipped cache is exactly what the v55 client holds.
+The first argument is a folder of split `.wz` files, as v55 ships, or a single older `Data.wz`. The reader detects the client's version and its string encryption (none, GMS or KMS) by itself, separately for folder names and for images, because some repacked clients mix them. Maps with their portals, footholds, seats, music and life, monsters with their attacks, items and equipment, NPCs, skills, monster skills and every name come from the client. Shops, storage fees, drop tables, quizzes and character creation are not in a client, so they are carried over from the current `CacheFolder`. To fill drop tables or shops for monsters and NPCs that have none, `pnpm drops` and `pnpm shops` read the drop and shop rows of a server's SQL dump as plain numbers (OdinMS `monsterdrops`, or Cosmic and HeavenMS `drop_data`, `shops` and `shopitems`) and keep only monsters, NPCs and items the client has:
+
+```bash
+pnpm drops path/to/drop-data.sql path/to/odinms.sql
+pnpm shops path/to/shops-data.sql path/to/shopitems-data.sql
+```
+
+The checked-in drop tables were filled this way from Cosmic's GMS v83 data first and OdinMS's v40 data second, for the monsters v55 places that had none. Point `CacheFolder` at the new folder and `ClientArchive` at the client to play on it. `test/extract.test.ts` checks that the shipped cache is exactly what the v55 client holds.
 
 1. Choose **Play now** for a guest save, or sign in with an account name and password. Account names accept 3–16 letters, digits or underscores. Character names accept 4–12 letters or digits.
 2. Talk to the guide in the starting room. Accept the potions and choose **Travel → Training grounds**. Hunt snails, pick up drops and speak to a guide again after five kills.

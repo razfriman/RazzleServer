@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { handlers, sessionOpcodes } from '../src/game/handlers.ts';
 import { In } from '../src/protocol/opcodes.ts';
 import { scripts } from '../src/scripts/npcs.ts';
+import { townNpc } from '../src/scripts/towns.ts';
 import { quests } from '../src/game/quests.ts';
 import { catalog } from '../src/game/shop.ts';
 import { scrollRule } from '../src/game/equipment.ts';
@@ -81,6 +82,7 @@ for (const id of placed) {
     participants.has(id) ||
     scripts.has(id) ||
     scripts.has(key) ||
+    townNpc(player, id) ||
     key.startsWith('begin') ||
     specialNpc(player, key) ||
     service(player, key) ||
@@ -95,7 +97,7 @@ for (const id of placed) {
 store.close();
 // v55 placed many NPCs v40 lacked; they talk through the generic fallback until
 // they are scripted. The cap only goes down as scripts are written.
-const unscriptedCap = Number(process.env.RAZZLE_UNSCRIPTED_CAP ?? 331);
+const unscriptedCap = Number(process.env.RAZZLE_UNSCRIPTED_CAP ?? 238);
 assert(
   unhandled.length <= unscriptedCap,
   `${unhandled.length} NPCs without a script (cap ${unscriptedCap})`,

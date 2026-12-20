@@ -14,6 +14,8 @@
     "play": "pnpm start",
     "account": "node src/account.ts",
     "data": "node src/data.ts",
+    "drops": "node src/drops.ts",
+    "shops": "node src/shops.ts",
     "build": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "format": "prettier --write src test web/*.html web/*.css package.json \"tsconfig*.json\" .github/workflows docker-compose.yml",

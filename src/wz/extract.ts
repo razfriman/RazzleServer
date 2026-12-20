@@ -57,6 +57,7 @@ export interface Extracted {
   Skills: Json;
   MobSkills: Json;
   Strings: Json;
+  Looks: Json;
 }
 
 // ---- Names ----
@@ -520,6 +521,16 @@ function mobSkills(a: WzSource) {
   return out;
 }
 
+// ---- Faces and hair the client can draw, for salons ----
+function looks(a: WzSource) {
+  const ids = (folder: string) =>
+    (a.list(folder)?.images ?? [])
+      .map(idOf)
+      .filter(Number.isFinite)
+      .sort((x, y) => x - y);
+  return { Faces: ids('Character/Face'), Hairs: ids('Character/Hair') };
+}
+
 // ---- NPCs ----
 function npcs(a: WzSource, base: Record<string, Json>) {
   const out: Record<number, Json> = {};
@@ -576,6 +587,7 @@ export function extract(a: WzSource, baseFolder?: string): Extracted {
     Skills: { Data: skills(a), Requirements: skillRequirements(a) },
     MobSkills: { Data: mobSkills(a) },
     Strings: strings(a),
+    Looks: { Data: looks(a) },
   };
 }
 

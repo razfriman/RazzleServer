@@ -4,6 +4,7 @@ import { grant, remove } from '../game/inventory.ts';
 import { Trial } from '../game/instance.ts';
 import { award } from '../game/combat.ts';
 import { catalog, shopCommand } from '../game/shop.ts';
+import { salonFor } from './towns.ts';
 
 const portals = new Map<string, number>([
   ['herb_in', 101000100],
@@ -34,7 +35,6 @@ const flowers = new Map([
   ['viola_blue', 4031026],
   ['viola_white', 4031028],
 ]);
-const towers = [221024400, 221022900, 221021700, 221020000];
 const trials = ['change_swordman', 'change_magician', 'change_archer', 'change_rogue'];
 const third = ['warrior3', 'wizard3', 'bowman3', 'thief3'];
 const quiz: Script = function* (ctx) {
@@ -83,36 +83,6 @@ function refine(p: Player): Script {
     yield say('The plate is ready.');
   };
 }
-function makeover(p: Player, key: string): Script {
-  return function* () {
-    const kind = key.startsWith('hair') ? 'hair' : key.startsWith('skin') ? 'skin' : 'face';
-    const styles = p.data.styles;
-    const options =
-      kind === 'skin'
-        ? styles.Skins
-        : kind === 'hair'
-          ? p.c.gender
-            ? styles.FemaleHairs
-            : styles.MaleHairs
-          : p.c.gender
-            ? styles.FemaleFaces
-            : styles.MaleFaces;
-    const ids = options.filter((id) => id !== p.c[kind]).slice(0, 20);
-    const value =
-      ids[
-        yield choose(
-          'Choose a style for 2000 mesos. Changes apply on your next login.',
-          ids.map((i) => 'Style ' + i),
-        )
-      ]!;
-    if (!p.money(-2000)) {
-      yield say('You need 2000 mesos.');
-      return;
-    }
-    p.c[kind] = value;
-    yield say('All done. Reconnect to refresh your look.');
-  };
-}
 export function service(p: Player, key: string): Script | undefined {
   if (key === 'crack')
     return function* () {
@@ -147,18 +117,6 @@ export function service(p: Player, key: string): Script | undefined {
         return;
       }
       yield say('You collected ' + p.data.names.Items[id] + '.');
-    };
-  if (/^ludi1[4-7]$/.test(key))
-    return function* () {
-      const map =
-        towers[
-          yield choose(
-            'Choose an Eos Tower floor for 500 mesos.',
-            towers.map((id) => p.data.names.Maps[id]!),
-          )
-        ]!;
-      if (p.money(-500)) p.warp(map);
-      else yield say('You need 500 mesos.');
     };
   const destination = portals.get(key);
   if (destination !== undefined && p.data.maps.has(destination))
@@ -198,7 +156,7 @@ export function service(p: Player, key: string): Script | undefined {
       if (yield confirm('Take a private fifteen-minute advancement trial?')) new Trial(p, senior);
     };
   if (key.startsWith('refine_') || key.startsWith('make_')) return refine(p);
-  if (/^(skin|face|hair)_/.test(key)) return makeover(p, key);
+  if (/^(skin|face|hair|lens)_[a-z]+\d$/.test(key)) return salonFor(p, key);
   if (key === 'minigame00') return quiz;
   if (key === 'begin7')
     return function* () {
