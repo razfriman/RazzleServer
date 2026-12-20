@@ -96,8 +96,26 @@ export class Herd {
     const live = new Set<number>();
     for (const m of mobs) {
       live.add(m.oid);
+      const known = this.brains.has(m.oid);
       const b = this.brain(m, now);
-      const g = this.gaitOf(m.spawn.MapleId);
+      // Something else moved the monster, as Monster Magnet does: carry on from there.
+      if (
+        known &&
+        (Math.abs(m.position.x - Math.round(b.x)) > 1 || Math.abs(m.position.y - Math.round(b.y)) > 1)
+      ) {
+        b.x = m.position.x;
+        b.y = m.position.y;
+        b.foothold = m.foothold;
+        b.vx = b.vy = 0;
+        b.act = 'stand';
+        b.until = now + 600;
+      }
+      let g = this.gaitOf(m.spawn.MapleId);
+      // Hamstring slows it to a share of its speed.
+      if ((m.slowUntil ?? 0) > now) {
+        const share = (m.slowness ?? 100) / 100;
+        g = { ...g, speed: g.speed * share, flySpeed: g.flySpeed * share };
+      }
       const frozen = (m.frozenUntil ?? 0) > now;
       if ((m.hitAt ?? 0) > b.hitAt) this.flinch(m, b, now);
       if (frozen) {

@@ -316,7 +316,15 @@ export class ProbeHub {
         gender: p.c.gender,
         admin: p.admin,
         hp: p.c.hp,
+        mp: p.c.mp,
         position: at(p.body.position),
+        buffs: p.buffs.list(),
+        cooldowns: Object.fromEntries(
+          [...p.cooldowns].map(([id, until]) => [
+            id,
+            Math.max(0, Math.round((until - p.channel.now()) / 1000)),
+          ]),
+        ),
         field: {
           map: f.id,
           private: !!f.quest,

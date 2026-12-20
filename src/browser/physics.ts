@@ -51,6 +51,9 @@ export const physics = {
   fallSpeed: 670,
   jumpSpeed: 555,
   climbSpeed: 100,
+  /** A blow throws the player up and back at these speeds. */
+  knockSpeed: 140,
+  knockHop: 330,
 } as const;
 const substep = 1 / 120;
 export class Motion {
@@ -123,6 +126,14 @@ export class Motion {
       this.y += 10;
       this.vy = 0;
     } else this.vy = -power;
+    this.floor = 0;
+  }
+  /** A blow knocks the player up and away from where it came from, off any ladder or rope. */
+  knock(fromX: number) {
+    const away = fromX > this.x ? -1 : fromX < this.x ? 1 : this.left ? 1 : -1;
+    this.climb = undefined;
+    this.vx = away * physics.knockSpeed;
+    this.vy = -physics.knockHop;
     this.floor = 0;
   }
   // A wall stops horizontal movement unless the feet are at or above its top.

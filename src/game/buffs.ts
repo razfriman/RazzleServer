@@ -41,7 +41,27 @@ export const Effect = {
   holyShield: 0x400000,
   powerStance: 0x1000,
   shadowClaw: 0x800000,
+  /** The combo counter: 1 when Combo Attack starts, one more for each orb. */
+  combo: 0x200000,
+  /** A White Knight's or Paladin's elemental charge; its source is the charge skill. */
+  charge: 0x40000,
+  powerGuard: 0x20000,
+  /** Mana Reflection: its chance times 1000, plus the share it returns. */
+  manaReflection: 0x40000000,
+  hamstring: 0x100000,
+  blind: 0x2000000,
 } as const;
+/** The elemental charges, each for a sword (odd ids) or a blunt weapon (even ones). */
+export const charges: Record<number, string> = {
+  1211003: 'F',
+  1211004: 'F',
+  1211005: 'I',
+  1211006: 'I',
+  1211007: 'L',
+  1211008: 'L',
+  1221003: 'H',
+  1221004: 'H',
+};
 export class Buffs {
   private effects = new Map<number, Effect>();
   private player: Player;
@@ -106,6 +126,25 @@ export class Buffs {
       })
     );
   }
+  /** Every effect on, by bit: its skill (or item, as a negative id), value and seconds left. */
+  list() {
+    const now = this.player.channel.now();
+    return [...this.effects].map(([bit, e]) => ({
+      bit: '0x' + bit.toString(16),
+      source: e.source,
+      value: e.value,
+      left: Math.round((e.expires - now) / 1000),
+    }));
+  }
+  /** Change an effect's value and keep its time, as the combo counter does. */
+  set(bit: number, value: number) {
+    const effect = this.effects.get(bit);
+    if (effect) effect.value = value;
+  }
+  /** The skill an effect came from, if it is on. */
+  source(bit: number) {
+    return this.effects.get(bit)?.source;
+  }
   active(source: number) {
     for (const effect of this.effects.values()) if (effect.source === source) return effect.value;
     return 0;
@@ -125,6 +164,12 @@ export class Buffs {
       );
     }
     if (mapleWarriors.has(id)) return this.apply(id, duration, { [Effect.mapleWarrior]: s.ParameterA });
+    if (charges[id]) {
+      // A charge needs a sword or a blunt weapon, and replaces any other charge.
+      const weapon = p.c.items.find((i) => i.slot === -11);
+      const kind = weapon && Math.trunc(weapon.id / 10000) % 10;
+      return kind === (id % 2 ? 0 : 2) && this.apply(id, duration, { [Effect.charge]: 1 });
+    }
     switch (id) {
       case 3121002:
       case 3221002:
@@ -144,6 +189,30 @@ export class Buffs {
         return this.apply(id, duration, { [Effect.powerStance]: s.Probability ?? 1 });
       case 4121006:
         return this.apply(id, duration, { [Effect.shadowClaw]: 1 });
+      case 1111002:
+        return this.apply(id, duration, { [Effect.combo]: 1 });
+      case 1101007:
+      case 1201007:
+        return this.apply(id, duration, { [Effect.powerGuard]: s.ParameterA });
+      case 2121002:
+      case 2221002:
+      case 2321002:
+        return this.apply(id, duration, {
+          [Effect.manaReflection]: (s.Probability ?? 100) * 1000 + (s.ParameterA ?? 0),
+        });
+      case 3121007:
+        return this.apply(id, duration, { [Effect.hamstring]: level });
+      case 3221006:
+        return this.apply(id, duration, { [Effect.blind]: level });
+      case 1320009:
+        // The Beholder's Hex: its defences, attack, accuracy and avoidability.
+        return this.apply(id, duration, {
+          1: s.WeaponAttack,
+          2: s.WeaponDefense,
+          8: s.MagicDefense,
+          16: s.Accuracy,
+          32: s.Avoidability,
+        });
       case 1301007:
         return this.apply(id, duration, { 0x2000: s.ParameterA, 0x4000: s.ParameterB });
       case 2301003:

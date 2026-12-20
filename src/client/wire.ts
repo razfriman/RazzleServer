@@ -8,7 +8,7 @@ export const playerActs = ['stand', 'jump', 'ladder', 'rope', 'prone', 'dead'] a
 export const mobActs = ['stand', 'move', 'jump', 'hit'] as const;
 export const petActs = ['stand0', 'move', 'jump', 'hang', 'rest0'] as const;
 export const summonActs = ['stand', 'fly', 'attack1', 'summoned'] as const;
-const companionKinds = ['pet', 'summon', 'door', 'stall', 'game'] as const;
+const companionKinds = ['pet', 'summon', 'door', 'stall', 'game', 'mist'] as const;
 
 type PlayerInfo = NonNullable<FrameWire['pi']>[number];
 type MobInfo = NonNullable<FrameWire['mi']>[number];
@@ -32,7 +32,7 @@ export class Expander {
     const drops = new Map<number, DropInfo>();
     const companions = new Map<number, CompanionInfo>();
     const frame: Frame = { type: 'frame', t: w.t, players: [], mobs: [], drops: [], companions: [] };
-    for (const [id, x, y, act, left] of w.p) {
+    for (const [id, x, y, act, left, orbs] of w.p) {
       const info = w.pi?.[id] ?? this.players.get(id);
       if (!info) continue;
       players.set(id, info);
@@ -46,6 +46,7 @@ export class Expander {
         ...(info[3] && { guild: info[3] }),
         act: playerActs[act] ?? 'stand',
         left: left === 1,
+        ...(orbs && { orbs }),
       });
     }
     for (const [id, x, y, hp, act, left] of w.m) {

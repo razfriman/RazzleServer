@@ -7,6 +7,7 @@ import type { Data } from '../game/data.ts';
 import { tab, type Character } from '../game/character.ts';
 import { mobActs } from '../client/wire.ts';
 import { act as mobAct } from './mobs.ts';
+import { Effect } from '../game/buffs.ts';
 
 export function appearance(c: Character) {
   return [30020, 31040].includes(c.hair) ? 1 : [30000, 31050].includes(c.hair) ? 2 : 0;
@@ -68,11 +69,12 @@ export function fieldFrame(field: Field, data: Data, stamp: number): FieldFrame 
     const g = q.social.guilds.byCharacter(c.id);
     const e = g?.emblem;
     const guild = g && (e ? [g.name, e.shape, e.back, e.mark, e.color] : [g.name]);
+    const orbs = q.buffs.value(Effect.combo) - 1;
     players.push({
       id: c.id,
       x,
       y,
-      row: `[${c.id},${x},${y},${playerAct(b.stance, c.hp > 0)},${b.stance & 1}]`,
+      row: `[${c.id},${x},${y},${playerAct(b.stance, c.hp > 0)},${b.stance & 1}${orbs > 0 ? ',' + orbs : ''}]`,
       info: JSON.stringify(
         guild ? [c.name, appearance(c), lookKey(c), guild] : [c.name, appearance(c), lookKey(c)],
       ),
@@ -127,6 +129,18 @@ export function fieldFrame(field: Field, data: Data, stamp: number): FieldFrame 
       row: `[${owner * 4 + 2},${at.x},${at.y},${at.town ? 1 : 0},0]`,
       info: JSON.stringify([2, 2311002, '']),
     });
+  // Smokescreens take ids below every game room's.
+  for (const [owner, mist] of field.mists) {
+    if (mist.until <= now) continue;
+    const id = -(2 ** 30) - owner;
+    companions.push({
+      id,
+      x: mist.x,
+      y: mist.y,
+      row: `[${id},${mist.x},${mist.y},0,0]`,
+      info: JSON.stringify([5, 4221006, '', Math.round((mist.right - mist.left) / 2)]),
+    });
+  }
   for (const [owner, stall] of field.stalls) {
     const { x, y } = stall.owner.body.position;
     companions.push({

@@ -185,6 +185,10 @@ export interface Skill {
   MobCount?: number;
   /** The area a skill reaches, relative to a caster facing left. */
   Lt?: { X: number; Y: number };
+  /** Seconds before the skill can be used again. */
+  Cooldown?: number;
+  /** How far the skill reaches, in field units. */
+  Range?: number;
   Rb?: { X: number; Y: number };
 }
 type Creation = Record<

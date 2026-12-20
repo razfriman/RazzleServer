@@ -31,8 +31,30 @@ export interface Mob extends Body {
   nextSkill?: number;
   guardUntil?: number;
   guard?: number;
+  /** Blinded, by Panic or a Marksman's Blind: its touch often misses. */
+  blindUntil?: number;
+  /** How much of its touch's accuracy blindness takes, in percent. */
+  blindness?: number;
+  /** Slowed by Hamstring, to this percent of its speed. */
+  slowUntil?: number;
+  slowness?: number;
+  /** Taunted: harder to hurt, but worth this percent more EXP and drops. */
+  tauntUntil?: number;
+  taunt?: number;
   /** A monster the party protects, such as the Moon Bunny: players cannot hurt it, nor it them. */
   friendly?: boolean;
+}
+export interface Mist {
+  x: number;
+  y: number;
+  /** The covered box around the centre. */
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  until: number;
+  /** The caster's party, when the caster is in one. */
+  party?: number;
 }
 export interface Drop {
   oid: number;
@@ -150,6 +172,8 @@ export class Field {
   readonly doors = new Map<number, Writer>();
   /** Where each open Mystic Door stands, by its caster, and whether this is the town end. */
   readonly doorSpots = new Map<number, { x: number; y: number; town: boolean }>();
+  /** Shadowers' smokescreens, by caster: inside one, the caster's party takes no damage. */
+  readonly mists = new Map<number, Mist>();
   readonly stalls = new Map<number, Merchant>();
   /** Omok and Match Cards rooms, by their owner. */
   readonly games = new Map<number, MiniGame>();

@@ -5,7 +5,7 @@ import type { Skill } from './data.ts';
 import { equipped } from './equipment.ts';
 import { remove } from './inventory.ts';
 import { requirements } from './ability.ts';
-import { Effect, mapleWarriors } from './buffs.ts';
+import { charges, Effect, mapleWarriors } from './buffs.ts';
 
 /** Whether the skills the client lists before this one are high enough. */
 export function prerequisite(p: Player, id: number) {
@@ -13,9 +13,60 @@ export function prerequisite(p: Player, id: number) {
 }
 export const summons = new Set([
   2311006, 3111002, 3211002, 3111005, 3211005,
-  // Fourth job: Elquines, Ifrit, Bahamut, Phoenix and Frostprey.
-  2121005, 2221005, 2321003, 3121006, 3221005,
+  // Fourth job: Elquines, Ifrit, Bahamut, Phoenix and Frostprey, and the Dark Knight's Beholder.
+  2121005, 2221005, 2321003, 3121006, 3221005, 1321007,
 ]);
+/** Panic and Coma, for a sword (0) or an axe (1): they spend the combo orbs. */
+const finishers: Record<number, number> = { 1111003: 0, 1111004: 1, 1111005: 0, 1111006: 1 };
+export const chargedBlow = 1211002;
+/** Buffs whose client data gives a damage figure for the blows they strengthen: never attacks themselves. */
+export const damageBuffs = new Set([1111002, ...Object.keys(charges).map(Number)]);
+/** A Marksman's Snipe: one shot for near the most damage a hit can do. */
+export const snipe = 3221007;
+const magnets = new Set([1121001, 1221001, 1321001]);
+const taunts = new Set([4121003, 4221003]);
+export const smokescreen = 4221006;
+/** Seconds until a skill may be used again; 0 when it is ready. */
+export function cooldown(p: Player, id: number) {
+  return Math.max(0, Math.ceil(((p.cooldowns.get(id) ?? 0) - p.channel.now()) / 1000));
+}
+/** Refuse a skill still cooling down, with a word to the player. */
+export function cooling(p: Player, id: number) {
+  const left = cooldown(p, id);
+  if (left) p.notice(`${p.data.names.Skills[id] ?? 'That skill'} is ready again in ${left} s.`);
+  return left > 0;
+}
+export function startCooldown(p: Player, id: number, s: Skill | undefined) {
+  if (s?.Cooldown) p.cooldowns.set(id, p.channel.now() + s.Cooldown * 1000);
+}
+/** Why an attack skill can't be used right now, if it can't. */
+export function attackRefusal(p: Player, id: number) {
+  const weapon = p.c.items.find((i) => i.slot === -11);
+  const kind = weapon ? Math.trunc(weapon.id / 10000) % 10 : -1;
+  const finisher = finishers[id];
+  if (finisher !== undefined) {
+    if (p.buffs.value(Effect.combo) < 2) return 'You need at least one combo orb.';
+    if (kind !== finisher) return finisher ? 'This skill needs an axe.' : 'This skill needs a sword.';
+  }
+  if (id === chargedBlow && !p.buffs.value(Effect.charge)) return 'Charge your weapon first.';
+}
+/** The monster nearest ahead of the player, within reach and a little above or below. */
+function ahead(p: Player, reach: number, pick: (m: Mob) => boolean = () => true) {
+  const at = p.body.position,
+    left = (p.body.stance & 1) === 1;
+  let best: Mob | undefined,
+    distance = Infinity;
+  for (const m of p.field.mobs.values()) {
+    const dx = (m.position.x - at.x) * (left ? -1 : 1);
+    if (m.hp <= 0 || m.friendly || dx < -20 || dx > reach || Math.abs(m.position.y - at.y) > 150)
+      continue;
+    if (dx < distance && pick(m)) {
+      best = m;
+      distance = dx;
+    }
+  }
+  return best;
+}
 export const partyBuffs = new Set([
   2301004,
   2311003,
@@ -55,7 +106,9 @@ export function cast(p: Player, id: number, level: number) {
     s.CostItem &&
     c.items.find((i) => i.id === s.CostItem && i.slot > 0 && i.quantity >= (s.ItemCount ?? 1));
   if (s.CostItem && !reagent) return p.stats();
+  if (cooling(p, id)) return p.stats();
   if (!p.ready('skill', 300)) return p.stats();
+  const now = p.channel.now();
   if (id === 2301002 && s.Hp) {
     const members = targets(p);
     for (const q of members) {
@@ -83,6 +136,33 @@ export function cast(p: Player, id: number, level: number) {
       q.blindUntil = 0;
       q.poisonUntil = 0;
     }
+  } else if (magnets.has(id)) {
+    // Monster Magnet pulls the nearest monster ahead, bosses excepted, up to the caster.
+    const m = ahead(p, s.Range ?? 200, (m) => !m.info.IsBoss);
+    if (m && p.channel.random() * 100 < (s.Probability ?? 100)) {
+      const left = (p.body.stance & 1) === 1;
+      m.position = { x: p.body.position.x + (left ? -40 : 40), y: p.body.position.y };
+      m.foothold = p.body.foothold;
+    }
+  } else if (taunts.has(id)) {
+    // Taunt provokes the monster ahead: tougher, but worth more EXP and drops.
+    const m = ahead(p, 400);
+    if (m) {
+      m.tauntUntil = now + (s.BuffTime ?? 60) * 1000;
+      m.taunt = s.ParameterA ?? 0;
+    }
+  } else if (id === smokescreen && s.Lt && s.Rb) {
+    const at = p.body.position;
+    p.field.mists.set(c.id, {
+      x: at.x,
+      y: at.y,
+      left: s.Lt.X,
+      top: s.Lt.Y,
+      right: s.Rb.X,
+      bottom: s.Rb.Y,
+      until: now + (s.BuffTime ?? 30) * 1000,
+      party: p.social.party(p)?.id,
+    });
   } else if (id === 2311002) {
     if (!p.companions.openDoor(s.BuffTime ?? 30)) return p.stats();
   } else if (summons.has(id)) {
@@ -91,6 +171,7 @@ export function cast(p: Player, id: number, level: number) {
     if (!p.buffs.cast(id, level)) return p.stats();
     if (partyBuffs.has(id)) for (const q of targets(p)) if (q !== p) q.buffs.cast(id, level);
   }
+  startCooldown(p, id, s);
   if (reagent) p.send(remove(c, reagent, s.ItemCount ?? 1));
   if (!infinite) c.mp -= s.CostMp ?? 0;
   c.hp -= s.CostHp ?? 0;
@@ -135,6 +216,8 @@ export function attackLimit(
 ) {
   const c = p.c,
     kind = Math.floor(weapon.id / 10000);
+  // Snipe ignores accuracy and defence alike.
+  if (id === snipe) return 199999;
   const str = p.buffs.stat(c.str) + equipped(p, 'Strength'),
     dex = p.buffs.stat(c.dex) + equipped(p, 'Dexterity'),
     luk = p.buffs.stat(c.luk) + equipped(p, 'Luck'),
@@ -160,7 +243,8 @@ export function attackLimit(
           : str * (kind >= 140 ? 4.6 : 4) + dex;
   const passive = expert ?? learned(p, mastery[kind] ?? (c.job >= 120 ? 1200000 : 1100000));
   const magic = int + equipped(p, 'MagicAttack') + p.buffs.value(4);
-  const defense = skill?.MagicAttack ? m.info.MagicDefense : m.info.WeaponDefense;
+  const taunted = (m.tauntUntil ?? 0) > p.channel.now() ? 1 + (m.taunt ?? 0) / 100 : 1;
+  const defense = (skill?.MagicAttack ? m.info.MagicDefense : m.info.WeaponDefense) ?? 0;
   const base = skill?.MagicAttack
     ? ((magic * 1.2 + int * 0.5) * skill.MagicAttack) / 100
     : ((main * attack) / 100 + (passive?.Mastery ?? 0)) *
@@ -173,12 +257,90 @@ export function attackLimit(
         sharp / 100,
       )
     : 1;
-  const element = elements[id],
+  const charge = p.buffs.source(Effect.charge);
+  const element = elements[id] ?? (charge && !skill?.MagicAttack ? charges[charge] : undefined),
     attr = m.info.ElementAttribute ?? '';
   const resistance = element && attr.includes(element) ? attr[attr.indexOf(element) + 1] : undefined;
   const factor = resistance === '1' ? 0 : resistance === '2' ? 0.5 : resistance === '3' ? 1.5 : 1;
   if ((m.guardUntil ?? 0) > p.channel.now() && m.guard === (skill?.MagicAttack ? 141 : 140)) return 1;
-  return Math.ceil(Math.max(1, base * multi - (defense ?? 0) * 0.25) * factor);
+  return Math.ceil(Math.max(1, base * multi * damageBonus(p, id) - defense * taunted * 0.25) * factor);
+}
+/**
+ * What the warriors' own powers add to a blow, as a multiplier: the combo
+ * counter (the skill's damage, plus a share for each orb after the first, by
+ * the skill's level), an elemental charge, Advanced Charge's stronger Charged
+ * Blow, and Berserk when the Dark Knight's HP is low.
+ */
+export function damageBonus(p: Player, id: number) {
+  const c = p.c;
+  let x = 1;
+  const counter = p.buffs.value(Effect.combo);
+  if (counter) {
+    const combo = learned(p, 1111002),
+      advanced = learned(p, 1120003);
+    const damage = (advanced ?? combo)?.Damage ?? 100;
+    x *= (damage + Math.floor(((counter - 1) * (c.skills[1111002] ?? 0)) / 6)) / 100;
+  }
+  const charge = p.buffs.source(Effect.charge);
+  if (charge) x *= (learned(p, charge)?.Damage ?? 100) / 100;
+  if (id === chargedBlow) {
+    const advanced = learned(p, 1220010),
+      blow = learned(p, chargedBlow);
+    if (advanced?.Damage && blow?.Damage) x *= advanced.Damage / blow.Damage;
+  }
+  const berserk = c.job === 132 ? learned(p, 1320006) : undefined;
+  if (berserk && c.hp * 100 <= p.buffs.maxHp * (berserk.ParameterA ?? 0))
+    x *= (100 + (berserk.Damage ?? 0)) / 100;
+  return x;
+}
+/** The Beholder's mastery, as a share added to the low end of a hit, while it is out. */
+export function beholderMastery(p: Player) {
+  return p.companions.summonId === 1321007 ? (learned(p, 1321007)?.Mastery ?? 0) * 0.05 : 0;
+}
+/**
+ * After a melee or ranged attack lands: the combo counter grows (two at a
+ * time by Advanced Combo's chance) or a finisher spends it, and Charged Blow
+ * uses up the charge unless Advanced Charge keeps it.
+ */
+export function afterAttack(p: Player, id: number) {
+  const counter = p.buffs.value(Effect.combo);
+  if (counter) {
+    if (finishers[id] !== undefined) p.buffs.set(Effect.combo, 1);
+    else {
+      const combo = learned(p, 1111002),
+        advanced = learned(p, 1120003);
+      const top = ((advanced ?? combo)?.ParameterA ?? 5) + 1;
+      const gain = advanced && p.channel.random() * 100 < (advanced.Probability ?? 0) ? 2 : 1;
+      p.buffs.set(Effect.combo, Math.min(top, counter + gain));
+    }
+  }
+  if (id === chargedBlow) {
+    const advanced = learned(p, 1220010);
+    const charge = p.buffs.source(Effect.charge);
+    if (charge && !(advanced && p.channel.random() * 100 < (advanced.ParameterA ?? 0)))
+      p.buffs.cancel(charge);
+  }
+}
+/**
+ * What a blow does to the monster it lands on besides damage: Hamstring
+ * slows it and Blind blinds it by their chance, and an ice charge freezes it.
+ */
+export function onHit(p: Player, m: Mob) {
+  if (m.info.IsBoss) return;
+  const now = p.channel.now();
+  const hamstring = p.buffs.value(Effect.hamstring) ? learned(p, 3121007) : undefined;
+  if (hamstring && p.channel.random() * 100 < (hamstring.Probability ?? 0)) {
+    m.slowUntil = now + (hamstring.ParameterB ?? 10) * 1000;
+    m.slowness = Math.max(0, 100 + (hamstring.ParameterA ?? 0));
+  }
+  const blind = p.buffs.value(Effect.blind) ? learned(p, 3221006) : undefined;
+  if (blind && p.channel.random() * 100 < (blind.Probability ?? 0)) {
+    m.blindUntil = now + (blind.ParameterB ?? 10) * 1000;
+    m.blindness = blind.ParameterA ?? 0;
+  }
+  const charge = p.buffs.source(Effect.charge);
+  if (charge && charges[charge] === 'I')
+    m.frozenUntil = Math.max(m.frozenUntil ?? 0, now + (learned(p, charge)?.ParameterB ?? 1) * 1000);
 }
 export function inflict(p: Player, m: Mob, id: number, skill: Skill | undefined) {
   if (!skill?.BuffTime || m.info.IsBoss || p.channel.random() * 100 >= (skill.Probability ?? 100))
@@ -187,6 +349,13 @@ export function inflict(p: Player, m: Mob, id: number, skill: Skill | undefined)
   // Freezing and paralysing skills, the fourth job's Ice Demon, Blizzard and Paralyze among them.
   if ([2201004, 2211002, 3211003, 3101005, 4201004, 2221003, 2221007, 2121006].includes(id))
     m.frozenUntil = until;
+  // Coma and Charged Blow stun.
+  if ([1111005, 1111006, chargedBlow].includes(id)) m.frozenUntil = until;
+  // Panic's dark power blinds, as strongly as a Marksman's Blind at its best.
+  if (id === 1111003 || id === 1111004) {
+    m.blindUntil = until;
+    m.blindness = 30;
+  }
   // Poisoning and burning ones, with Fire Demon and Ninja Ambush.
   if ([2101005, 2111003, 2121003, 4121004, 4221004].includes(id)) {
     m.poisonUntil = until;

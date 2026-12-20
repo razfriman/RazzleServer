@@ -506,6 +506,7 @@ const skillStats: [string, string][] = [
   ['speed', 'Speed'],
   ['jump', 'Jump'],
   ['moneyCon', 'CostMeso'],
+  ['cooltime', 'Cooldown'],
 ];
 /** Each skill's prerequisites from its req node: skill id to the level it needs. */
 function skillRequirements(a: WzSource) {

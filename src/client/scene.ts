@@ -154,6 +154,29 @@ function hpBar(c: Pen, x: number, y: number, frac: number, width = 54) {
   c.roundRect(x - width / 2, y, Math.max(2, width * f), 5, 2.5);
   c.fill();
 }
+/** Combo orbs circle the warrior: the skill's own orb art, else a golden glow. */
+function comboOrbs(c: Pen, n: number, x: number, y: number, now: number) {
+  // Frame 0 is the burst as Combo Attack starts; the rest are an orb's swirl.
+  const frames = art.frames('Skill/111.img/skill/1111002/state')?.slice(1);
+  for (let i = 0; i < n; i++) {
+    const a = now / 700 + (i * Math.PI * 2) / n;
+    const ox = x + Math.cos(a) * 46,
+      oy = y - 34 + Math.sin(a) * 16;
+    c.globalAlpha = Math.sin(a) < 0 ? 0.65 : 1;
+    if (frames?.length) art.animate(c, frames, now + i * 90, ox, oy, false);
+    else {
+      const g = c.createRadialGradient(ox - 1.5, oy - 1.5, 0.5, ox, oy, 7);
+      g.addColorStop(0, '#fffbe0');
+      g.addColorStop(0.45, '#ffc83d');
+      g.addColorStop(1, 'rgba(255,140,0,0)');
+      c.fillStyle = g;
+      c.beginPath();
+      c.arc(ox, oy, 7, 0, Math.PI * 2);
+      c.fill();
+    }
+  }
+  c.globalAlpha = 1;
+}
 function shadow(c: Pen, x: number, y: number) {
   c.fillStyle = '#232b3544';
   c.beginPath();
@@ -603,6 +626,18 @@ export class Scene {
       );
       return;
     }
+    if (m.kind === 'mist') {
+      // The client's eleven smoke puffs, scattered over the ground it covers, drifting.
+      const half = m.hat ?? 200;
+      for (let i = 0; i < 16; i++) {
+        const frames = art.frames(`Skill/422.img/skill/4221006/tile/${i % 11}`);
+        if (!frames?.length) continue;
+        const px = x - half + 30 + ((i * 97) % (2 * half - 60)) + Math.sin(now / 900 + i) * 6;
+        const py = y - 15 - ((i * 53) % 120) + Math.cos(now / 1100 + i) * 4;
+        art.animate(c, frames, now + i * 170, px, py, i % 2 === 0);
+      }
+      return;
+    }
     if (m.kind === 'door') {
       const frames = art.frames('Skill/231.img/skill/2311002/mDoor');
       if (frames?.length) art.animate(c, frames, now, x, y, false);
@@ -612,8 +647,14 @@ export class Scene {
       m.kind === 'pet'
         ? `Item/Pet/${m.template}.img/`
         : `Skill/${String(Math.floor(m.template / 10000)).padStart(3, '0')}.img/skill/${m.template}/summon/`;
-    const fallback = m.kind === 'pet' ? 'stand0' : m.act === 'fly' ? 'stand' : 'fly';
-    const frames = art.frames(base + m.act) ?? art.frames(base + fallback) ?? art.frames(base + 'stand');
+    const fallback = m.kind === 'pet' ? 'stand0' : m.act === 'fly' ? 'move' : 'fly';
+    // The Beholder moves and casts rather than flying and attacking.
+    const alternative = m.act === 'attack1' ? 'skill1' : 'stand';
+    const frames =
+      art.frames(base + m.act) ??
+      art.frames(base + fallback) ??
+      art.frames(base + alternative) ??
+      art.frames(base + 'stand');
     // The art faces left; mirror it to face right.
     const loop = m.act !== 'attack1' && m.act !== 'summoned';
     if (frames?.length)
@@ -666,6 +707,7 @@ export class Scene {
         left: p.left,
         guild: p.guild?.[0],
         look: p.look,
+        ...(p.orbs && { orbs: p.orbs }),
       })),
       mobs: (v?.mobs ?? []).map(({ p, x, y }) => ({
         id: p.id,
@@ -973,6 +1015,7 @@ export class Scene {
             ? 0
             : now + p.id * 53;
         if (art.drawLook(c, look, action, time, x, y, !p.left, !attacking)) {
+          if (p.orbs) comboOrbs(c, p.orbs, x, y, now);
           tag(c, p.name, x, y + 4, p.id === me.id ? '#fff' : '#94f3ff');
           if (p.guild) guildTag(c, p.guild, x, y + 22);
           continue;
@@ -1007,7 +1050,7 @@ export class Scene {
     }
     this.signs.clear();
     for (const v of view.companions)
-      if (v.p.kind === 'summon' || v.p.kind === 'stall' || v.p.kind === 'game')
+      if (v.p.kind === 'summon' || v.p.kind === 'stall' || v.p.kind === 'game' || v.p.kind === 'mist')
         this.companion(c, v.p, v.x, v.y, now);
     this.drawEffects(c, now);
     this.pops = this.pops.filter((v) => now - v.start < 900);

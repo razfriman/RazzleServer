@@ -1794,6 +1794,9 @@ function receive(msg: Message) {
     case 'summonHit':
       scene.pop(String(msg.damage), '#ffce49', msg.at);
       break;
+    case 'pop':
+      scene.pop(msg.text, msg.text === 'BLOCK' ? '#9fd8ff' : '#ffffff');
+      break;
     case 'strike':
       scene.strike(msg.id, msg.skill, msg.left, msg.targets);
       break;

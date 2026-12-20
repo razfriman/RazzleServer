@@ -54,6 +54,12 @@ export class Player {
   readonly companions = new Companions(this);
   /** Show the player their summon's hit; set by the browser session. */
   summonHit?: (at: { x: number; y: number }, damage: number, skill: number) => void;
+  /** Show the player a word over their head, such as a blocked hit; set by the browser session. */
+  pop?: (text: string) => void;
+  /** Knock the player back from a blow at this point; set by the browser session. */
+  knock?: (from: { x: number; y: number }) => void;
+  /** When each skill with a cooldown may be used again (channel ms). */
+  readonly cooldowns = new Map<number, number>();
   silencedUntil = 0;
   /** Chat is blocked until this time (epoch ms) when an administrator mutes the account. */
   mutedUntil = 0;

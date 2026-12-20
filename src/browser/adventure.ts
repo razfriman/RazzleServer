@@ -3,7 +3,15 @@ import { point, type Skill } from '../game/data.ts';
 import { specialKind, specials } from '../client/cashitems.ts';
 import { tab } from '../game/character.ts';
 import { bodySlots } from '../game/inventory.ts';
-import { summons } from '../game/skills.ts';
+import {
+  attackRefusal,
+  beholderMastery,
+  cooling,
+  damageBonus,
+  damageBuffs,
+  snipe,
+  summons,
+} from '../game/skills.ts';
 import { Effect } from '../game/buffs.ts';
 import { experience } from '../game/experience.ts';
 import { In, Out } from '../protocol/opcodes.ts';
@@ -70,6 +78,8 @@ export class Adventure {
     this.client = client;
     this.tools = new AdminTools(player, send, (text) => this.notice(text));
     player.summonHit = (at, damage, skill) => this.send({ type: 'summonHit', at, damage, skill });
+    player.pop = (text) => this.send({ type: 'pop', text });
+    player.knock = (from) => this.motion.knock(from.x);
   }
   /** When the last notice went out, so a refused portal that already said why says nothing more. */
   private noticedAt = 0;
@@ -1203,6 +1213,9 @@ export class Adventure {
     if (!weapon) return this.notice('Equip a weapon in your bag.');
     const skill = id ? data.skills.get(id)?.[c.skills[id] ?? 0] : undefined;
     if (id && !skill) return;
+    const refusal = id ? attackRefusal(this.p, id) : undefined;
+    if (refusal) return this.notice(refusal);
+    if (id && cooling(this.p, id)) return;
     const kind = Math.trunc(weapon.id / 10000);
     const magic = !!skill?.MagicAttack;
     const ranged = !magic && [145, 146, 147].includes(kind);
@@ -1252,9 +1265,16 @@ export class Adventure {
             weapon.id,
             ranged,
           );
-      const base = (main * (skill?.MagicAttack ?? skill?.Damage ?? 100)) / 100;
+      const base =
+        ((main * (skill?.MagicAttack ?? skill?.Damage ?? 100)) / 100) *
+        (magic ? 1 : damageBonus(this.p, id));
       swing.i32(mob.oid).zeros(14);
-      const [low, high] = hitRoll;
+      const [least, high] = hitRoll;
+      const low = Math.min(high, least + beholderMastery(this.p));
+      if (id === snipe) {
+        swing.u32(195000 + Math.floor(this.p.channel.random() * 5000));
+        continue;
+      }
       // Sharp Eyes: some hits are critical, for its share more damage.
       const sharp = this.p.buffs.value(Effect.sharpEyes);
       for (let hit = 0; hit < hits; hit++) {
@@ -1398,7 +1418,11 @@ export class Adventure {
         const level = c.skills[msg.id];
         if (!level || !canLearn(c, msg.id)) return;
         const skill = p.data.skills.get(msg.id)?.[level];
-        if ((skill?.Damage || skill?.MagicAttack) && !summons.has(msg.id)) return this.strike(msg.id);
+        if (
+          ((skill?.Damage || skill?.MagicAttack) && !summons.has(msg.id) && !damageBuffs.has(msg.id)) ||
+          msg.id === snipe
+        )
+          return this.strike(msg.id);
         const mp = c.mp;
         this.packet(In.SkillUse, new Writer().i32(msg.id).u8(level));
         if (c.mp !== mp) this.send({ type: 'sound', name: `Skill/${msg.id}/Use` });

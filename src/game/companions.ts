@@ -63,6 +63,9 @@ export class Companions {
   private summonLeft = false;
   private summonSince = 0;
   private nextSummonHit = 0;
+  /** When the Beholder next heals (Aura) and buffs (Hex) its Dark Knight. */
+  private nextAura = 0;
+  private nextHex = 0;
   constructor(p: Player) {
     this.p = p;
   }
@@ -82,6 +85,8 @@ export class Companions {
     this.summonAct = 3;
     this.summonSince = p.channel.now();
     this.nextSummonHit = this.summonSince + 1200;
+    this.nextAura = this.summonSince + this.beholderSkill(1320008).every;
+    this.nextHex = this.summonSince + this.beholderSkill(1320009).every;
     this.showSummon();
   }
   private showSummon(viewer?: Player) {
@@ -303,6 +308,10 @@ export class Companions {
     if (this.pet && !this.p.c.items.some((i) => i.serial === this.pet?.serial)) this.removePet();
     if (this.pet && now >= this.nextHunger) this.hunger(now);
   }
+  /** The skill of the summon that is out. */
+  get summonId() {
+    return this.summon?.id;
+  }
   /** The bag item of the pet that is out. */
   get petSerial() {
     return this.pet?.serial;
@@ -513,8 +522,9 @@ export class Companions {
         if (Math.abs(dx) > 4) this.summonLeft = dx < 0;
         if (!act) act = 1;
       }
+      if (s.id === 1321007) this.behold(now);
       // Attack the nearest monster in reach every so often.
-      if (now >= this.nextSummonHit) {
+      else if (now >= this.nextSummonHit) {
         let target: (typeof p.field.mobs extends Map<number, infer M> ? M : never) | undefined,
           best = 380;
         for (const m of p.field.mobs.values()) {
@@ -539,6 +549,38 @@ export class Companions {
     }
     s.stance = this.summonLeft ? 1 : 0;
     if (act !== 2 && act !== 3) this.summonAct = act;
+  }
+  /** One of the Beholder's skills at the Dark Knight's level, and how often it works. */
+  private beholderSkill(id: number) {
+    const level = this.p.c.skills[id] ?? 0;
+    const skill = level ? this.p.data.skills.get(id)?.[level] : undefined;
+    return { level, skill, every: (skill?.ParameterA ?? 10) * 1000 };
+  }
+  /**
+   * The Beholder never attacks. Its Aura heals the Dark Knight every few
+   * seconds and its Hex renews a defence buff, each by its own skill.
+   */
+  private behold(now: number) {
+    const p = this.p;
+    if (!p.c.hp) return;
+    if (now >= this.nextAura) {
+      const aura = this.beholderSkill(1320008);
+      this.nextAura = now + aura.every;
+      if (aura.skill?.Hp) {
+        p.c.hp = Math.min(p.buffs.maxHp, p.c.hp + aura.skill.Hp);
+        p.stats('hp');
+        this.summonAct = 2;
+        this.summonSince = now;
+      }
+    }
+    if (now >= this.nextHex) {
+      const hex = this.beholderSkill(1320009);
+      this.nextHex = now + hex.every;
+      if (hex.level && p.buffs.cast(1320009, hex.level)) {
+        this.summonAct = 2;
+        this.summonSince = now;
+      }
+    }
   }
   /** The pet and summon as a browser draws them. */
   views(): CompanionView[] {
