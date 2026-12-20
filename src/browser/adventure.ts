@@ -143,6 +143,18 @@ export class Adventure {
       case Out.SetField:
         r.i32();
         this.field(r.u8());
+        this.send({ type: 'clock', seconds: 0 });
+        break;
+      case Out.MapEffect: {
+        const kind = r.u8(),
+          path = r.string(80);
+        if (kind === 3 && /party\/(clear|wrong)/.test(path))
+          this.send({ type: 'stage', ok: path.includes('clear') });
+        else if (kind === 4) this.send({ type: 'sound', name: path });
+        break;
+      }
+      case Out.MapClock:
+        if (r.u8() === 2) this.send({ type: 'clock', seconds: r.i32() });
         break;
       case Out.GroupMessage: {
         const mode = r.u8();
@@ -1099,7 +1111,7 @@ export class Adventure {
       );
     if (now - this.lastHit > 1500 && !(p.admin && this.tools.flags.godMode)) {
       const mob = nearest(p.field.mobs.values(), pos, (t) => t.position, 50);
-      if (mob) {
+      if (mob && !mob.friendly) {
         this.lastHit = now;
         this.packet(
           In.TakeDamage,
@@ -1176,7 +1188,12 @@ export class Adventure {
       });
     if (ranged && !ammo) return this.notice('You need ammunition for this weapon.');
     const reach = magic || ranged ? 660 : 138;
-    const mob = nearest(field.mobs.values(), body.position, (m) => m.position, reach);
+    const mob = nearest(
+      [...field.mobs.values()].filter((m) => !m.friendly),
+      body.position,
+      (m) => m.position,
+      reach,
+    );
     if (mob) this.motion.left = mob.position.x < body.position.x;
     const targets = this.targets(mob, skill, reach);
     const hits = Math.min(15, skill?.HitCount ?? skill?.CostBullet ?? 1);
@@ -1243,7 +1260,7 @@ export class Adventure {
       .filter((m) => {
         const dx = m.position.x - at.x,
           dy = m.position.y - at.y;
-        return m.hp > 0 && dx >= x0 && dx <= x1 && dy >= y0 && dy <= y1;
+        return m.hp > 0 && !m.friendly && dx >= x0 && dx <= x1 && dy >= y0 && dy <= y1;
       })
       .sort(
         (a, b) =>

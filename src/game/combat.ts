@@ -151,7 +151,13 @@ export function attack(p: Player, r: Reader, op: number) {
   for (let i = 0; i < targets; i++) {
     const oid = r.i32(),
       m = field.mobs.get(oid);
-    if (!m || damage.has(m) || !near(p.body.position, m.position, magic || ranged ? 900 : 450)) return;
+    if (
+      !m ||
+      m.friendly ||
+      damage.has(m) ||
+      !near(p.body.position, m.position, magic || ranged ? 900 : 450)
+    )
+      return;
     r.skip(14);
     w.i32(oid).u8(6);
     const cap = attackLimit(p, weapon, id, skill, m, false);
@@ -212,7 +218,13 @@ export function takeDamage(p: Player, r: Reader) {
     id = r.i32(),
     stance = r.u8();
   const m = p.field.mobs.get(oid);
-  if (!m || m.spawn.MapleId !== id || !near(p.body.position, m.position, 900) || !p.ready('damage', 500))
+  if (
+    !m ||
+    m.friendly ||
+    m.spawn.MapleId !== id ||
+    !near(p.body.position, m.position, 900) ||
+    !p.ready('damage', 500)
+  )
     return;
   if (p.buffs.value(0x400)) return;
   const incoming = Math.min(amount, Math.max(10, (m.info.WeaponAttack ?? 100) * 3));

@@ -1695,6 +1695,12 @@ function receive(msg: Message) {
     case 'sound':
       sfx(msg.name);
       break;
+    case 'clock':
+      clock(msg.seconds);
+      break;
+    case 'stage':
+      announce(msg.ok ? 'Stage clear!' : 'Not quite. Try again!');
+      break;
     case 'reactors':
       scene.setReactors(msg.list);
       break;
@@ -5350,4 +5356,23 @@ for (let i = 0; i < 18; i++) {
   leaf.style.animationDuration = 8 + Math.random() * 10 + 's';
   leaf.style.animationDelay = -Math.random() * 16 + 's';
   el('leaves').append(leaf);
+}
+
+// ---- The countdown for timed maps and party quests ----
+let clockEnd = 0,
+  clockTimer = 0;
+function clock(seconds: number) {
+  const box = document.getElementById('clock')!;
+  clearInterval(clockTimer);
+  box.hidden = seconds <= 0;
+  if (seconds <= 0) return;
+  clockEnd = performance.now() + seconds * 1000;
+  const draw = () => {
+    const left = Math.max(0, Math.ceil((clockEnd - performance.now()) / 1000));
+    box.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+    box.classList.toggle('low', left <= 30);
+    if (!left) clearInterval(clockTimer);
+  };
+  draw();
+  clockTimer = window.setInterval(draw, 250);
 }

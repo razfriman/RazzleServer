@@ -1,4 +1,5 @@
 import { townNpc } from '../scripts/towns.ts';
+import { partyNpc } from '../scripts/partyquests.ts';
 import { zakum } from '../scripts/zakum.ts';
 import { crafting } from '../scripts/crafting.ts';
 import { island } from '../scripts/island.ts';
@@ -89,6 +90,10 @@ export class Player {
   get busy() {
     return !!(this.merchant || this.game || this.trade || this.dialogue || this.shop || this.storageFee);
   }
+  /** Trading, shopping or in a game: busy for anything but reading an NPC's words. */
+  get occupied() {
+    return !!(this.merchant || this.game || this.trade || this.shop || this.storageFee);
+  }
   commitTrade(a: Character, b: Character) {
     this.store.saveTrade(a, b);
   }
@@ -151,8 +156,14 @@ export class Player {
         'help for commands.',
     );
   }
+  /** Step out of a party quest or other instance: alone where it allows, else the whole run ends. */
+  leaveInstance() {
+    const run = this.instance;
+    if (run?.leave) run.leave(this);
+    else run?.cancel();
+  }
   leave(transfer = false) {
-    this.instance?.cancel();
+    this.leaveInstance();
     this.buffs.clear();
     this.companions.close();
     this.social.leave(this, transfer);
@@ -255,7 +266,7 @@ export class Player {
       if (!this.c.hp && map === 0) {
         this.c.hp = Math.min(this.c.maxHp, 50);
         this.stats('hp');
-        if (this.instance) return this.instance.cancel();
+        if (this.instance) return this.leaveInstance();
         if (this.warp(this.field.info.ReturnMapId ?? 0)) return;
       } else if (this.c.hp && map === -1) {
         const portal = this.field.info.Portals.find(
@@ -267,7 +278,9 @@ export class Player {
           !this.data.maps.has(portal.DestinationMapId ?? 0)
         )
           this.notice('That destination is unavailable in this map set.');
-        if (
+        if (portal && this.instance?.portal) {
+          if (!this.inTransit && this.instance.portal(this, portal)) return;
+        } else if (
           portal &&
           !privateMap(portal.DestinationMapId ?? 0) &&
           !this.inTransit &&
@@ -328,6 +341,7 @@ export class Player {
     };
     const script =
       scripts.get(ctx.npc) ??
+      partyNpc(this, ctx.npc) ??
       townNpc(this, ctx.npc) ??
       zakum(this, ctx.script) ??
       crafting(this, ctx.npc) ??
@@ -400,7 +414,7 @@ export class Player {
       return moderationCommand(this, cmd!, text.slice(1).split(/\s+/).slice(1));
     if (cmd === 'coconut' && this.admin) return this.field.event.start(this);
     if (cmd === 'reset' && this.admin) return this.field.event.stop(false);
-    if (cmd === 'leave' && this.instance) return this.instance.cancel();
+    if (cmd === 'leave' && this.instance) return this.leaveInstance();
     if (cmd === 'party' && arg === 'leave')
       return this.social.operate(this, new Reader(Buffer.from([2])));
     if (cmd === 'town' && this.c.hp && !this.instance && !this.inTransit)

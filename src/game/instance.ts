@@ -4,6 +4,8 @@ import { Writer } from '../protocol/packet.ts';
 import { Out } from '../protocol/opcodes.ts';
 import type { Player } from './player.ts';
 import type { Point } from '../protocol/packet.ts';
+import type { Portal } from './data.ts';
+import type { Reactor } from './reactors.ts';
 import { award } from './combat.ts';
 
 const first = 103000800;
@@ -39,6 +41,12 @@ export interface Instance {
   tick(now: number): void;
   cancel(): void;
   kill(p: Player, mob: number): void;
+  /** Take a portal inside the instance; true when it moved the player. */
+  portal?(p: Player, portal: Portal): boolean;
+  /** One member leaves, by dying, quitting or logging off; the whole run ends when absent. */
+  leave?(p: Player): void;
+  /** A reactor in one of the instance's maps reached its last state. */
+  reactor?(p: Player, field: Field, r: Reactor): void;
 }
 
 export class Kerning implements Instance {

@@ -4719,6 +4719,34 @@ body.binding .cap:not(.fixed) {
     sans-serif;
   text-align: center;
 }
+#clock {
+  position: absolute;
+  z-index: 12;
+  pointer-events: none;
+  left: 50%;
+  top: calc(14px * var(--ui, 1));
+  translate: -50% 0;
+  min-width: calc(96px * var(--ui, 1));
+  padding: calc(4px * var(--ui, 1)) calc(16px * var(--ui, 1));
+  border: 2px solid #ffffffcc;
+  border-radius: 999px;
+  background: linear-gradient(#3a4a6b, #1d2740);
+  box-shadow:
+    0 6px 18px #0006,
+    inset 0 1px 0 #ffffff40;
+  color: #fff;
+  font: 800 calc(22px * var(--ui, 1)) / 1.2 var(--font, system-ui);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  text-align: center;
+  text-shadow: 0 1px 2px #0008;
+}
+#clock[hidden] {
+  display: none;
+}
+#clock.low {
+  background: linear-gradient(#c0392b, #7d1f16);
+}
 #announce[hidden] {
   display: none;
 }

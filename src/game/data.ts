@@ -47,6 +47,8 @@ export interface MapInfo {
   Footholds: { Id: number; Line: { Start: Coordinates; End: Coordinates }; DragForce?: number }[];
   /** The map's music, as Bgm00/FloralLife. */
   Bgm?: string;
+  /** Rectangles party quests check players against, such as box tops. */
+  Areas?: { X1: number; Y1: number; X2: number; Y2: number }[];
 }
 export interface Offer {
   MapleId: number;

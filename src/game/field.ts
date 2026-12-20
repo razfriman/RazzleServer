@@ -31,6 +31,8 @@ export interface Mob extends Body {
   nextSkill?: number;
   guardUntil?: number;
   guard?: number;
+  /** A monster the party protects, such as the Moon Bunny: players cannot hurt it, nor it them. */
+  friendly?: boolean;
 }
 export interface Drop {
   oid: number;
@@ -168,6 +170,8 @@ export class Field {
   controller?: Player;
   private next = 100000;
   readonly id: number;
+  /** The party quest this private copy of a map belongs to. */
+  quest?: Instance;
   constructor(channel: Channel, info: MapInfo, id = -1) {
     this.channel = channel;
     this.emptySince = channel.now();

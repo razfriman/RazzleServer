@@ -136,7 +136,10 @@ export class Social {
       if (disband || member === id) this.groups.delete(member);
       const q = this.online.get(member);
       q?.send(w);
-      if (q?.instance && (disband || member === id)) q.instance.cancel();
+      if (q?.instance && (disband || member === id)) {
+        if (disband) q.instance.cancel();
+        else q.leaveInstance();
+      }
     }
   }
   operate(p: Player, r: Reader) {

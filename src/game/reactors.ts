@@ -111,7 +111,12 @@ export class Reactors {
     this.stamp++;
     if (!final(r)) return;
     const rate = field.channel.world.SpawnRate;
-    r.resetAt = rate > 0 ? field.channel.now() + (r.spawn.delay ?? RESET) / rate : Infinity;
+    // In a party quest, a reactor the map never resets stays done for the run.
+    r.resetAt =
+      rate > 0 && !(field.quest && r.spawn.delay === undefined)
+        ? field.channel.now() + (r.spawn.delay ?? RESET) / rate
+        : Infinity;
+    field.quest?.reactor?.(p, field, r);
     const { x, y } = r.spawn;
     const at = { x, y };
     let spread = 0;
@@ -144,6 +149,18 @@ export class Reactors {
         if (to !== undefined) p.warp(to);
       }
     }
+  }
+  /** The first reactor the map names this. */
+  named(name: string) {
+    for (const r of this.list.values()) if (r.spawn.name === name) return r;
+    return undefined;
+  }
+  /** Set a reactor's state directly, as a party quest does to show progress. */
+  force(r: Reactor, state: number) {
+    if (r.state === state) return;
+    r.state = state;
+    r.hits++;
+    this.stamp++;
   }
   /** Reset finished reactors whose time has come. Altars wait until their monsters are gone. */
   tick(now: number) {

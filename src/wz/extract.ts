@@ -167,6 +167,19 @@ function map(id: number, img: Props): Json {
     .map(([k, v]) =>
       clean({ Id: Number(k) || undefined, Position: isVector(v) ? at(v.x, v.y) : undefined }),
     );
+  // Named rectangles party quests check players against, such as box tops.
+  const areas = [...props(img.get('area'))]
+    .filter(([k]) => /^\d+$/.test(k))
+    .sort(([a], [b]) => Number(a) - Number(b))
+    .map(([, v]) => {
+      const r = props(v);
+      return {
+        X1: num(r, 'x1') ?? 0,
+        Y1: num(r, 'y1') ?? 0,
+        X2: num(r, 'x2') ?? 0,
+        Y2: num(r, 'y2') ?? 0,
+      };
+    });
   return clean({
     MapleId: id,
     ReturnMapId: num(info, 'returnMap') ?? 999999999,
@@ -197,6 +210,7 @@ function map(id: number, img: Props): Json {
     Seats: seats,
     SpawnPoints: spawns,
     Npcs: npcs,
+    Areas: areas.length ? areas : undefined,
   });
 }
 

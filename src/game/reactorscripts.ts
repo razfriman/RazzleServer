@@ -121,6 +121,22 @@ const quests: Record<number, Outcome[]> = {
   ],
   9202000: [item(1032033)],
   9202009: [item(1032033)],
+  // Ludibrium party quest: boxes that hold Passes of Dimension.
+  2201001: [item(4001022)],
+  2202003: [item(4001022)],
+  // Henesys party quest: primrose leaves hold the seeds, the shrubs a potion.
+  ...Object.fromEntries(
+    [4001095, 4001096, 4001097, 4001098, 4001099, 4001100].map((seed, i) => [
+      9102002 + i,
+      [item(seed, 3)],
+    ]),
+  ),
+  ...Object.fromEntries(
+    [9102000, 9102001].map((id) => [
+      id,
+      [2010000, 2010001, 2010002, 2010003, 2010004, 2020000, 2020001, 2020002].map((x) => item(x, 2)),
+    ]),
+  ),
 };
 
 export const reactorOutcomes: Record<number, Outcome[]> = { ...deadMine, ...fieldBoxes, ...quests };

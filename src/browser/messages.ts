@@ -557,6 +557,10 @@ export type Event =
   | { type: 'reactors'; list: ReactorView[] }
   /** A client sound effect such as "Game/Jump", from Sound/Game.img. */
   | { type: 'sound'; name: string }
+  /** A countdown for timed maps and party quests; 0 hides it. */
+  | { type: 'clock'; seconds: number }
+  /** A party quest stage was cleared, or a wrong answer given. */
+  | { type: 'stage'; ok: boolean }
   | { type: 'pickup'; id: number; by: number }
   | { type: 'chat'; name: string; text: string; channel?: Exclude<ChatTarget, 'all'> | 'whispered' }
   /** A page of the guild board, or one post with its replies. */
