@@ -1,8 +1,8 @@
 // Load art from the original client through the /wz/ routes. Everything is
 // optional: until an asset arrives, or when no client archive is installed,
 // callers fall back to the built-in pixel sprites.
-import type { Look, MapScene, Sprite } from '../wz/assets.ts';
-export type { Look, MapScene, Sprite };
+import type { Look, MapScene, SkillArt, Sprite } from '../wz/assets.ts';
+export type { Look, MapScene, SkillArt, Sprite };
 type Pen = CanvasRenderingContext2D;
 
 export let available = false;
@@ -97,6 +97,11 @@ export const frames = (src: string) => load<Sprite[]>(`/wz/frames/${path(src)}.j
 export const life = (kind: 'mob' | 'npc', id: number) =>
   load<Record<string, Sprite[]>>(`/wz/${kind}/${id}.json`);
 export const icon = (id: number) => load<Sprite[]>(`/wz/icon/${id}.json`);
+/** A skill's pose, caster effect, projectile and hit, when the client has them. */
+export const skill = (id: number) => load<SkillArt>(`/wz/skill/${id}.json`);
+/** How long an animation lasts, in milliseconds. */
+export const length = (frames: { delay?: number }[]) =>
+  frames.reduce((n, f) => n + Math.max(30, f.delay ?? 100), 0);
 export const look = (key: string) => load<Look>(`/wz/look/${key}.json`);
 
 /** Pick the frame of a looping animation at time t, in milliseconds. */
@@ -201,6 +206,10 @@ export function lookFrame(l: Look, action: string, t: number, loop = true) {
   return frames?.length ? frameAt(frames, t, loop).frame : undefined;
 }
 const warmed = new WeakSet<Look>();
+/** Start loading the images of one of a look's poses. */
+export function warm(l: Look, action: string) {
+  for (const f of l.actions[action] ?? []) for (const p of f.parts) image(p.src);
+}
 /** Draw a composed character, using its standing pose while an action loads.
  * Returns false until a complete frame can be drawn. */
 export function drawLook(
@@ -215,8 +224,20 @@ export function drawLook(
 ) {
   if (!warmed.has(l)) {
     warmed.add(l);
-    for (const frames of Object.values(l.actions))
-      for (const f of frames) for (const p of f.parts) image(p.src);
+    // Preload the everyday poses; a skill's pose loads when it is first used.
+    for (const name of [
+      l.stand,
+      l.walk,
+      l.attack,
+      'jump',
+      'alert',
+      'prone',
+      'ladder',
+      'rope',
+      'sit',
+      'dead',
+    ])
+      warm(l, name);
   }
   for (const [name, time] of [
     [action, t],

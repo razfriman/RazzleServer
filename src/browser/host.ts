@@ -275,6 +275,10 @@ function clientAsset(client: ClientAssets | undefined, url: string, art?: ArtLib
   if ((m = path.match(/^(mob|npc)\/(\d{1,7})\.json$/)))
     return json(client.life(m[1] as 'mob' | 'npc', Number(m[2])));
   if ((m = path.match(/^icon\/(\d{1,8})\.json$/))) return json(client.icon(Number(m[1])));
+  if ((m = path.match(/^skill\/(\d{1,8})\.json$/))) {
+    const skill = client.skillArt(Number(m[1]));
+    return skill && json(skill);
+  }
   if ((m = path.match(/^look\/(\d{1,2})\.(\d{5})\.(\d{5})((?:\.\d{7}){0,16})\.json$/)))
     return json(
       client.look(

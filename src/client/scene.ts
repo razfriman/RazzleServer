@@ -235,7 +235,18 @@ export class Scene {
   marks: Record<string, 'new' | 'busy' | 'ready'> = {};
   private frame?: Frame;
   private positions = new Map<number, Point>();
-  private swings = new Map<number, number>();
+  /** When each player's attack began, and the skill it used. */
+  private swings = new Map<number, { start: number; skill?: number }>();
+  /** Skill animations in flight: on a caster (following them), a projectile, or a hit. */
+  private effects: {
+    frames: art.Sprite[];
+    start: number;
+    at: Point;
+    to?: Point;
+    travel?: number;
+    follow?: number;
+    flip: boolean;
+  }[] = [];
   private mobs = new Map<number, MobState>();
   /** Where each stall's sign was drawn, by its owner, for clicks. */
   private signs = new Map<string, { x: number; y: number; w: number; h: number }>();
@@ -333,6 +344,7 @@ export class Scene {
     this.taken = [];
     this.dying = [];
     this.pops = [];
+    this.effects = [];
     this.opened = performance.now();
     this.backdrop.src = field.id < 100000000 ? '/valley.png' : '/woods.png';
     this.tune = undefined;
@@ -469,11 +481,100 @@ export class Scene {
     c.restore();
   }
   // Play the skill's cast sound, or the swing of the attacker's weapon.
-  strike(id: number, skill?: number) {
-    this.swings.set(id, performance.now());
+  /**
+   * Show an attack: the caster's pose, then for a skill its effect on the caster,
+   * a projectile to each target and a burst on each, with the damage numbers.
+   */
+  strike(
+    id: number,
+    skill: number | undefined,
+    left: boolean,
+    targets: { at: Point; damage: number }[],
+  ) {
+    const now = performance.now();
+    this.swings.set(id, { start: now, skill });
     const p = this.frame?.players.find((x) => x.id === id);
     const weapon = p && art.look(p.look)?.sfx;
     sfx(skill ? `Skill/${skill}/Use` : weapon ? `Weapon/${weapon}/Attack` : undefined);
+    const look = skill ? art.skill(skill) : undefined;
+    const body = p && art.look(p.look);
+    if (body && look?.action) art.warm(body, look.action);
+    // A skill's art loads on its first use; show it as soon as it arrives.
+    if (skill && !look) {
+      void art.ready<art.SkillArt>(`/wz/skill/${skill}.json`).then((loaded) => {
+        if (loaded) this.effectsFor(id, skill, left, targets, loaded, performance.now(), true);
+      });
+    }
+    this.effectsFor(id, skill, left, targets, look, now);
+  }
+  private effectsFor(
+    id: number,
+    skill: number | undefined,
+    left: boolean,
+    targets: { at: Point; damage: number }[],
+    look: art.SkillArt | undefined,
+    now: number,
+    /** The art arrived after the hit: the damage numbers are already up. */
+    late = false,
+  ) {
+    const from = this.positions.get(id);
+    // The art faces left; it is mirrored when the caster faces right.
+    if (look?.effect && from)
+      this.effects.push({ frames: look.effect, start: now, at: from, follow: id, flip: !left });
+    for (const [i, t] of targets.entries()) {
+      const travel = look?.ball && from ? Math.min(600, Math.abs(t.at.x - from.x) * 1.4) : 0;
+      if (look?.ball && from)
+        this.effects.push({
+          frames: look.ball,
+          start: now,
+          at: { x: from.x, y: from.y - 30 },
+          to: { x: t.at.x, y: t.at.y - 30 },
+          travel,
+          flip: !left,
+        });
+      // Bursts land one after another, as several targets light up in turn.
+      const land = now + travel + (look?.ball ? 0 : 150 + i * 60);
+      if (look?.hit) this.effects.push({ frames: look.hit, start: land, at: t.at, flip: !left });
+      if (late) continue;
+      this.pops.push({
+        text: t.damage ? String(t.damage) : 'Miss',
+        color: '#ffce49',
+        at: { ...t.at },
+        start: skill ? land : now,
+      });
+      if (skill && t.damage) setTimeout(() => sfx(`Skill/${skill}/Hit`), Math.max(0, land - now));
+    }
+  }
+  /** Load ahead the pose and art of a skill this player may use. */
+  prepareSkill(skill: number) {
+    const self = this.frame?.players.find((x) => x.id === this.field?.self);
+    const body = self && art.look(self.look);
+    void art.ready<art.SkillArt>(`/wz/skill/${skill}.json`).then((s) => {
+      if (body && s?.action) art.warm(body, s.action);
+    });
+  }
+  /** Draw the skill animations in flight, dropping those that finished. */
+  private drawEffects(c: Pen, now: number) {
+    this.effects = this.effects.filter((e) => now - e.start < (e.travel ?? 0) + art.length(e.frames));
+    for (const e of this.effects) {
+      const t = now - e.start;
+      if (t < 0) continue;
+      if (e.to && e.travel !== undefined) {
+        if (t >= e.travel) continue;
+        const k = t / e.travel;
+        art.animate(
+          c,
+          e.frames,
+          t,
+          e.at.x + (e.to.x - e.at.x) * k,
+          e.at.y + (e.to.y - e.at.y) * k,
+          e.flip,
+        );
+        continue;
+      }
+      const at = (e.follow !== undefined && this.positions.get(e.follow)) || e.at;
+      art.animate(c, e.frames, t, at.x, at.y, e.flip);
+    }
   }
   /** Draw a pet, summon or Mystic Door from the client's own art. */
   private companion(c: Pen, m: Companion, x: number, y: number, now: number) {
@@ -739,15 +840,21 @@ export class Scene {
       const moving = Math.abs(vx) > 0.5;
       const climbing = Math.abs(vy) > 0.5;
       this.positions.set(p.id, { x, y });
-      const swing = (now - (this.swings.get(p.id) ?? -1000)) / 255;
-      const attacking = swing >= 0 && swing < 1;
       const look = art.look(p.look);
+      const cast = this.swings.get(p.id);
+      // A skill plays its own pose through once; a plain swing is quick.
+      const pose = cast?.skill && look ? art.skill(cast.skill)?.action : undefined;
+      const posed = pose && look?.actions[pose] ? pose : undefined;
+      const span = posed ? art.length(look!.actions[posed]!) : 255;
+      const since = now - (cast?.start ?? -1000);
+      const swing = since / span;
+      const attacking = swing >= 0 && swing < 1;
       if (look) {
         const action =
           p.act === 'dead'
             ? 'dead'
             : attacking
-              ? look.attack
+              ? (posed ?? look.attack)
               : p.act === 'ladder' || p.act === 'rope'
                 ? p.act
                 : p.act === 'jump'
@@ -759,7 +866,7 @@ export class Scene {
                       : look.stand;
         // Climbing animates only while moving. Attacks play once from the swing.
         const time = attacking
-          ? (now - this.swings.get(p.id)!) * 1.4
+          ? since * (posed ? 1 : 1.4)
           : (p.act === 'ladder' || p.act === 'rope') && !climbing
             ? 0
             : now + p.id * 53;
@@ -800,9 +907,11 @@ export class Scene {
     for (const v of view.companions)
       if (v.p.kind === 'summon' || v.p.kind === 'stall' || v.p.kind === 'game')
         this.companion(c, v.p, v.x, v.y, now);
+    this.drawEffects(c, now);
     this.pops = this.pops.filter((v) => now - v.start < 900);
     for (const pop of this.pops) {
       const t = (now - pop.start) / 900;
+      if (t < 0) continue;
       c.globalAlpha = Math.min(1, 3 * (1 - t));
       c.font = '1000 25px Nunito';
       c.textAlign = 'center';

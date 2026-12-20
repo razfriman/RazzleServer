@@ -543,7 +543,14 @@ export type Event =
       meso: number;
       items: { id: number; name: string; quantity: number }[];
     }
-  | { type: 'strike'; id: number; at?: Point; damage?: number; skill?: number }
+  | {
+      type: 'strike';
+      id: number;
+      left: boolean;
+      /** Each monster hit, with the damage it took. */
+      targets: { at: Point; damage: number }[];
+      skill?: number;
+    }
   /** Your summon hit a monster at this point. */
   | { type: 'summonHit'; at: Point; damage: number; skill: number }
   /** Every reactor on the map, sent when the map loads and whenever one changes. */

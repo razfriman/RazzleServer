@@ -139,7 +139,7 @@ test(
       send({ type: 'walk', dir });
       send({ type: 'walk', dir: 0 });
       send({ type: 'action', key: 'attack' });
-      damage = (await read('strike')).damage ?? 0;
+      damage = (await read('strike')).targets[0]?.damage ?? 0;
     }
     assert(damage > 0);
     send({ type: 'roster' });

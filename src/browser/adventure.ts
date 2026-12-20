@@ -1,5 +1,5 @@
 import type { Player } from '../game/player.ts';
-import { point } from '../game/data.ts';
+import { point, type Skill } from '../game/data.ts';
 import { specialKind, specials } from '../client/cashitems.ts';
 import { tab } from '../game/character.ts';
 import { experience } from '../game/experience.ts';
@@ -17,7 +17,7 @@ import type { ClientAssets } from '../wz/assets.ts';
 import { Herd, gait } from './mobs.ts';
 import { AdminTools } from './admin.ts';
 import { damageMob } from '../game/combat.ts';
-import type { Field } from '../game/field.ts';
+import type { Field, Mob } from '../game/field.ts';
 import { REACH } from '../game/reactors.ts';
 import { moderate, online } from '../game/moderation.ts';
 import { permits, stallRefusal } from '../game/merchant.ts';
@@ -176,9 +176,26 @@ export class Adventure {
       }
       case Out.RemotePlayerMeleeAttack:
       case Out.RemotePlayerRangedAttack:
-      case Out.RemotePlayerMagicAttack:
-        this.send({ type: 'strike', id: r.i32() });
+      case Out.RemotePlayerMagicAttack: {
+        // Another player's attack: who, which skill, which way and what it hit.
+        const id = r.i32(),
+          packed = r.u8(),
+          level = r.u8(),
+          skill = level ? r.i32() : 0;
+        // The display byte carries the facing; then the animation, a pad and the ammo.
+        const left = (r.u8() & 128) !== 0;
+        r.skip(6);
+        const targets: { at: Point; damage: number }[] = [];
+        for (let i = 0; i < packed >> 4; i++) {
+          const mob = field.mobs.get(r.i32());
+          r.u8();
+          let damage = 0;
+          for (let j = 0; j < (packed & 15); j++) damage += r.i32() & 0x7fffffff;
+          if (mob) targets.push({ at: { ...mob.position }, damage });
+        }
+        this.send({ type: 'strike', id, left, targets, skill: skill || undefined });
         break;
+      }
       case Out.Notice: {
         const kind = r.u8();
         if (kind === 5) this.notice(r.string(4096));
@@ -1158,23 +1175,20 @@ export class Adventure {
         );
       });
     if (ranged && !ammo) return this.notice('You need ammunition for this weapon.');
-    const mob = nearest(
-      field.mobs.values(),
-      body.position,
-      (m) => m.position,
-      magic || ranged ? 660 : 138,
-    );
+    const reach = magic || ranged ? 660 : 138;
+    const mob = nearest(field.mobs.values(), body.position, (m) => m.position, reach);
     if (mob) this.motion.left = mob.position.x < body.position.x;
+    const targets = this.targets(mob, skill, reach);
     const hits = Math.min(15, skill?.HitCount ?? skill?.CostBullet ?? 1);
     const swing = new Writer()
-      .u8(mob ? 16 + hits : 0)
+      .u8(targets.length * 16 + (targets.length ? hits : 0))
       .i32(id)
       .u8(2)
       .u8(this.motion.left ? 129 : 1)
       .u8(0);
     if (ammo) swing.i16(ammo.slot).u8(0);
-    const before = mob?.hp ?? 0;
-    if (mob) {
+    const before = new Map(targets.map((m) => [m, m.hp]));
+    for (const mob of targets) {
       const main = magic
         ? c.int * 1.7
         : weaponBase(
@@ -1197,16 +1211,46 @@ export class Adventure {
       magic ? In.AttackMagic : ranged ? In.AttackRanged : In.AttackMelee,
       swing.point(body.position),
     );
-    if (mob && this.p.admin && this.tools.flags.oneHit && field.mobs.has(mob.oid))
-      damageMob(this.p, mob, mob.hp);
+    if (this.p.admin && this.tools.flags.oneHit)
+      for (const mob of targets) if (field.mobs.has(mob.oid)) damageMob(this.p, mob, mob.hp);
     field.reactors.strike(this.p, this.motion.left, magic || ranged ? REACH.ranged : REACH.melee);
     this.send({
       type: 'strike',
       id: c.id,
-      at: mob?.position,
-      damage: mob ? before - mob.hp : undefined,
+      left: this.motion.left,
+      targets: targets.map((m) => ({ at: { ...m.position }, damage: before.get(m)! - m.hp })),
       skill: id || undefined,
     });
+  }
+  /**
+   * The monsters an attack hits: the nearest, or for a skill that hits several,
+   * every one in its area (the client's lt and rb, mirrored when the caster faces
+   * right), nearest first, up to its count.
+   */
+  private targets(first: Mob | undefined, skill: Skill | undefined, reach: number) {
+    const count = Math.min(15, skill?.MobCount ?? 1);
+    if (!first || count <= 1) return first ? [first] : [];
+    const at = this.p.body.position,
+      left = this.motion.left;
+    const lt = skill?.Lt,
+      rb = skill?.Rb;
+    // Without an area, a skill reaches its usual range ahead of the caster.
+    const [x0, x1, y0, y1] =
+      lt && rb
+        ? [left ? lt.X : -rb.X, left ? rb.X : -lt.X, lt.Y, rb.Y]
+        : [left ? -reach : -30, left ? 30 : reach, -100, 100];
+    return [...this.p.field.mobs.values()]
+      .filter((m) => {
+        const dx = m.position.x - at.x,
+          dy = m.position.y - at.y;
+        return m.hp > 0 && dx >= x0 && dx <= x1 && dy >= y0 && dy <= y1;
+      })
+      .sort(
+        (a, b) =>
+          Math.hypot(a.position.x - at.x, a.position.y - at.y) -
+          Math.hypot(b.position.x - at.x, b.position.y - at.y),
+      )
+      .slice(0, count);
   }
   /** Cash items that take a message, a destination or a choice, through the client's handler. */
   private special(msg: Extract<Command, { type: 'special' }>) {

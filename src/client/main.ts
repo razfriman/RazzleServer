@@ -1686,6 +1686,8 @@ function receive(msg: Message) {
     }
     case 'stats':
       update(msg);
+      // Fetch learned skills' art ahead, so a first cast already shows it.
+      for (const k of msg.skills) if (k.level) scene.prepareSkill(k.id);
       break;
     case 'pickup':
       scene.pickup(msg.id, msg.by);
@@ -1701,8 +1703,7 @@ function receive(msg: Message) {
       scene.pop(String(msg.damage), '#ffce49', msg.at);
       break;
     case 'strike':
-      scene.strike(msg.id, msg.skill);
-      if (msg.at) scene.pop(msg.damage ? String(msg.damage) : 'Miss', '#ffce49', msg.at);
+      scene.strike(msg.id, msg.skill, msg.left, msg.targets);
       break;
     case 'notice':
       log(msg.text);

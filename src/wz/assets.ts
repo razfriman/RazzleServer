@@ -16,6 +16,12 @@ import { png } from './png.ts';
 import { readReactors } from './reactors.ts';
 import type { ReactorSpawn } from '../game/reactors.ts';
 
+export interface SkillArt {
+  action?: string;
+  effect?: Sprite[];
+  ball?: Sprite[];
+  hit?: Sprite[];
+}
 export interface Sprite {
   src: string;
   /** Top-left corner relative to the anchor, i.e. the negated origin. */
@@ -138,6 +144,46 @@ const lookActions = [
   'stabT1',
   'shoot1',
   'shoot2',
+  // Poses that skills name for their caster.
+  'swingO2',
+  'swingO3',
+  'swingT2',
+  'swingT3',
+  'swingP2',
+  'stabO2',
+  'stabT2',
+  'shoot6',
+  'proneStab',
+  'heal',
+  'alert2',
+  'alert3',
+  'alert4',
+  'alert5',
+  'alert6',
+  'magic1',
+  'magic2',
+  'magic3',
+  'magic4',
+  'savage',
+  'paralyze',
+  'avenger',
+  'assaulter',
+  'assassination',
+  'rush',
+  'rush2',
+  'brandish1',
+  'brandish2',
+  'meteor',
+  'blizzard',
+  'genesis',
+  'chainlightning',
+  'blast',
+  'showdown',
+  'smokeshell',
+  'ninjastorm',
+  'sanctuary',
+  'holyshield',
+  'resurrection',
 ];
 function attackFor(weapon: number) {
   const kind = Math.floor(weapon / 10000);
@@ -432,6 +478,29 @@ export class ClientAssets {
         if (frames.length) out[action] = frames;
       }
       return Object.keys(out).length ? out : undefined;
+    });
+  }
+
+  /**
+   * How a skill looks when used: the caster's pose, the effect drawn on the
+   * caster, the projectile it throws and the burst on each monster it hits.
+   */
+  skillArt(id: number): SkillArt | undefined {
+    return this.cached('skill/' + id, () => {
+      const base = `Skill/${pad(Math.floor(id / 10000), 3)}.img/skill/${pad(id, 7)}`;
+      const node = props(this.archive.find(base)?.value);
+      if (!node) return;
+      const some = (path: string) => {
+        const frames = this.frames(base + '/' + path);
+        return frames.length ? frames : undefined;
+      };
+      return {
+        action: str(props(node.get('action')), '0'),
+        effect: some('effect'),
+        ball: some('ball'),
+        // Explosion-style skills burst on each target from "special".
+        hit: some('hit/0') ?? some('special/0') ?? some('hit'),
+      };
     });
   }
 

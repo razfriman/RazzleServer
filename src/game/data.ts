@@ -168,6 +168,9 @@ export interface Skill {
   HitCount?: number;
   CostBullet?: number;
   MobCount?: number;
+  /** The area a skill reaches, relative to a caster facing left. */
+  Lt?: { X: number; Y: number };
+  Rb?: { X: number; Y: number };
 }
 type Creation = Record<
   `${'Male' | 'Female'}${'Faces' | 'Hairs' | 'HairColors' | 'Skins' | 'Tops' | 'Bottoms' | 'Shoes' | 'Weapons'}`,
