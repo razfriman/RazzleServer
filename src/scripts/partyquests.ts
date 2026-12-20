@@ -10,6 +10,10 @@ import {
   lpqPasses,
   lpqStage,
   maze,
+  opqPieces,
+  orbis,
+  revealPiece,
+  todaysRecord,
   type QuestSpec,
 } from '../game/partyquest.ts';
 import { award } from '../game/combat.ts';
@@ -282,6 +286,236 @@ function anderson(p: Player): Script {
   };
 }
 
+// ---- Orbis: the Tower of Goddess ----
+const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const bits = (n: number) => n.toString(2).replace(/0/g, '').length;
+/** How many members stand on each of the map's platforms. */
+function platforms(p: Player, pq: PartyQuest) {
+  const areas = p.field.info.Areas ?? [];
+  const counts = areas.map(() => 0);
+  for (const q of pq.players) {
+    if (q.field !== p.field) continue;
+    const at = q.body.position;
+    const i = areas.findIndex(
+      (a) => at.x >= a.X1 && at.x <= a.X2 && at.y >= a.Y1 - 10 && at.y <= a.Y2 + 10,
+    );
+    if (i >= 0) counts[i]!++;
+  }
+  return counts;
+}
+/** A statue piece Eak assembles from the small pieces a room's monsters carry. */
+function* assemble(p: Player, pq: PartyQuest, stage: 2 | 6, small: number, count: number) {
+  if (pq.cleared.has(stage))
+    return void (yield say('This room is done. Find the other pieces of the statue!'));
+  const have = held(p, small);
+  if (have < count) {
+    yield say(
+      `Bring me ${count} × ${p.data.names.Items[small] ?? 'small pieces'} from this room's monsters. You have ${have}.`,
+    );
+    return;
+  }
+  if (!exchange(p, [[small, have]], [[opqPieces[stage], 1]]))
+    return void (yield say('Make room in your Etc inventory first.'));
+  pq.clear(stage, p.field);
+  yield say(
+    "You got them all! Here is a piece of the statue. Drop it on its base in the tower's centre.",
+  );
+}
+/** Eak at the entrance: twenty Cloud Pieces open the tower. */
+function* entrance(p: Player, pq: PartyQuest) {
+  if (pq.cleared.has(1)) {
+    pq.enter(p, 920010100);
+    return;
+  }
+  const n = held(p, 4001063);
+  if (n < 20) {
+    yield say(
+      `Please save Minerva! Papa Pixie sealed her away. Break the clouds here and bring me 20 Cloud Pieces to open the tower. You have ${n}.`,
+    );
+    return;
+  }
+  exchange(p, [[4001063, n]]);
+  pq.clear(1, p.field);
+  pq.warpAll(920010100);
+}
+/** Eak at the statue: count the pieces, send the party to the garden, then wake Minerva. */
+function* statue(p: Player, pq: PartyQuest): ReturnType<Script> {
+  const field = p.field;
+  if (pq.cleared.has(9)) return void (yield say('Minerva is free! Thank you, all of you.'));
+  if (pq.state.statue !== 1) {
+    const missing = [1, 2, 3, 4, 5, 6].filter(
+      (i) => !(field.reactors.named('scar' + i)?.state ?? 0),
+    ).length;
+    yield say(
+      `Gather the six pieces of Minerva's statue from the rooms around the tower and drop each on its base here. ${missing} still missing.`,
+    );
+    return;
+  }
+  if (!held(p, 4001055)) {
+    if (
+      yield confirm(
+        'The statue is whole! Only the Grass of Life can wake Minerva. Go to the garden now?',
+      )
+    )
+      pq.warpAll(920010800);
+    return;
+  }
+  exchange(p, [[4001055, 1]]);
+  const goddess = field.reactors.named('minerva');
+  if (goddess) field.reactors.force(goddess, goddess.spawn.kind.states.length - 1);
+  pq.clear(9, field);
+  pq.finish();
+  pq.notice('Minerva wakes! The tower is saved. Enjoy a minute in the storage before you go.');
+  pq.warpAll(920011100);
+  pq.setTime(60);
+}
+/** The sealed room: three members on three platforms, the right number on each. */
+function* sealed(p: Player, pq: PartyQuest) {
+  if (pq.cleared.has(5)) return void (yield say('Well done! Go fetch the other pieces.'));
+  if (pq.state.seal0 === undefined) {
+    let left = 3;
+    for (let i = 0; i < 2; i++) {
+      const n = Math.round(pq.channel.random() * left);
+      pq.state['seal' + i] = n;
+      left -= n;
+    }
+    pq.state.seal2 = left;
+  }
+  const counts = platforms(p, pq);
+  if (counts.reduce((a, b) => a + b, 0) !== 3)
+    return void (yield say('Exactly three of you must stand on these platforms.'));
+  const right = counts.filter((n, i) => n === pq.state['seal' + i]).length;
+  if (right === 3) {
+    pq.clear(5, p.field);
+    revealPiece(p.field, 'stone4', opqPieces[5]);
+    yield say('That is the combination! A stone has opened. Take the piece inside.');
+    return;
+  }
+  pq.wrong(p.field);
+  yield say(
+    right
+      ? `${right} of the platforms hold the right number. Try again.`
+      : 'Every platform holds the wrong number.',
+  );
+}
+/** The way up: exactly two of the five levers at the top are pushed. */
+function* levers(p: Player, pq: PartyQuest) {
+  const field = p.field;
+  if (pq.cleared.has(7)) return void (yield say('Nicely done! Go check the rest of the pieces.'));
+  if (pq.state.levers === undefined) {
+    const free = [0, 1, 2, 3, 4];
+    let combo = 0;
+    for (let n = 0; n < 2; n++)
+      combo |= 1 << free.splice(Math.floor(pq.channel.random() * free.length), 1)[0]!;
+    pq.state.levers = combo;
+  }
+  let pushed = 0;
+  for (let i = 1; i <= 5; i++)
+    if ((field.reactors.named(String(i))?.state ?? 0) > 0) pushed |= 1 << (i - 1);
+  if (bits(pushed) !== 2)
+    return void (yield say('Exactly two levers at the top of the tower must be pushed.'));
+  if (pushed === pq.state.levers) {
+    pq.clear(7, field);
+    revealPiece(field, 'stone6', opqPieces[7]);
+    yield say('The right two! A stone has opened. Take the piece inside.');
+    return;
+  }
+  pq.wrong(field);
+  for (let i = 1; i <= 5; i++) {
+    const lever = field.reactors.named(String(i));
+    if (lever) {
+      lever.resetAt = 0;
+      field.reactors.force(lever, 0);
+    }
+  }
+  yield say(
+    bits(pushed & pq.state.levers)
+      ? 'One of those levers was right. They have reset; try again.'
+      : 'Both levers were wrong. They have reset; try again.',
+  );
+}
+function eak(p: Player): Script {
+  return function* () {
+    if (p.c.map === 920011200) {
+      if (yield confirm('Return to Orbis?')) p.warp(200080101);
+      return;
+    }
+    const pq = run(p, orbis);
+    if (!pq) return;
+    if (!leader(p, pq)) return void (yield say('I can only speak with your party leader.'));
+    switch (p.c.map) {
+      case 920010000:
+        return yield* entrance(p, pq);
+      case 920010100:
+        return yield* statue(p, pq);
+      case 920010200:
+        return yield* assemble(p, pq, 2, 4001050, 30);
+      case 920010300:
+        yield say(
+          pq.cleared.has(3)
+            ? 'You found it! Go on to the other rooms.'
+            : 'The Cellions carry something that opens these boxes. One of them hides a piece of the statue.',
+        );
+        return;
+      case 920010400:
+        yield say(
+          pq.cleared.has(4)
+            ? 'What lovely music. Take the piece from the open stone!'
+            : `Break the boxes to find the records, and put today's on the music player: it's ${days[new Date().getDay()]}, so ${p.data.names.Items[todaysRecord()] ?? 'that one'}.`,
+        );
+        return;
+      case 920010500:
+        return yield* sealed(p, pq);
+      case 920010600:
+        return yield* assemble(p, pq, 6, 4001052, 40);
+      case 920010700:
+        return yield* levers(p, pq);
+      case 920010800:
+        yield say(
+          'Plant the seeds the Nependeaths carry in the pots, and Papa Pixie will show himself. Grow the Grass of Life and bring it to the statue.',
+        );
+        return;
+      default:
+        yield say('Hurry! Minerva is waiting.');
+    }
+  };
+}
+const orbisRecruiter = recruiter(
+  orbis,
+  'The goddess Minerva has been sealed away in her own tower by Papa Pixie. Will your party climb the Tower of Goddess and set her free?',
+);
+/** Wonky recruits in Orbis and, at the tower's entrance, takes the Cloud Pieces or lets a member drop out. */
+function wonky(p: Player): Script {
+  const pq = run(p, orbis);
+  if (!pq) return orbisRecruiter(p);
+  return function* () {
+    const pick = yield choose('The tower is sealed by clouds. What will you do?', [
+      'Hand over the Cloud Pieces',
+      'Drop out of the rescue',
+    ]);
+    if (pick === 1) {
+      if (yield confirm('Are you sure you want to drop out? You cannot come back in.')) pq.quit(p);
+      return;
+    }
+    if (!leader(p, pq)) return void (yield say('Please have your party leader speak with me.'));
+    yield* entrance(p, pq);
+  };
+}
+function minerva(p: Player): Script {
+  return function* () {
+    const pq = run(p, orbis);
+    if (
+      !(yield confirm(
+        'Thank you for freeing me. Please accept this gift, and I will send you back to Orbis.',
+      ))
+    )
+      return;
+    if (pq && !pq.prize(p)) return void (yield say('Make some room in your inventory first.'));
+    if (pq) pq.quit(p, 200080101);
+    else p.warp(200080101);
+  };
+}
+
 const npcs = new Map<number, (p: Player) => Script>([
   [1012112, tory],
   [1012113, tommy],
@@ -309,6 +543,9 @@ const npcs = new Map<number, (p: Player) => Script>([
   [2040035, arturo],
   [2040045, bonusExit],
   [2040047, anderson],
+  [2013000, wonky],
+  [2013001, eak],
+  [2013002, minerva],
 ]);
 
 export function partyNpc(p: Player, id: number): Script | undefined {

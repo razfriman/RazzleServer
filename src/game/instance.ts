@@ -45,6 +45,8 @@ export interface Instance {
   portal?(p: Player, portal: Portal): boolean;
   /** One member leaves, by dying, quitting or logging off; the whole run ends when absent. */
   leave?(p: Player): void;
+  /** A player dropped an item in one of the instance's maps; true when the instance took it. */
+  dropped?(p: Player, field: Field, item: number, at: Point): boolean;
   /** A reactor in one of the instance's maps reached its last state. */
   reactor?(p: Player, field: Field, r: Reactor): void;
 }

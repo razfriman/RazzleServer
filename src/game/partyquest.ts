@@ -11,6 +11,7 @@ import { guildRules } from './guilds.ts';
 import type { Instance } from './instance.ts';
 import type { Player } from './player.ts';
 import type { Portal } from './data.ts';
+import type { Point } from '../protocol/packet.ts';
 import type { Reactor } from './reactors.ts';
 
 export interface QuestSpec {
@@ -37,6 +38,10 @@ export interface QuestSpec {
   reactor?(pq: PartyQuest, p: Player, field: Field, r: Reactor): void;
   kill?(pq: PartyQuest, p: Player, mob: number): void;
   tick?(pq: PartyQuest, now: number): void;
+  /** A portal that runs a script rather than naming its destination; true when it moved the player. */
+  scripted?(pq: PartyQuest, p: Player, portal: Portal): boolean;
+  /** An item dropped in a quest map; true when the quest took it. */
+  dropped?(pq: PartyQuest, p: Player, field: Field, item: number, at: Point): boolean;
   /** Whether a portal between two quest maps is still closed. */
   closed?(pq: PartyQuest, from: number, to: number): boolean;
   /** What happens when time runs out; ending the run by default. */
@@ -105,6 +110,10 @@ export class PartyQuest implements Instance {
       this.fields.set(map, f);
     }
     return f;
+  }
+  /** The party's copy of a map, if anyone has been there. */
+  existing(map: number) {
+    return this.fields.get(map);
   }
   get channel() {
     return this.leader.channel;
@@ -204,10 +213,14 @@ export class PartyQuest implements Instance {
   reactor(p: Player, field: Field, r: Reactor) {
     this.spec.reactor?.(this, p, field, r);
   }
+  dropped(p: Player, field: Field, item: number, at: Point) {
+    return this.spec.dropped?.(this, p, field, item, at) ?? false;
+  }
   /** Take a portal inside the quest; true when the quest handled it. */
   portal(p: Player, portal: Portal) {
     const to = portal.DestinationMapId ?? 999999999;
-    if (to === 999999999) return false;
+    if (to === 999999999)
+      return portal.Script ? (this.spec.scripted?.(this, p, portal) ?? false) : false;
     if (!this.spec.maps.includes(to)) {
       this.quit(p, to);
       return true;
@@ -501,6 +514,295 @@ export const ludibrium: QuestSpec = {
   },
 };
 
-export const partyQuests = { henesys, maze, ludibrium };
+// ---- Orbis: the Tower of Goddess ----
+/** Rooms off the tower's centre, by the script of the portal that leads in, with the portal to arrive at. */
+const opqRooms: Record<string, [number, number]> = {
+  party3_room1: [920010200, 13],
+  party3_room2: [920010300, 1],
+  party3_room3: [920010400, 8],
+  party3_room4: [920010500, 3],
+  party3_room5: [920010600, 17],
+  party3_room6: [920010700, 23],
+  party3_room8: [920011000, 0],
+};
+/** The portal back into the tower's centre from each room. */
+const opqReturn: Record<number, number> = {
+  920010200: 4,
+  920010300: 12,
+  920010400: 5,
+  920010500: 13,
+  920010600: 15,
+  920010700: 14,
+  920011000: 16,
+};
+/** Statue pieces, by stage: the centre's statue takes each one on its own base. */
+export const opqPieces = {
+  2: 4001044,
+  3: 4001045,
+  4: 4001046,
+  5: 4001047,
+  6: 4001048,
+  7: 4001049,
+} as const;
+/** The music player wants the LP for today: Sunday's first, Saturday's last. */
+export const todaysRecord = (now = new Date()) => 4001056 + now.getDay();
+const lps = [4001056, 4001057, 4001058, 4001059, 4001060, 4001061, 4001062];
+/** Drop a statue piece beside a stone, and show the stone opened. */
+export function revealPiece(field: Field, stone: string, piece: number) {
+  const r = field.reactors.named(stone);
+  if (r) field.reactors.force(r, r.spawn.kind.states.length - 1);
+  field.drop(0, 0, { x: r?.spawn.x ?? 0, y: (r?.spawn.y ?? 0) - 20 }, piece, 1);
+}
+export const orbis: QuestSpec = {
+  key: 'orbis',
+  title: 'the Orbis party quest',
+  recruit: 200080101,
+  levels: [51, 70],
+  size: [5, 6],
+  maps: [
+    920010000, 920010100, 920010200, 920010300, 920010400, 920010500, 920010600, 920010601, 920010602,
+    920010603, 920010604, 920010700, 920010800, 920010900, 920011000, 920011100, 920011300,
+  ],
+  entry: () => 920010000,
+  exit: 920011200,
+  minutes: 45,
+  exclusive: [
+    4001044, 4001045, 4001046, 4001047, 4001048, 4001049, 4001050, 4001051, 4001052, 4001053, 4001054,
+    4001055, 4001056, 4001057, 4001058, 4001059, 4001060, 4001061, 4001062, 4001063, 4001074,
+  ],
+  prizes: [
+    [2040602, 1],
+    [2040802, 1],
+    [2040002, 1],
+    [2040402, 1],
+    [2040505, 1],
+    [2040502, 1],
+    [2040601, 1],
+    [2044501, 1],
+    [2044701, 1],
+    [2044601, 1],
+    [2043301, 1],
+    [2040301, 1],
+    [2040801, 1],
+    [2040001, 1],
+    [2040504, 1],
+    [2040501, 1],
+    [2043101, 1],
+    [2044201, 1],
+    [2044401, 1],
+    [2040701, 1],
+    [2044301, 1],
+    [2043801, 1],
+    [2040401, 1],
+    [2043701, 1],
+    [2000003, 100],
+    [2000002, 100],
+    [2000004, 20],
+    [2000006, 80],
+    [2000005, 5],
+    [2022000, 30],
+    [2001001, 20],
+    [2001002, 20],
+    [2022003, 30],
+    [2210000, 5],
+    [2210001, 5],
+    [2210002, 5],
+    [2070006, 1],
+    [2070005, 1],
+    [2070004, 1],
+    [2061003, 2000],
+    [2060003, 2000],
+    [2060004, 2000],
+    [2061004, 2000],
+    [2100000, 1],
+    [2100001, 1],
+    [2100002, 1],
+    [2100003, 1],
+    [2100004, 1],
+    [2100005, 1],
+    ...[1102015, 1102016, 1102017, 1102018, 1102019, 1102020, 1102021, 1102022, 1102023, 1102024].map(
+      (id) => [id, 1] as [number, number],
+    ),
+    ...[1102084, 1102085, 1102086, 1032019, 1032020, 1032021, 1032014].map(
+      (id) => [id, 1] as [number, number],
+    ),
+    [4010000, 15],
+    [4010001, 15],
+    [4010002, 15],
+    [4010003, 15],
+    [4010004, 15],
+    [4010005, 15],
+    [4010006, 10],
+    [4020000, 15],
+    [4020001, 15],
+    [4020002, 15],
+    [4020003, 15],
+    [4020004, 15],
+    [4020005, 15],
+    [4020006, 15],
+    [4020007, 6],
+    [4020008, 6],
+  ],
+  stageExp: [3500, 3500, 3500, 3500, 3500, 3500, 3500, 5000, 6000],
+  closed(pq, _from, to) {
+    // The garden opens once the statue is whole; the jail and bonus once Minerva is free.
+    if (to === 920010800) return pq.state.statue !== 1;
+    if (to === 920010900 || to === 920011000) return !pq.cleared.has(9);
+    if (to === 920010100) return !pq.cleared.has(1);
+    return false;
+  },
+  scripted(pq, p, portal) {
+    const name = portal.Script ?? '';
+    const room = opqRooms[name];
+    if (room) {
+      if (!pq.cleared.has(1)) return (p.notice('Clear the entrance first.'), false);
+      if (name === 'party3_room8' && !pq.cleared.has(9))
+        return (p.notice('The storage stays sealed while the Pixies hold the tower.'), false);
+      return pq.enter(p, room[0], room[1]);
+    }
+    if (name === 'party3_roomout') return pq.enter(p, 920010100, opqReturn[p.c.map] ?? 0);
+    if (name === 'party3_gardenin') {
+      if (pq.leader !== p || !held(p, 4001055)) {
+        p.notice('Bring the leader here with the Grass of Life.');
+        return false;
+      }
+      pq.warpAll(920010100);
+      return true;
+    }
+    // The lounge's climb: one of three portals on each of two rows is right.
+    if (name === 'party3_r4pt') {
+      pq.state.r4a ??= 1 + Math.floor(pq.channel.random() * 3);
+      pq.state.r4b ??= 1 + Math.floor(pq.channel.random() * 3);
+      const col = Number(portal.Label.slice(5, 6)),
+        second = (portal.Id ?? 0) >= 14;
+      const right = col === (second ? pq.state.r4b : pq.state.r4a);
+      return pq.enter(p, p.c.map, right ? (second ? 1 : (portal.Id ?? 0) + 3) : 2);
+    }
+    // The way up: sixteen rows of four portals, one right in each; a wrong one drops you to the last landing.
+    if (name === 'party3_r6pt') {
+      const id = Number(portal.Label.slice(2, 5)),
+        row = Math.floor(id / 10),
+        col = id % 10;
+      const key = 'r6_' + row;
+      pq.state[key] ??= 1 + Math.floor(pq.channel.random() * 4);
+      if (col === pq.state[key]) return pq.enter(p, p.c.map, row % 4 ? (portal.Id ?? 0) + 4 : row / 4);
+      const landing = Math.floor((row - 1) / 4);
+      return pq.enter(p, p.c.map, landing >= 1 ? landing : 5);
+    }
+    return false;
+  },
+  dropped(pq, _p, field, item, at) {
+    // The lobby's music player takes an LP; only today's opens the stone.
+    if (field.id !== 920010400 || !lps.includes(item)) return false;
+    const player = field.reactors.named('music');
+    if (!player || Math.abs(at.x - player.spawn.x) > 120 || Math.abs(at.y - player.spawn.y) > 150)
+      return false;
+    if (pq.cleared.has(4)) return true;
+    if (item !== todaysRecord()) {
+      pq.wrong(field);
+      for (const q of field.players.values()) q.notice("That record doesn't suit the day.");
+      return true;
+    }
+    field.reactors.force(player, player.spawn.kind.states.length - 1);
+    pq.clear(4, field);
+    revealPiece(field, 'stone3', opqPieces[4]);
+    for (const q of field.players.values()) q.notice('The music plays, and a stone opens nearby.');
+    return true;
+  },
+  reactor(pq, _p, field, r) {
+    const id = Number(/(\d+)\.img$/.exec(r.spawn.kind.path)?.[1]);
+    const { x, y } = r.spawn;
+    const now = pq.channel.now();
+    switch (field.id) {
+      case 920010000: // The entrance's clouds hold Cloud Pieces.
+        if (id === 2002001) {
+          field.drop(0, 0, { x, y }, 4001063, 1);
+          r.resetAt = now + 10000;
+        }
+        return;
+      case 920010100: {
+        // The statue: six bases, each taking its own piece.
+        if (!/^scar\d$/.test(r.spawn.name ?? '')) return;
+        const done = [1, 2, 3, 4, 5, 6].every(
+          (i) => (field.reactors.named('scar' + i)?.state ?? 0) >= 1,
+        );
+        if (done && pq.state.statue !== 1) {
+          pq.state.statue = 1;
+          pq.notice('The statue of Minerva is whole again! Talk to Eak to reach the garden.');
+        }
+        return;
+      }
+      case 920010300: {
+        // The storage's boxes take what the Cellions carry; one in a run hides the second piece.
+        if (id < 2001002 || id > 2001015 || pq.cleared.has(3)) return;
+        pq.state.boxLimit ??= Math.max(4, Math.floor(pq.channel.random() * 14));
+        pq.state.boxes = (pq.state.boxes ?? 0) + 1;
+        if (pq.state.boxes > pq.state.boxLimit) {
+          field.drop(0, 0, { x, y: y - 20 }, opqPieces[3], 1);
+          pq.clear(3, field);
+        } else pq.place(field, 9300040, x, y - 10);
+        return;
+      }
+      case 920010400: // The lobby's boxes hold the LPs.
+        if (r.spawn.name === 'lp')
+          field.drop(0, 0, { x, y }, lps[Math.floor(pq.channel.random() * 7)]!, 1);
+        return;
+      case 920010800: {
+        // The garden: seeds in pots grow Nependeaths; the Royal one's item calls Papa Pixie,
+        // whose seed in the last pot grows the Grass of Life.
+        if (id === 2001000 || id === 2001001) {
+          const grown = (pq.state.grown = (pq.state.grown ?? 0) + 1);
+          pq.place(field, grown <= 7 && pq.channel.random() < 0.6 ? 9300048 : 9300049, x, y - 10);
+          pq.state['pot' + r.oid] = now + 3000;
+        } else if (id === 2001016) {
+          if (pq.state.pixie) return void (pq.state['pot' + r.oid] = now + 3000);
+          pq.state.pixie = 1;
+          for (const m of [...field.mobs.values()]) field.kill(m);
+          pq.place(field, 9300039, x, y - 10);
+          for (const q of field.players.values())
+            q.notice('The air grows heavy around the tower, and Papa Pixie appears!');
+        } else if (id === 2002003) {
+          field.drop(0, 0, { x, y: y - 20 }, 4001055, 1);
+          pq.clear(8, field);
+        }
+        return;
+      }
+      case 920011100: // The bonus room's boxes.
+        if (pq.channel.random() < 0.5)
+          field.drop(0, 0, { x, y }, 0, 100 + Math.floor(pq.channel.random() * 300));
+        else
+          field.drop(
+            0,
+            0,
+            { x, y },
+            [2000004, 2000005, 2001001, 2001002, 2022003][Math.floor(pq.channel.random() * 5)]!,
+            1,
+          );
+        return;
+    }
+  },
+  tick(pq, now) {
+    // The garden's pots take another seed a moment after one grows.
+    const garden = pq.existing(920010800);
+    if (!garden) return;
+    for (const r of garden.reactors.list.values()) {
+      const due = pq.state['pot' + r.oid];
+      if (due && now >= due) {
+        delete pq.state['pot' + r.oid];
+        r.resetAt = 0;
+        garden.reactors.force(r, 0);
+      }
+    }
+  },
+  timeout(pq) {
+    if (pq.finished && !pq.state.rewarded) {
+      pq.state.rewarded = 1;
+      pq.warpAll(920011300);
+      pq.setTime(120);
+    } else pq.end();
+  },
+};
+
+export const partyQuests = { henesys, maze, ludibrium, orbis };
 /** Which stage of the Ludibrium party quest a map belongs to. */
 export { lpqStage, held };

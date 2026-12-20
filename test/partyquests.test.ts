@@ -252,3 +252,145 @@ test('party quest start rules: party size, levels and one run per channel', asyn
   assert(!more[0]!.instance && more[0]!.c.map === 922010000);
   assert(![a, ...more].some((p) => p.instance));
 });
+
+/** A reactor for tests, as the client would place it. */
+function reactor(
+  id: number,
+  name: string,
+  x: number,
+  y: number,
+  take?: number,
+  states = 2,
+): ReactorSpawn {
+  return {
+    kind: {
+      path: `Reactor/${id}.img`,
+      states: Array.from({ length: states }, (_, i) =>
+        i === 0
+          ? take
+            ? {
+                end: false,
+                hitFrames: true,
+                item: { id: take, count: 1, lt: { x: -30, y: -40 }, rb: { x: 30, y: 20 }, next: 1 },
+              }
+            : { end: false, hitFrames: true, hit: 1 }
+          : { end: false, hitFrames: false },
+      ),
+      actions: [],
+    },
+    x,
+    y,
+    flip: false,
+    layer: 0,
+    name,
+  };
+}
+
+test('Orbis party quest: clouds, six statue pieces, the garden and Minerva', async (t) => {
+  const { players, channel, advance } = await team(t, 5, 55, 200080101);
+  const [a] = players as [Player];
+  const scars: Record<number, number> = {
+    1: 4001046,
+    2: 4001049,
+    3: 4001047,
+    4: 4001044,
+    5: 4001048,
+    6: 4001045,
+  };
+  channel.reactors = (map) =>
+    map === 920010100
+      ? [
+          ...Object.entries(scars).map(([i, piece]) =>
+            reactor(2008000, 'scar' + i, Number(i) * 60, 0, piece),
+          ),
+          reactor(2006001, 'minerva', 0, -50, undefined, 8),
+        ]
+      : map === 920010700
+        ? [
+            ...[1, 2, 3, 4, 5].map((i) => reactor(2008007, String(i), i * 80, -4980)),
+            reactor(2002011, 'stone6', -43, -1710, undefined, 6),
+          ]
+        : map === 920010500
+          ? [reactor(2002011, 'stone4', -39, -1922, undefined, 6)]
+          : map === 920010800
+            ? [reactor(2001016, '', 199, 29, 4001074), reactor(2002003, 'pot', -755, 19, 4001054, 6)]
+            : [];
+  talk(a, 2013000);
+  pick(a, 0);
+  assert(players.every((p) => p.c.map === 920010000));
+  const pq = a.instance as PartyQuest;
+  // The entrance: twenty Cloud Pieces.
+  assert(a.give(4001063, 20));
+  talk(a, 2013000);
+  pick(a, 0);
+  assert(pq.cleared.has(1) && players.every((p) => p.c.map === 920010100));
+  // The walkway: thirty small pieces make the first statue piece.
+  pq.enter(a, 920010200);
+  assert(a.give(4001050, 30));
+  talk(a, 2013001);
+  assert(pq.cleared.has(2) && held(a, 4001044) === 1);
+  // The sealed room: three members on the platforms, in the right numbers.
+  for (const p of players) pq.enter(p, 920010500);
+  talk(a, 2013001);
+  const areas = a.field.info.Areas!;
+  const want = [pq.state.seal0!, pq.state.seal1!, pq.state.seal2!];
+  let next = 0;
+  want.forEach((n, i) => {
+    for (let k = 0; k < n; k++) {
+      const box = areas[i]!;
+      players[1 + next++]!.body.position = { x: (box.X1 + box.X2) / 2, y: (box.Y1 + box.Y2) / 2 };
+    }
+  });
+  const eak = [...a.field.npcs.values()].find((n) => n.MapleId === 2013001)!;
+  a.body.position = point(eak.Position);
+  select(a, 2013001);
+  assert(pq.cleared.has(5));
+  assert([...a.field.drops.values()].some((d) => d.item === 4001047));
+  // The way up: the right two levers, after one wrong guess resets them.
+  for (const p of players) pq.enter(p, 920010700);
+  const field = a.field;
+  talk(a, 2013001);
+  const wrong = [0, 1, 2, 3, 4].filter((i) => !(pq.state.levers! & (1 << i)));
+  for (const i of wrong.slice(0, 2)) field.reactors.force(field.reactors.named(String(i + 1))!, 1);
+  talk(a, 2013001);
+  assert(!pq.cleared.has(7));
+  assert([1, 2, 3, 4, 5].every((i) => field.reactors.named(String(i))!.state === 0));
+  for (let i = 0; i < 5; i++)
+    if (pq.state.levers! & (1 << i)) field.reactors.force(field.reactors.named(String(i + 1))!, 1);
+  talk(a, 2013001);
+  assert(pq.cleared.has(7));
+  // The statue takes its six pieces.
+  for (const p of players) pq.enter(p, 920010100);
+  const centre = a.field;
+  for (const [i, piece] of Object.entries(scars)) {
+    const base = centre.reactors.named('scar' + i)!;
+    assert(a.give(piece, 1));
+    assert(centre.reactors.dropped(a, piece, 1, { x: base.spawn.x, y: base.spawn.y }));
+  }
+  assert.equal(pq.state.statue, 1);
+  talk(a, 2013001);
+  yes(a);
+  assert(players.every((p) => p.c.map === 920010800));
+  // The garden: the Royal Nependeath's item calls Papa Pixie; his seed grows the Grass of Life.
+  const garden = a.field;
+  const [call, pot] = [...garden.reactors.list.values()];
+  assert(garden.reactors.dropped(a, 4001074, 1, { x: call!.spawn.x, y: call!.spawn.y }));
+  assert([...garden.mobs.values()].some((m) => m.spawn.MapleId === 9300039));
+  assert(garden.reactors.dropped(a, 4001054, 1, { x: pot!.spawn.x, y: pot!.spawn.y }));
+  assert(pq.cleared.has(8) && [...garden.drops.values()].some((d) => d.item === 4001055));
+  // The leader carries the Grass to the statue and Minerva wakes.
+  assert(a.give(4001055, 1));
+  portal(a, 'in00');
+  assert(players.every((p) => p.c.map === 920010100));
+  talk(a, 2013001);
+  assert(pq.finished && players.every((p) => p.c.map === 920011100));
+  advance(61000);
+  assert(players.every((p) => p.c.map === 920011300));
+  for (const p of players) {
+    talk(p, 2013002);
+    yes(p);
+  }
+  assert(players.every((p) => p.c.map === 200080101 && !p.instance && p.c.flags.pq_orbis === 1));
+  assert.equal(held(a, 4001063) + held(a, 4001044), 0);
+  assert.equal(channel.instances.size, 0);
+});

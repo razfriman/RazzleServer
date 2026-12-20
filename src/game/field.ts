@@ -280,7 +280,12 @@ export class Field {
     this.broadcast(dropPacket(d));
     // An item a player drops onto an altar is taken by it.
     const dropper = this.players.get(source);
-    if (dropper && item && this.reactors.dropped(dropper, item, amount, d.position))
+    if (
+      dropper &&
+      item &&
+      (this.quest?.dropped?.(dropper, this, item, d.position) ||
+        this.reactors.dropped(dropper, item, amount, d.position))
+    )
       this.removeDrop(d.oid);
     return true;
   }
