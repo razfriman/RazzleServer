@@ -39,4 +39,4 @@ Use a disposable database. Avoid capturing credentials.
 - [ ] Accept and complete a quest. Check progress after signing back in and try a turn-in with a full inventory.
 - [ ] As an administrator, spawn monsters, give items, warp and change a rate; check other players see the rate notice.
 
-Free Market stalls and the messenger work in the browser. The minigames (Omok and Match Cards) are not built yet.
+Free Market stalls, the messenger and the Omok and Match Cards minigames work in the browser.

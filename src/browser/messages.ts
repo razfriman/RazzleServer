@@ -216,6 +216,32 @@ export const command = z.discriminatedUnion('type', [
     quantity: z.int().min(1).max(32767).optional(),
     amount: z.int().min(1).max(2147483647).optional(),
   }),
+  // Omok and Match Cards rooms.
+  z.object({
+    type: z.literal('game'),
+    op: z.enum([
+      'open',
+      'visit',
+      'ready',
+      'unready',
+      'start',
+      'move',
+      'giveup',
+      'tie',
+      'tieyes',
+      'tieno',
+      'kick',
+      'leave',
+      'say',
+      'cards',
+    ]),
+    // The game set to open a room with, or the owner's id to visit.
+    id: id.optional(),
+    // The board cell or card.
+    index: z.int().min(0).max(300).optional(),
+    count: z.int().min(12).max(30).optional(),
+    text: z.string().min(1).max(100).optional(),
+  }),
   // The messenger: a chat room of up to three players, across channels.
   z.object({
     type: z.literal('messenger'),
@@ -334,12 +360,12 @@ export interface Frame {
 }
 export interface Companion extends Point {
   id: number;
-  kind: 'pet' | 'summon' | 'door' | 'stall';
-  /** The pet's item, the summoning skill, 2311002 for a door, or a stall's permit. */
+  kind: 'pet' | 'summon' | 'door' | 'stall' | 'game';
+  /** The pet's item, the summoning skill, 2311002 for a door, a stall's permit or a game room's set. */
   template: number;
   /** A pet's name, or a stall's title. */
   name: string;
-  /** The animation: a pet's or summon's action, a door's "town" or "field", or a stall's number of customers. */
+  /** The animation: a pet's or summon's action, a door's "town" or "field", a stall's number of customers, or a game room's players (2 while playing: "play"). */
   act: string;
   left: boolean;
 }
@@ -360,7 +386,7 @@ export interface FrameWire {
   /** Pets, summons and doors: id, x, y, act code, facing left (1) or right (0). Absent when none. */
   c?: [number, number, number, number, 0 | 1][];
   /** New ones: kind (0 pet, 1 summon, 2 door, 3 stall), item, skill or permit id, and a pet's name or stall's title. */
-  ci?: Record<number, [0 | 1 | 2 | 3, number, string]>;
+  ci?: Record<number, [0 | 1 | 2 | 3 | 4, number, string]>;
   /** New or changed players: name, style, look. */
   /** Name, hair style, look key and, for a guild member, [guild name, emblem shape, back, mark, colour]. */
   pi?: Record<number, [string, number, string, GuildTag?]>;
@@ -551,12 +577,43 @@ export interface Community {
   };
   /** The stall you run or are visiting. */
   stall?: StallView;
+  /** The Omok or Match Cards room you sit in. */
+  game?: GameView;
   /** Your messenger room. */
   messenger?: {
     members: { id: number; name: string; channel: number; me: boolean }[];
     lines: string[];
   };
   messengerInvite?: { from: string };
+}
+export interface GameSide {
+  name: string;
+  ready: boolean;
+  wins: number;
+  ties: number;
+  losses: number;
+}
+export interface GameView {
+  kind: 'omok' | 'cards';
+  title: string;
+  /** The game set the room was opened with. */
+  set: number;
+  /** You opened this room. */
+  mine: boolean;
+  owner: GameSide;
+  visitor?: GameSide;
+  playing: boolean;
+  yourTurn: boolean;
+  /** Your seat: 0 for the owner, 1 for the visitor. */
+  seat: 0 | 1;
+  /** The board: 0 empty, else 1 + the seat of the piece; and each seat's piece item. */
+  omok?: { board: number[]; pieces: [number, number]; last?: number };
+  /** The cards: each face, or -1 face down; who matched each (-1 for no one); pairs per seat. */
+  cards?: { count: number; faces: number[]; matched: number[]; scores: [number, number] };
+  tieOffer?: 'mine' | 'theirs';
+  /** How the last game ended for you. */
+  result?: 'won' | 'lost' | 'tie';
+  chat: string[];
 }
 export interface StallView {
   owner: string;

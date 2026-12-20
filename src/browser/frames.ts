@@ -137,6 +137,18 @@ export function fieldFrame(field: Field, data: Data, stamp: number): FieldFrame 
       info: JSON.stringify([3, stall.permit, stall.description]),
     });
   }
+  for (const [owner, game] of field.games) {
+    const { x, y } = game.owner.body.position;
+    // Rooms take negative ids, so a stall closed and a room opened by the same owner never share one.
+    const act = game.playing ? 3 : game.visitor ? 2 : 1;
+    companions.push({
+      id: -(owner + 1),
+      x,
+      y,
+      row: `[${-(owner + 1)},${x},${y},${act},0]`,
+      info: JSON.stringify([4, game.set, game.title]),
+    });
+  }
   const built = { stamp, players, mobs, drops, companions };
   cache.set(field, built);
   return built;

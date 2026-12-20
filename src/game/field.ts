@@ -8,6 +8,7 @@ import { Out } from '../protocol/opcodes.ts';
 import { permanent, remote, type Body } from '../protocol/character.ts';
 import { point, type Data, type Spawn, type MapInfo, type MobInfo } from './data.ts';
 import type { Merchant } from './merchant.ts';
+import type { MiniGame } from './minigame.ts';
 import type { Player } from './player.ts';
 import type { World } from '../config.ts';
 import type { LootTable } from './loot.ts';
@@ -146,6 +147,8 @@ export class Field {
   /** Where each open Mystic Door stands, by its caster, and whether this is the town end. */
   readonly doorSpots = new Map<number, { x: number; y: number; town: boolean }>();
   readonly stalls = new Map<number, Merchant>();
+  /** Omok and Match Cards rooms, by their owner. */
+  readonly games = new Map<number, MiniGame>();
   readonly mobs = new Map<number, Mob>();
   readonly npcs = new Map<number, Spawn>();
   readonly drops = new Map<number, Drop>();

@@ -25,6 +25,7 @@ import { near, type Channel, type Field } from './field.ts';
 import { grant } from './inventory.ts';
 import { openShop, openVault } from './economy.ts';
 import type { Merchant } from './merchant.ts';
+import type { MiniGame } from './minigame.ts';
 import type { Trade } from './trade.ts';
 
 import { canLearn, advance } from './jobs.ts';
@@ -81,9 +82,11 @@ export class Player {
   dirty = false;
   vaultDirty = false;
   merchant?: Merchant;
+  /** The Omok or Match Cards room you sit in. */
+  game?: MiniGame;
   trade?: Trade;
   get busy() {
-    return !!(this.merchant || this.trade || this.dialogue || this.shop || this.storageFee);
+    return !!(this.merchant || this.game || this.trade || this.dialogue || this.shop || this.storageFee);
   }
   commitTrade(a: Character, b: Character) {
     this.store.saveTrade(a, b);
@@ -279,6 +282,7 @@ export class Player {
   }
   closeInteraction() {
     this.merchant?.leave(this);
+    this.game?.leave(this);
     this.trade?.close();
     this.shop = undefined;
     this.dialogue = undefined;

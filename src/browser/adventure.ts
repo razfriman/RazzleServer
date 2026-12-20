@@ -19,6 +19,7 @@ import type { Field } from '../game/field.ts';
 import { REACH } from '../game/reactors.ts';
 import { moderate, online } from '../game/moderation.ts';
 import { permits, stallRefusal } from '../game/merchant.ts';
+import { gameSets, MiniGame, roomRefusal } from '../game/minigame.ts';
 import { cashView, shopCommand } from '../game/shop.ts';
 import { expandCost, guildRules } from '../game/guilds.ts';
 /** Megaphones take a line of text; the last one reaches every channel. */
@@ -424,7 +425,7 @@ export class Adventure {
         ...(slots !== undefined && { slots }),
         ...(successes && { successes }),
         name: data.names.Items[id] ?? 'Item ' + id,
-        usable: tab(id) <= 2 || !!pet || permits.includes(id),
+        usable: tab(id) <= 2 || !!pet || permits.includes(id) || gameSets.includes(id),
         ...(slot > 0 && data.items.get(id)?.SalePrice ? { price: data.items.get(id)!.SalePrice } : {}),
       })),
     });
@@ -463,6 +464,7 @@ export class Adventure {
     const invite = social.invitation(p);
     const trade = p.trade?.view(p);
     const stall = p.merchant?.view(p);
+    const game = p.game?.view(p);
     const messenger = social.messengerView(p);
     const messengerInvite = social.messengerInvite(p);
     const named = (o: NonNullable<typeof trade>['mine']) => ({
@@ -508,6 +510,7 @@ export class Adventure {
         .slice(0, 20)
         .map(member),
       ...(stall && { stall }),
+      ...(game && { game }),
       ...(messenger && { messenger }),
       ...(messengerInvite && { messengerInvite: { from: messengerInvite.from } }),
       ...(trade && {
@@ -774,6 +777,56 @@ export class Adventure {
     if (op.id !== undefined)
       this.packet(In.Buddy, new Writer().u8(op.op === 'accept' ? 2 : 3).i32(op.id));
     // The other side's list refreshes on its next read.
+  }
+  private minigame(op: Extract<Command, { type: 'game' }>) {
+    const { p } = this;
+    const g = p.game;
+    switch (op.op) {
+      case 'open': {
+        if (g || op.id === undefined) return;
+        const refusal =
+          roomRefusal(p, op.id) ?? (op.text?.trim() ? undefined : 'Give your room a title.');
+        if (refusal) return this.notice(refusal);
+        this.motion.dir = 0;
+        const room = new MiniGame(p, op.id, op.text!.trim());
+        if (op.count) room.setCount(p, op.count);
+        return;
+      }
+      case 'visit': {
+        const room = op.id !== undefined ? p.field.games.get(op.id) : undefined;
+        if (!room) return this.notice('That game room has closed.');
+        if (g === room) return;
+        const refusal = room.join(p);
+        if (refusal) return this.notice(refusal);
+        this.motion.dir = 0;
+        return;
+      }
+      case 'ready':
+      case 'unready':
+        return g?.setReady(p, op.op === 'ready');
+      case 'cards':
+        if (op.count) g?.setCount(p, op.count);
+        return;
+      case 'start':
+        return g?.start(p);
+      case 'move':
+        if (op.index !== undefined) g?.move(p, op.index);
+        return;
+      case 'giveup':
+        return g?.giveUp(p);
+      case 'tie':
+        return g?.tie(p);
+      case 'tieyes':
+      case 'tieno':
+        return g?.tie(p, op.op === 'tieyes');
+      case 'kick':
+        return g?.kick(p);
+      case 'leave':
+        return g?.leave(p);
+      case 'say':
+        if (op.text) g?.say(p, op.text);
+        return;
+    }
   }
   private messenger(op: Extract<Command, { type: 'messenger' }>) {
     const { p } = this;
@@ -1155,7 +1208,7 @@ export class Adventure {
       { c, body } = p;
     switch (msg.type) {
       case 'walk':
-        this.motion.dir = p.merchant?.owner === p ? 0 : msg.dir;
+        this.motion.dir = p.merchant?.owner === p || p.game ? 0 : msg.dir;
         return;
       case 'climb':
         this.motion.vdir = msg.dir;
@@ -1280,6 +1333,9 @@ export class Adventure {
       case 'messenger':
         this.communityDirty = true;
         return this.messenger(msg);
+      case 'game':
+        this.communityDirty = true;
+        return this.minigame(msg);
       case 'stall':
         this.communityDirty = true;
         this.stall(msg);
@@ -1350,7 +1406,7 @@ export class Adventure {
         break;
       case 'jump':
       case 'drop': {
-        if (p.merchant?.owner === p) break;
+        if (p.merchant?.owner === p || p.game) break;
         const before = this.motion.vy;
         this.motion.jump(msg.key === 'drop');
         if (this.motion.vy < before) this.send({ type: 'sound', name: 'Game/Jump' });

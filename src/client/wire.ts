@@ -8,7 +8,7 @@ export const playerActs = ['stand', 'jump', 'ladder', 'rope', 'prone', 'dead'] a
 export const mobActs = ['stand', 'move', 'jump', 'hit'] as const;
 export const petActs = ['stand0', 'move', 'jump', 'hang', 'rest0'] as const;
 export const summonActs = ['stand', 'fly', 'attack1', 'summoned'] as const;
-const companionKinds = ['pet', 'summon', 'door', 'stall'] as const;
+const companionKinds = ['pet', 'summon', 'door', 'stall', 'game'] as const;
 
 type PlayerInfo = NonNullable<FrameWire['pi']>[number];
 type MobInfo = NonNullable<FrameWire['mi']>[number];
@@ -98,7 +98,7 @@ export class Expander {
             ? (petActs[act] ?? 'stand0')
             : kind === 1
               ? (summonActs[act] ?? 'stand')
-              : kind === 3
+              : kind === 3 || kind === 4
                 ? String(act)
                 : act
                   ? 'town'

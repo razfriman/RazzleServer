@@ -206,13 +206,23 @@ export function loadData(folder: string) {
   }>('Strings');
   for (const id of [5000000, 5000001, 5000002])
     if (names.Items[id] && !items.has(id)) items.set(id, { MapleId: id, IsCash: true, MaxPerStack: 1 });
+  const npcs = table<NpcInfo>('Npcs');
+  // Luna's general store in Henesys also sells the minigame sets.
+  const luna = npcs.get(1011100);
+  if (luna)
+    for (const [id, price] of [
+      ...[4080000, 4080001, 4080002, 4080003, 4080004, 4080005].map((id) => [id, 25000] as const),
+      [4080100, 15000] as const,
+    ])
+      if (items.has(id) && !luna.ShopItems.some((o) => o.MapleId === id))
+        luna.ShopItems.push({ MapleId: id, Price: price });
   return {
     styles:
       read<Record<'Skins' | 'MaleHairs' | 'FemaleHairs' | 'MaleFaces' | 'FemaleFaces', number[]>>(
         'AvailableStyles',
       ),
     maps: table<MapInfo>('Maps'),
-    npcs: table<NpcInfo>('Npcs'),
+    npcs,
     items,
     mobs: table<MobInfo>('Mobs'),
     mobSkills: table<Record<number, MobSkill>>('MobSkills'),
