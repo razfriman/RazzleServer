@@ -2,8 +2,8 @@
 import type { Event as Message } from '../browser/messages.ts';
 import type { WinKey } from './keys.ts';
 import { close, focusables, panel } from './panel.ts';
-import { button, content, dialog, el, node, say } from './page.ts';
-import { openWindow } from './windows.ts';
+import { button, content, dialog, el, game, node, say } from './page.ts';
+import { openWindow, refreshWindows } from './windows.ts';
 import { action, boundKeys, send } from './controls.ts';
 import { desk, keymap, my } from './state.ts';
 import * as keyset from './keys.ts';
@@ -11,27 +11,33 @@ import { nameOf } from './keyboard.ts';
 import { npcWindow } from './quests.ts';
 import { soundOn, toggle } from './sound.ts';
 
+/** The one menu, in the game and on the login screens, which have fewer things to choose. */
 export function menu() {
-  panel('Adventure menu');
+  const playing = !game.hidden;
+  panel(playing ? 'Adventure menu' : 'Menu');
+  const to = (label: string, window: WinKey) =>
+    button(label, () => {
+      close();
+      openWindow(window);
+    });
+  content.append(button(playing ? 'Resume' : 'Close', close, 'gold'));
+  if (playing) content.append(to('Settings', 'settings'));
   content.append(
-    button('Resume', close, 'gold'),
-    button('Controls', help),
-    button('Settings', () => {
-      close();
-      openWindow('settings');
+    button('How to play', help),
+    button('Sound: ' + (soundOn() ? 'on' : 'off'), () => {
+      toggle();
+      refreshWindows('settings');
+      menu();
     }),
-    button('Messenger', () => {
-      close();
-      openWindow('messenger');
-    }),
-    button('Skill macros', () => {
-      close();
-      openWindow('macros');
-    }),
-    button('Trading Post', () => {
-      close();
-      openWindow('market');
-    }),
+  );
+  // Phones that can't show a page full screen don't offer it.
+  if (document.fullscreenEnabled)
+    content.append(button(document.fullscreenElement ? 'Leave full screen' : 'Full screen', fullScreen));
+  if (!playing) return;
+  content.append(
+    to('Messenger', 'messenger'),
+    to('Skill macros', 'macros'),
+    to('Trading Post', 'market'),
     button('Return to town', () => {
       close();
       action('town');
@@ -40,6 +46,13 @@ export function menu() {
     button('Switch character', () => send({ type: 'roster' })),
     button('Sign out', () => location.reload(), 'link'),
   );
+}
+
+function fullScreen() {
+  close();
+  void (
+    document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()
+  ).catch(() => say('Full screen is unavailable.'));
 }
 
 /** Carry on with the same character on another channel. */
@@ -83,10 +96,14 @@ export function help() {
       'p',
       'Click a villager to talk. Skills, potions and macros on your keys are listed in Key setting; drag them onto the quick slots too.',
     ),
-    button('Key setting', () => {
-      close();
-      openWindow('keys');
-    }),
+    ...(!game.hidden
+      ? [
+          button('Key setting', () => {
+            close();
+            openWindow('keys');
+          }),
+        ]
+      : []),
     button('Got it', close, 'gold'),
   );
 }
@@ -158,16 +175,4 @@ dialog.oncancel = (e) => {
   if (!el('close').hidden) close();
 };
 
-el('audio').setAttribute('aria-pressed', String(soundOn()));
-
-el('audio').onclick = () => el('audio').setAttribute('aria-pressed', String(toggle()));
-
-el('fullscreen').onclick = () => {
-  void (
-    document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()
-  ).catch(() => say('Fullscreen is unavailable.'));
-};
-
-if (!document.fullscreenEnabled) el('fullscreen').hidden = true;
-
-el('help').onclick = help;
+el('bt-menu').onclick = menu;

@@ -5,6 +5,7 @@ import { startProbe } from './probe.ts';
 import { my, scene } from './state.ts';
 import { send } from './controls.ts';
 import { setupLobby } from './title.ts';
+import './zoom.ts';
 import './page.ts';
 import './panel.ts';
 import './windows.ts';

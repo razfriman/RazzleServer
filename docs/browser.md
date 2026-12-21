@@ -126,7 +126,7 @@ Double-click a special item, or press its hotkey, to use it:
 
 **Settings** (**O**, or Menu → Settings) turns sound on and off, sets the music and effects volumes, picks the interface size (Small, Normal, Large or Larger, on top of the size chosen for your screen), picks the art (Original, New or Mark gaps; see [replacement art and sound](../README.md#replacement-art-and-sound)) and shows or hides the minimap. The browser remembers each choice.
 
-Touch controls appear on smaller screens and touch devices. Sound is on by default and starts with your first click or key press, as browsers require. The speaker button turns music and effects off, and the browser remembers the choice. Combat continues while menus are open.
+Touch controls appear on smaller screens and touch devices. Sound is on by default and starts with your first click or key press, as browsers require. **Menu → Sound** turns music and effects off, and the browser remembers the choice. The menu also has **Full screen** and **How to play**, and the login screens have a Menu button of their own. The page doesn't zoom when you pinch, double-tap or press Ctrl or Cmd with + or −; use the interface size in Settings. Combat continues while menus are open.
 
 ## Running a shared world
 

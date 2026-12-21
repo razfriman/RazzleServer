@@ -2,7 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
     <meta name="theme-color" content="#193752" />
     <title>RazzleServer · Play</title>
     <link rel="icon" type="image/webp" href="/icon.webp" />
@@ -111,6 +114,7 @@
       </div>
       <div id="step-label" hidden></div>
       <div id="corner">
+        <button id="bt-menu" type="button" class="cb">Menu</button>
         <button id="bt-start" type="button" class="cb green">Log out</button>
         <button id="bt-wselect" type="button" class="cb blue">Change world</button>
       </div>
@@ -191,19 +195,6 @@
         ><button data-action="jump">Jump</button>
       </div>
     </section>
-    <nav>
-      <button id="audio" title="Toggle sound" aria-label="Toggle sound" aria-pressed="false">
-        <svg viewBox="0 0 24 24">
-          <path d="M3 9H7L13 4V20L7 15H3Z" fill="currentColor" />
-          <path class="muted" d="M17 10L22 15M22 10L17 15" />
-          <path class="playing" d="M16 8Q20 12 16 16M19 5Q26 12 19 19" />
-        </svg>
-      </button>
-      <button id="help" title="How to play" aria-label="How to play">?</button>
-      <button id="fullscreen" title="Fullscreen" aria-label="Fullscreen">
-        <svg viewBox="0 0 24 24"><path d="M4 9V4H9M15 4H20V9M4 15V20H9M15 20H20V15" /></svg>
-      </button>
-    </nav>
     <dialog>
       <button id="close" aria-label="Close">×</button>
       <h1></h1>

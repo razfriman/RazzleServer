@@ -95,9 +95,7 @@ export function settingsWindow() {
   w.append(
     group(
       'Sound',
-      switchRow('Sound', 'Music and effects from the game.', soundOn(), () => {
-        el('audio').setAttribute('aria-pressed', String(toggle()));
-      }),
+      switchRow('Sound', 'Music and effects from the game.', soundOn(), toggle),
       slider('Music', 'music'),
       slider('Effects', 'effects'),
     ),

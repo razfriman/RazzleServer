@@ -17,12 +17,16 @@
   --panel: #132940ee;
   --rim: #593221;
 }
+html {
+  overscroll-behavior: none;
+}
 body {
   margin: 0;
   background: #65bbdd;
   overflow: hidden;
   user-select: none;
-  touch-action: manipulation;
+  /* Lists scroll, but nothing pinches or double-taps to zoom. */
+  touch-action: pan-x pan-y;
   /* No long-press callout on touch screens either. */
   -webkit-touch-callout: none;
 }
@@ -55,7 +59,7 @@ button {
   transition:
     filter 0.13s,
     transform 0.13s;
-  touch-action: manipulation;
+  touch-action: pan-x pan-y;
 }
 button:hover {
   filter: brightness(1.14);
@@ -114,19 +118,12 @@ svg {
     0 1px 5px #142433,
     0 0 9px #142433;
 }
-nav,
 #status,
 #where {
   position: absolute;
   display: flex;
   align-items: center;
 }
-nav {
-  right: 24px;
-  top: 22px;
-  gap: 9px;
-}
-nav button,
 #status,
 #where {
   background: #122840dc;
@@ -134,25 +131,6 @@ nav button,
   box-shadow:
     0 2px 4px #152c4544,
     inset 0 2px #ffffff17;
-}
-nav button {
-  padding: 0;
-  width: 45px;
-  height: 45px;
-  border-radius: 50%;
-  font-size: 25px;
-}
-nav svg {
-  height: 22px;
-  fill: none;
-  stroke: white;
-  stroke-width: 2.4;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-[aria-pressed='false'] .playing,
-[aria-pressed='true'] .muted {
-  display: none;
 }
 #status {
   left: 24px;
@@ -425,16 +403,6 @@ kbd {
     top: 8px;
     padding: 5px 10px;
     font-size: 12px;
-  }
-  nav {
-    top: 10px;
-    right: 10px;
-    gap: 5px;
-  }
-  nav button {
-    width: 36px;
-    height: 36px;
-    font-size: 21px;
   }
   #status {
     left: 10px;
@@ -1023,7 +991,8 @@ kbd {
   height: 30px;
   padding: 0 14px;
 }
-#home[data-step='title'] #corner,
+#home[data-step='title'] #bt-start,
+#home[data-step='title'] #bt-wselect,
 #home[data-step='world'] #bt-wselect {
   display: none;
 }
@@ -1428,8 +1397,7 @@ kbd {
   font-size: 12px;
 }
 /* HUD chips over the field share the status bar's dark panels. */
-.client #where,
-.client nav button {
+.client #where {
   border: 1px solid #0b0d11;
   background: linear-gradient(#454b56f0, #1f2228f0);
   box-shadow:
@@ -1448,25 +1416,6 @@ kbd {
 }
 .client #where span {
   font-size: calc(11px * var(--ui, 1));
-}
-.client nav {
-  top: 10px;
-  right: 10px;
-  gap: 8px;
-}
-.client nav button {
-  width: calc(38px * var(--ui, 1));
-  height: calc(38px * var(--ui, 1));
-  border-radius: 10px;
-  font-size: calc(19px * var(--ui, 1));
-  transition: filter 0.12s;
-}
-.client nav button:hover {
-  filter: brightness(1.25);
-  transform: none;
-}
-.client nav svg {
-  height: 55%;
 }
 .slot,
 .slot * {
@@ -6835,8 +6784,7 @@ body.boss-bar #quiz-card {
   position: absolute;
   z-index: 11;
   right: 12px;
-  /* Under the buttons in the corner; the zoom below scales this too. */
-  top: calc(40px + 24px / var(--ui, 1));
+  top: calc(10px / var(--ui, 1));
   display: flex;
   flex-flow: row-reverse wrap;
   gap: 4px;
