@@ -410,7 +410,7 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
   );
   add('/valley.webp', 'web/valley.webp', 'image/webp');
   add('/logo.webp', 'web/logo.webp', 'image/webp');
-  add('/icon.png', 'web/icon.png', 'image/png');
+  add('/icon.webp', 'web/icon.webp', 'image/webp');
   // Every module of the browser build; the portal's own script only with the portal.
   let modules: string[] = [];
   try {
@@ -440,7 +440,8 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
   const security = {
     'X-Content-Type-Options': 'nosniff',
     'Content-Security-Policy':
-      "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'" +
+      // Stand-in icons are drawn by the page, which hands them out as blobs.
+      "default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'" +
       (probe ? "; script-src 'self' 'unsafe-eval'" : ''),
   };
   const responder = new Responder(security);

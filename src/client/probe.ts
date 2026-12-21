@@ -226,7 +226,7 @@ function ui() {
     login:
       screen() === 'game'
         ? undefined
-        : [...document.querySelectorAll('#stage .step, #menu, #corner')]
+        : [...document.querySelectorAll('#stage .step, #corner')]
             .filter(visible)
             .map((s) => ({ step: (s as HTMLElement).dataset.for ?? s.id, controls: controls(s) })),
   };

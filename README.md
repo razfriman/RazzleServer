@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="docs/brand/razzle-logo.png" alt="RazzleServer" width="430">
+  <img src="docs/brand/razzle-logo.webp" alt="RazzleServer" width="430">
 </h1>
 
 RazzleServer is a MapleStory v55–era game you play in the browser. One Node.js process runs the game world, NPC scripts, SQLite saves and the web server, and serves the browser client that draws the game.
@@ -13,9 +13,9 @@ pnpm install --frozen-lockfile
 pnpm start
 ```
 
-Open [RazzleServer](http://127.0.0.1:3000), choose **Play now**, and create a character. Press **E** to meet KIN and choose **Travel → Training grounds**. The [browser guide](docs/browser.md) covers controls, windows, hotkeys and admin tools. Press Ctrl+C to shut down.
+Open [RazzleServer](http://127.0.0.1:3000), choose **Play as guest**, enter a world and create a character. Press **E** to meet KIN and choose **Travel → Training grounds**. The [browser guide](docs/browser.md) covers controls, windows, hotkeys and admin tools. Press Ctrl+C to shut down.
 
-The game runs on the checked-in data cache. For the original art, music, sound effects, ladders and ropes, copy a GMS v55 client's `.wz` files (`Base.wz`, `Character.wz`, `Map.wz`, `Mob.wz` and the rest) into `Data/WZ/`; without them the browser draws simple placeholder shapes. See [Original client art and sound](docs/browser.md#original-client-art-and-sound).
+The game runs on the checked-in data cache. For the original art, music, sound effects, ladders and ropes, copy a GMS v55 client's `.wz` files (`Base.wz`, `Character.wz`, `Map.wz`, `Mob.wz` and the rest) into `Data/WZ/`; without them the same v55-style interface uses painted backdrops and drawn stand-ins for characters, monsters, items and skills. See [Original client art and sound](docs/browser.md#original-client-art-and-sound).
 
 ### Game data from a client
 
@@ -34,7 +34,7 @@ pnpm shops path/to/shops-data.sql path/to/shopitems-data.sql
 
 The checked-in drop tables were filled this way from Cosmic's GMS v83 data first and OdinMS's v40 data second, for the monsters v55 places that had none. Point `CacheFolder` at the new folder and `ClientArchive` at the client to play on it. `test/extract.test.ts` checks that the shipped cache is exactly what the v55 client holds.
 
-1. Choose **Play now** for a guest save, or sign in with an account name and password. Account names accept 3–16 letters, digits or underscores. Character names accept 4–12 letters or digits.
+1. Choose **Play as guest** for a guest save, or type an account name and password and choose **Log in**, or **Register** for a new account. Account names accept 3–16 letters, digits or underscores. Character names accept 4–12 letters or digits.
 2. Talk to the guide in the starting room. Accept the potions and choose **Travel → Training grounds**. Hunt snails, pick up drops and speak to a guide again after five kills.
 3. Use the guide or a town taxi to reach **Job instructors**. The first advancement opens at level 8 for magicians and 10 for other classes. The next choices open at levels 30 and 70.
 

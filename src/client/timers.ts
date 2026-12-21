@@ -45,12 +45,7 @@ export class Timers {
     e.type = 'button';
     e.dataset.id = String(b.id);
     this.picture(b.id, e);
-    // Initials stand in when there is no picture to show.
-    const letters = document.createElement('em');
-    const words = b.name.split(/\s+/);
-    letters.textContent = words[1] ? words.map((w) => w[0]).join('') : b.name;
-    letters.textContent = letters.textContent.slice(0, 3);
-    e.append(letters, document.createElement('i'), document.createElement('b'));
+    e.append(document.createElement('i'), document.createElement('b'));
     e.oncontextmenu = (event) => {
       event.preventDefault();
       this.cancel(b.id);

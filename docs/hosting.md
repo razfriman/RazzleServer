@@ -84,7 +84,7 @@ If cloudflared or another reverse proxy runs on a different machine, set `RAZZLE
 
 ## Bandwidth
 
-A player hunting on a busy map receives about 15 to 20 KB a second, so 20 players need about 3 Mbit/s of upload, plus the art each player downloads on their first visit. The page itself is about 650 KB the first time and a few KB after that.
+A player hunting on a busy map receives about 15 to 20 KB a second, so 20 players need about 3 Mbit/s of upload, plus the art each player downloads on their first visit. The page itself is about 750 KB the first time and a few KB after that.
 
 ## The client files
 
