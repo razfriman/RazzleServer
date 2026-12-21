@@ -4,6 +4,7 @@
 // archive paths, such as assets/replacements/Mob/0100100.img/stand/0.png, and
 // are drawn in the same box as the original at any resolution, so a 4x PNG or
 // an SVG simply looks sharper. Nothing is converted here.
+import { createHash } from 'node:crypto';
 import {
   closeSync,
   existsSync,
@@ -158,6 +159,8 @@ export class ArtLibrary {
   private manifest: Manifest = { version: 1, groups: {}, assets: {} };
   /** Whether decisions can be written back to the folder's manifest. */
   writable = true;
+  /** Changes whenever a replacement or a decision about one does. */
+  revision = '';
   scanned = 0;
   private seenPaths: Map<string, number>;
   private pending = new Map<string, number>();
@@ -297,6 +300,7 @@ export class ArtLibrary {
     this.replacements = found;
     this.marked.clear();
     this.scanned = Date.now();
+    this.revise();
     return found.size;
   }
   /** The decision that applies to an asset: its own, else its group's. */
@@ -341,7 +345,16 @@ export class ArtLibrary {
     if (entry.use || entry.note) table[id] = { ...entry, by, updated: Date.now() };
     else delete table[id];
     this.marked.clear();
+    this.revise();
     return this.saveManifest();
+  }
+  private revise() {
+    const files = [...this.replacements].map(([path, r]) => [path, r.bytes, r.modified]);
+    this.revision = files.length
+      ? createHash('sha1')
+          .update(JSON.stringify([files, this.manifest]))
+          .digest('base64url')
+      : '';
   }
   private get manifestFile() {
     return join(this.folder, 'manifest.json');

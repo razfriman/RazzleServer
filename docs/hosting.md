@@ -86,7 +86,7 @@ Sign-in and connection limits count each visitor by the address the proxy passes
 
 ## Bandwidth
 
-A player hunting on a busy map receives about 15 to 20 KB a second, so 20 players need about 3 Mbit/s of upload, plus the art each player downloads on their first visit. The page itself is about 750 KB the first time and a few KB after that.
+A player hunting on a busy map receives about 4 to 5 KB a second, so 20 players need under 1 Mbit/s of upload, plus the art and music each player downloads on their first visit: about 5 MB for a large town, and nothing the next time. The page itself is about 450 KB the first time and a few KB after that, until an update.
 
 ## The client files
 

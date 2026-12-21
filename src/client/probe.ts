@@ -6,7 +6,7 @@
 import type { Command, Event as Message, MapView, Stats } from '../browser/messages.ts';
 import type { Scene } from './scene.ts';
 
-/** What main.ts lends the probe. */
+/** What the page lends the probe. */
 export interface ProbeHooks {
   scene: Scene;
   send: (msg: Command) => void;

@@ -3,14 +3,19 @@
 // callers fall back to the built-in pixel sprites.
 import type { Look, LookFrame, MapScene, SkillArt, Sprite } from '../wz/assets.ts';
 import { figures } from './kept.ts';
+import { packOf, unpacker } from './packs.ts';
 export type { Look, MapScene, SkillArt, Sprite };
 type Pen = CanvasRenderingContext2D;
 
 export let available = false;
+/** Names the server's art as it is; what is asked for by it can be kept for good. */
+let version = '';
 export async function probe() {
   try {
     const r = await fetch('/wz/status');
-    available = r.ok && !!(await r.json()).available;
+    const status = r.ok ? ((await r.json()) as { available: boolean; version: string }) : undefined;
+    available = !!status?.available;
+    version = status?.version ?? '';
   } catch {
     available = false;
   }
@@ -40,32 +45,79 @@ export function setArtMode(next: ArtMode) {
     // The choice lasts for this visit.
   }
   images.clear();
+  blobs.clear();
+  packs.clear();
   figures.forget();
   for (const f of listeners) f();
 }
 export const onArtMode = (f: () => void) => listeners.add(f);
 /** The query a /wz/ URL carries for the current art mode. */
-export const artQuery = () => (mode === 'original' ? '' : '?art=' + mode);
+export const artQuery = () => '?v=' + version + (mode === 'original' ? '' : '&art=' + mode);
 
 // An image counts as ready once the browser has decoded it off the main
 // thread. Drawing one that is merely loaded decodes it there, mid-frame,
 // which stutters when new monsters or players come into view.
-const images = new Map<string, { img: HTMLImageElement; ready: boolean }>();
+interface Entry {
+  img?: HTMLImageElement;
+  ready: boolean;
+}
+const images = new Map<string, Entry>();
+/** Pictures that came in a pack and have not been drawn yet. */
+const blobs = new Map<string, Blob>();
+const packs = new Map<string, Promise<void>>();
 const path = (src: string) => src.split('/').map(encodeURIComponent).join('/');
+function decode(entry: Entry, url: string, done?: () => void) {
+  const img = (entry.img = new Image());
+  img.src = url;
+  void img
+    .decode()
+    .then(
+      () => (entry.ready = true),
+      () => (entry.ready = img.complete && img.naturalWidth > 0),
+    )
+    .finally(done);
+}
+function start(src: string, entry: Entry) {
+  const blob = blobs.get(src);
+  if (!blob) return decode(entry, '/wz/png/' + path(src) + artQuery());
+  blobs.delete(src);
+  const url = URL.createObjectURL(blob);
+  decode(entry, url, () => URL.revokeObjectURL(url));
+}
 export function image(src: string) {
   let entry = images.get(src);
   if (!entry) {
-    const img = new Image();
-    const made = { img, ready: false };
-    img.src = '/wz/png/' + path(src) + artQuery();
-    img.decode().then(
-      () => (made.ready = true),
-      () => (made.ready = img.complete && img.naturalWidth > 0),
-    );
-    images.set(src, made);
-    entry = made;
+    images.set(src, (entry = { ready: false }));
+    const pack = blobs.has(src) ? undefined : packOf(src);
+    if (!pack) start(src, entry);
+    else {
+      const waiting = entry;
+      // Whatever the pack turned out not to hold is asked for by itself.
+      void open(pack).then(() => waiting.img ?? (images.get(src) === waiting && start(src, waiting)));
+    }
   }
   return entry.ready ? entry.img : undefined;
+}
+/** Fetch a pack once. Its pictures can be drawn as each arrives, before the rest have. */
+function open(id: string) {
+  let work = packs.get(id);
+  if (!work) packs.set(id, (work = unpack(id).catch(() => undefined)));
+  return work;
+}
+async function unpack(id: string) {
+  const asked = mode;
+  const r = await patiently(`/wz/pack/${path(id)}${artQuery()}`);
+  if (!r.ok || !r.body) return;
+  const feed = unpacker(({ src, type, body }) => {
+    if (mode !== asked) return;
+    const entry = images.get(src);
+    if (entry?.img) return;
+    // An empty one is large, and comes by itself.
+    if (body.length) blobs.set(src, new Blob([body as Uint8Array<ArrayBuffer>], { type }));
+    if (entry) start(src, entry);
+  });
+  const reader = r.body.getReader();
+  for (let part = await reader.read(); !part.done; part = await reader.read()) feed(part.value);
 }
 
 /** Fetch art, waiting when the server asks this visitor to slow down. */
@@ -84,7 +136,7 @@ export function load<T>(url: string): T | undefined {
   docs.set(url, undefined);
   pending.set(
     url,
-    patiently(url)
+    patiently(url + '?v=' + version)
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null)
       .then((v) => {

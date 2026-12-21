@@ -16,6 +16,7 @@ import { pngLater } from './png.ts';
 import { readReactorKind, readReactors } from './reactors.ts';
 import type { ReactorSpawn } from '../game/reactors.ts';
 import { faces } from '../client/faces.ts';
+import { packOf } from '../client/packs.ts';
 
 export interface SkillArt {
   action?: string;
@@ -328,6 +329,36 @@ export class ClientAssets {
     };
   }
 
+  /**
+   * The pictures of a pack, by path: none unless it is one the browser would ask
+   * for. A map seldom uses all of its scenery's pack, so its largest pictures
+   * stay out, and are fetched alone by whoever needs them.
+   */
+  pack(id: string): { inside: string[]; alone: string[] } {
+    return this.cached('pack/' + id, () => {
+      const inside: string[] = [],
+        alone: string[] = [];
+      const walk = (node: Props, path: string) => {
+        for (const [key, v] of node) {
+          const at = path + '/' + key;
+          if (isCanvas(v)) {
+            if (packOf(at) !== id) continue;
+            const large = id.startsWith('Map/') && v.width * v.height > 32000;
+            (large ? alone : inside).push(at);
+          } else if (isProps(v)) walk(v, at);
+        }
+      };
+      const node = id.endsWith('.img') ? this.archive.image(id) : this.archive.get(id);
+      if (isProps(node)) walk(node, id);
+      return { inside, alone };
+    });
+  }
+  /** A picture as PNG, made anew each time. */
+  async encode(path: string): Promise<Buffer> {
+    const c = this.archive.get(path);
+    if (!isCanvas(c)) throw Error('Not a picture: ' + path);
+    return pngLater(c.width, c.height, pixels(c));
+  }
   /** PNG bytes for a canvas path. Only canvases are served. */
   async png(path: string): Promise<Buffer | undefined> {
     const hit = this.pngs.get(path) ?? this.encoding.get(path);

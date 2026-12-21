@@ -12,14 +12,13 @@ import type { Channel } from '../game/field.ts';
 import { Player } from '../game/player.ts';
 import { Adventure, appearance, lookKey } from './adventure.ts';
 import { command, creationKeys, type Command, type Event } from './messages.ts';
-import type { ClientAssets } from '../wz/assets.ts';
 import { itemDetail } from './items.ts';
 import { Portal } from '../server/portal.ts';
 import { Limiter, type Visitor } from '../server/visitors.ts';
 import { ProbeHub } from './probe.ts';
-import { Responder, Shelf, type Answer } from './responses.ts';
+import { Responder, type Answer } from './responses.ts';
+import { ArtServer } from './artserver.ts';
 import { TICKS } from '../client/physics.ts';
-import { artModes, type ArtLibrary, type ArtMode } from '../server/art.ts';
 
 /** What sessions need of the host: finding and ending one another. */
 interface Hub {
@@ -382,77 +381,6 @@ class BrowserSession {
   }
 }
 
-// Answer /wz/ requests from the client archive. Paths are validated and only
-// canvases, sounds and derived JSON are served, never raw archive bytes.
-async function clientAsset(
-  client: ClientAssets | undefined,
-  url: string,
-  art?: ArtLibrary,
-): Promise<(Answer & { ours?: true }) | undefined> {
-  const json = (value: unknown) =>
-    value === undefined
-      ? undefined
-      : { type: 'application/json', body: Buffer.from(JSON.stringify(value)) };
-  if (url === '/wz/status') return json({ available: !!client });
-  if (!client) return;
-  // ?art=new or ?art=mark picks our replacements over the client's own art.
-  const query = url.indexOf('?');
-  const mode = (new URLSearchParams(query < 0 ? '' : url.slice(query)).get('art') ??
-    'original') as ArtMode;
-  if (!artModes.includes(mode)) return;
-  let path: string;
-  try {
-    path = decodeURIComponent(url.slice(4, query < 0 ? undefined : query));
-  } catch {
-    return;
-  }
-  if (!/^[\w .\-/]+$/.test(path) || path.includes('..')) return;
-  let m: RegExpMatchArray | null;
-  if (path === 'login.json') return json(client.login());
-  if ((m = path.match(/^map\/(\d{1,9})\.json$/))) return json(client.map(Number(m[1])));
-  if ((m = path.match(/^(mob|npc)\/(\d{1,7})\.json$/)))
-    return json(client.life(m[1] as 'mob' | 'npc', Number(m[2])));
-  if ((m = path.match(/^face\/(\d{5})\.json$/))) return json(client.faces(Number(m[1])));
-  if ((m = path.match(/^icon\/(\d{1,8})\.json$/))) return json(client.icon(Number(m[1])));
-  if ((m = path.match(/^skill\/(\d{1,8})\.json$/))) {
-    const skill = client.skillArt(Number(m[1]));
-    return skill && json(skill);
-  }
-  if ((m = path.match(/^look\/(\d{1,2})\.(\d{5})\.(\d{5})((?:\.\d{7}){0,16})\.json$/)))
-    return json(
-      client.look(
-        Number(m[1]),
-        Number(m[2]),
-        Number(m[3]),
-        m[4]!.split('.').filter(Boolean).map(Number),
-      ),
-    );
-  if (
-    (m = path.match(
-      /^sound\/((?:Bgm\w*|Game|UI|Weapon|Mob|Skill|Item|Field|Object|Pet|Summon|Reactor|MiniGame)\/[\w /]+)\.mp3$/,
-    ))
-  ) {
-    const [file, ...rest] = m[1]!.split('/');
-    const wz = `Sound/${file}.img/${rest.join('/')}`;
-    art?.seen(wz);
-    const ours = art?.sound(wz, mode);
-    if (ours) return { ...ours, ours: true };
-    const body = client.sound(m[1]!);
-    return body && { type: body.toString('latin1', 0, 4) === 'RIFF' ? 'audio/wav' : 'audio/mpeg', body };
-  }
-  if ((m = path.match(/^frames\/(.+\.img\/.+)\.json$/))) {
-    const frames = client.frames(m[1]!);
-    return frames.length ? json(frames) : undefined;
-  }
-  if ((m = path.match(/^png\/(.+\.img\/.+)$/))) {
-    art?.seen(m[1]!);
-    const ours = art?.image(m[1]!, mode);
-    if (ours) return { ...ours, ours: true };
-    const body = await client.png(m[1]!);
-    return body && { type: 'image/png', body };
-  }
-}
-
 // Serve a fixed manifest. No access to configuration, reference archives or saves.
 export async function startBrowser(runtime: Runtime, port = runtime.config.WebPort) {
   const assets = new Map<
@@ -492,8 +420,6 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
     // Without a build the page loads nothing but the HTML; pnpm build makes one.
   }
   for (const file of modules) add('/' + file, 'dist/client/' + file, 'text/javascript');
-  // Fetch every module at once, rather than each as another is found to import it.
-  assets.get('/')!.links = modules.map((f) => `</${f}>; rel=modulepreload`).join(', ');
   // The page's code is read now, so everyone gets one version until a restart,
   // and named, so a page left open across an update knows to reload.
   const version = createHash('sha1');
@@ -508,6 +434,23 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
     }
   }
   const build = version.digest('base64url').slice(0, 12);
+  // The page asks for its code by build, so a browser keeps each build for good
+  // and never has to ask whether what it holds is still current.
+  const home = assets.get('/')!,
+    folder = `/build/${build}`;
+  for (const file of [...modules, 'style.css'])
+    assets.set(`${folder}/${file}`, {
+      ...assets.get('/' + file)!,
+      cache: 'public, max-age=31536000, immutable',
+    });
+  if (home.answer)
+    home.answer.body = Buffer.from(
+      String(home.answer.body)
+        .replace('"/style.css"', `"${folder}/style.css"`)
+        .replace('"/main.js"', `"${folder}/main.js"`),
+    );
+  // Fetch every module at once, rather than each as another is found to import it.
+  home.links = modules.map((f) => `<${folder}/${f}>; rel=modulepreload`).join(', ');
   // The probe lets a page evaluate test predicates, so only then may scripts use eval.
   const probe = runtime.config.EnableProbe ? new ProbeHub(runtime, () => address.port) : undefined;
   const security = {
@@ -520,8 +463,7 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
   const responder = new Responder(security);
   /** Requests for client art, by visitor: enough for several busy maps at once, then a steady flow. */
   const artwork = new Limiter(4000, 100);
-  /** Derived JSON as last sent: making a map's anew takes longer than sending it. */
-  const documents = new Shelf<Answer>(32 * 1024 * 1024);
+  const art = new ArtServer(runtime);
   const http = createServer((req, res) => {
     const url = req.url ?? '';
     const send = (answer: Answer, cache: string, extra?: Record<string, string>) =>
@@ -546,21 +488,9 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
       if (!visitor.local && !artwork.take(visitor.key))
         return res.writeHead(429, { 'Retry-After': String(artwork.wait(visitor.key)) }).end();
       const serve = async () => {
-        const found = documents.get(url) ?? (await clientAsset(runtime.client, url, runtime.art));
+        const found = await art.answer(url);
         if (!found) return void res.writeHead(404).end();
-        const json = found.type === 'application/json';
-        if (json && !url.includes('?')) documents.set(url, found);
-        await send(
-          found,
-          // Derived JSON follows server changes. Replacements can be redrawn, so
-          // those are checked again often. The client's own art never changes,
-          // but may be replaced: it shows at once while the browser checks.
-          json
-            ? 'no-cache'
-            : 'ours' in found
-              ? 'private, max-age=60'
-              : `private, max-age=${url.includes('?art=') ? 60 : 86400}, stale-while-revalidate=604800`,
-        );
+        await send(found, found.cache);
       };
       return void serve().catch((e) => {
         console.error('Client asset failed', url, e);

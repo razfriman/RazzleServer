@@ -26,7 +26,19 @@ The server simulates the player's movement against the map's footholds 30 times 
 
 Your own character doesn't wait for the server. The [movement code](../src/client/physics.ts) runs on both sides, and the browser's [predictor](../src/client/predict.ts) moves the character as a key is pressed. It numbers each movement key. With its snapshots the server reports the character's exact state, the last key it had reached and how many ticks ago that was. The browser compares that with where it had the character at that moment. If they differ (a blow, a slow, a portal), it takes the server's state, replays the keys pressed since and works the difference off over about a tenth of a second. The server still decides everything: a changed browser only shows its own player something untrue.
 
+### The page
+
+The page is a set of small modules without a bundler. [state.ts](../src/client/state.ts) holds what it knows: the server's last word on everything, and the parts there is one of, such as the scene and the desk. [page.ts](../src/client/page.ts) holds the helpers for building it. These two import none of the windows, so they load first; everything else may import anything, as long as it only uses it once the page is running. Each window or subject has a file of its own, [connection.ts](../src/client/connection.ts) passes on what arrives, and [main.ts](../src/client/main.ts) starts it all.
+
 The [renderer](../src/client/scene.ts) draws only what is in view, and [keeps](../src/client/kept.ts) names, bars, balloons and composed characters as finished pictures instead of painting them every frame. A kept picture's key must name everything it shows. Both of the field's canvases [match the screen pixel for pixel](../src/client/screen.ts). Names, balloons, damage numbers and bars are on a canvas of their own above the art, so they stay sharp whatever happens to the art below: on a dense screen that stays slow, the page [draws the art with fewer pixels](../src/client/sharpness.ts), and goes back if that doesn't help. PNG compression of client art runs off the main thread, because one large background takes longer than a step of the game.
+
+At 2,560 pixels across, with Henesys and 60 monsters in view, a frame takes the page under 1 ms of the 16.7 it has, so there is no reason to move the drawing to WebGL.
+
+### Art
+
+A character is made of up to 400 tiny pictures and a town of some 200, so asking for them one at a time took far longer than sending them. The page asks for [packs](../src/client/packs.ts) instead: every picture of one piece of clothing, one tile set, one of a monster's actions. Packs follow the client's own folders, so maps and characters that share art share its packs. They are unpacked as they arrive, and pictures are drawn before the rest of their pack is in. A map seldom uses everything in its scenery's packs, so pictures above 32,000 pixels stay out and are fetched alone by the maps that use them. On a walk through 20 maps that makes 566 requests in place of 1,387, for 7% more data.
+
+[The art server](../src/browser/artserver.ts) names everything it serves with one version, made from the client's files, the code that reads them, and any replacement art. The page learns the version before it asks for anything, and what it asks for by version the browser keeps for good. Changing any of them changes the version. The page's code works the same way under `/build/<build>/`. Replacement drawings are the exception: they are checked again after a minute, so a redrawn file shows without a restart.
 
 ### Lost connections
 
@@ -72,6 +84,6 @@ Channels within a world share a [social directory](../src/game/social.ts). Parti
 
 A channel owns public fields by map ID and a separate set of [private instances](../src/game/instance.ts). Two parties entering the same map template get different monsters, drops, timers and participants. A party quest ends for the group on cancellation, disconnect or timeout. The channel clock and random source can be replaced in tests.
 
-The store upgrades previous TypeScript databases to schema version 8 and rejects newer versions. Version 7 clears progress saved under the hand-written quests that came before v55's, which reuse some of their IDs. Version 8 turns Cash Shop points into NX, ten to the old point, as prices moved to v55's own catalogue. Buddy requests, reputation limits and account wallets have dedicated tables. Quests and equipment upgrades live in character snapshots. A locker transfer commits inventory and wallet together. A gift commits both wallets together. Parties, invitations, messenger rooms and private fields are transient. Reconnecting from a saved private field sends the character to a public map.
+Buddy requests, reputation limits and account wallets have dedicated tables. Quest progress lives in the character's JSON column, and upgrades on the item's own row. A locker transfer commits inventory and wallet together. A gift commits both wallets together. Parties, invitations, messenger rooms and private fields are transient. Reconnecting from a saved private field sends the character to a public map.
 
 See [operations](operations.md) for backup, recovery and load tests.

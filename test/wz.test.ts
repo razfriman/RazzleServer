@@ -12,6 +12,7 @@ import { Runtime } from '../src/server/runtime.ts';
 import { Archive, isCanvas, pixels, WzError, type Props } from '../src/wz/archive.ts';
 import { ClientAssets, mapPath } from '../src/wz/assets.ts';
 import { png } from '../src/wz/png.ts';
+import { packOf, unpacker, type Picture } from '../src/client/packs.ts';
 
 // Build a minimal unencrypted PKG1 archive with the v40 layout.
 class Bytes {
@@ -322,7 +323,27 @@ test('the browser host serves client art and refuses other paths', { skip }, asy
     await runtime.close();
   });
   const get = (path: string) => fetch('http://127.0.0.1:' + host.port + path);
-  assert.deepEqual(await (await get('/wz/status')).json(), { available: true });
+  const status = (await (await get('/wz/status')).json()) as { available: boolean; version: string };
+  assert(status.available && status.version);
+  // Asked for by version, art may be kept for good; otherwise the browser checks again.
+  const lasting = async (path: string) => (await get(path)).headers.get('cache-control')!;
+  assert.match(await lasting('/wz/map/40000.json?v=' + status.version), /immutable/);
+  assert.equal(await lasting('/wz/map/40000.json?v=old'), 'no-cache');
+  // A pack holds the same pictures as asking one by one.
+  const pack = await get('/wz/pack/Mob/0100100.img/move?v=' + status.version);
+  assert.match(pack.headers.get('cache-control')!, /immutable/);
+  const pictures: Picture[] = [];
+  const feed = unpacker((p) => pictures.push(p));
+  const bytes = new Uint8Array(await pack.arrayBuffer());
+  // However the bytes are cut up on the way.
+  for (let i = 0; i < bytes.length; i += 97) feed(bytes.subarray(i, i + 97));
+  assert(pictures.length > 1);
+  for (const { src, type, body } of pictures) {
+    assert.equal(type, 'image/png');
+    assert.equal(packOf(src), 'Mob/0100100.img/move');
+    const one = new Uint8Array(await (await get('/wz/png/' + src)).arrayBuffer());
+    assert.deepEqual(body, one);
+  }
   const image = await get('/wz/png/Mob/0100100.img/stand/0');
   assert.equal(image.headers.get('content-type'), 'image/png');
   const map = (await (await get('/wz/map/40000.json')).json()) as { ladders: unknown[] };
@@ -347,6 +368,10 @@ test('the browser host serves client art and refuses other paths', { skip }, asy
     '/wz/png/..%2FData.wz',
     '/wz/png/Mob/0100100.img/stand/0%00',
     '/wz/map/abc.json',
+    // Only the packs a page would ask for, never a whole file of large ones.
+    '/wz/pack/Mob/0100100.img',
+    '/wz/pack/Map/Obj/houseGS.img',
+    '/wz/pack/String/Map.img',
     '/wz/sound/Effect/x.mp3',
     '/wz/sound/String/Map.mp3',
   ])
