@@ -1,8 +1,9 @@
 // Frames for browser players. Each field builds its players, monsters and
 // drops once a tick, with every row and every piece of static information
-// already encoded. A viewer then picks what is in view and joins the strings,
-// and gets names, looks and templates only for what is new to it.
-import type { Field } from '../game/field.ts';
+// already encoded. A viewer then picks what is in view, and gets the rows that
+// changed since its last frame, with names, looks and templates only for what
+// is new to it.
+import type { Field, Mob } from '../game/field.ts';
 import type { Data } from '../game/data.ts';
 import { tab, type Character, type Item } from '../game/character.ts';
 import { mobActs } from '../client/wire.ts';
@@ -69,6 +70,23 @@ function playerAct(stance: number, alive: boolean) {
 }
 const mobCode = (stance: number) => mobActs.indexOf(mobAct(stance));
 
+/** A monster's static information, encoded once for its life. */
+const mobInfos = new WeakMap<Mob, string>();
+function mobInfo(m: Mob, data: Data) {
+  let info = mobInfos.get(m);
+  if (!info) {
+    const template = m.spawn.MapleId;
+    info = JSON.stringify([
+      template,
+      data.names.Mobs[template] ?? 'Monster',
+      m.info.MaxHealth,
+      m.info.HpBarForeColor ? 2 : m.info.IsBoss ? 1 : 0,
+      ...(m.info.Pushed && m.info.Pushed > 1 ? [m.info.Pushed] : []),
+    ]);
+    mobInfos.set(m, info);
+  }
+  return info;
+}
 const cache = new WeakMap<Field, FieldFrame>();
 /** The field's entries for this tick, built on first use. A stamp below 0 always rebuilds. */
 export function fieldFrame(field: Field, data: Data, stamp: number): FieldFrame {
@@ -105,19 +123,12 @@ export function fieldFrame(field: Field, data: Data, stamp: number): FieldFrame 
   const mobs: Entry[] = [];
   for (const m of field.mobs.values()) {
     const { x, y } = m.position;
-    const template = m.spawn.MapleId;
     mobs.push({
       id: m.oid,
       x,
       y,
       row: `[${m.oid},${x},${y},${m.hp},${mobCode(m.stance)},${m.stance & 1}]`,
-      info: JSON.stringify([
-        template,
-        data.names.Mobs[template] ?? 'Monster',
-        m.info.MaxHealth,
-        m.info.HpBarForeColor ? 2 : m.info.IsBoss ? 1 : 0,
-        ...(m.info.Pushed && m.info.Pushed > 1 ? [m.info.Pushed] : []),
-      ]),
+      info: mobInfo(m, data),
     });
   }
   const drops: Entry[] = [];
@@ -128,7 +139,7 @@ export function fieldFrame(field: Field, data: Data, stamp: number): FieldFrame 
       id: d.oid,
       x,
       y,
-      row: String(d.oid),
+      row: '',
       info: JSON.stringify(now - d.created < 1500 ? [...head, d.origin.x, d.origin.y] : head),
     });
   }
@@ -196,80 +207,68 @@ export function fieldFrame(field: Field, data: Data, stamp: number): FieldFrame 
   return built;
 }
 
-/** What one player has seen: the ids in its last frame with their static information. */
+/** How far around a player things are sent: about a screen each way. */
+const viewX = 1100,
+  viewY = 800;
+type Kind = 'players' | 'mobs' | 'drops' | 'companions';
+const kinds: [Kind, string][] = [
+  ['players', 'p'],
+  ['mobs', 'm'],
+  ['drops', 'd'],
+  ['companions', 'c'],
+];
+/** What one player's browser knows: each thing in its last frame as it was sent. */
 export class Viewer {
-  private players = new Map<number, string>();
-  private mobs = new Set<number>();
-  private drops = new Set<number>();
-  private companions = new Map<number, string>();
-  private last = '';
-  private repeats = 0;
+  private readonly known: Record<Kind, Map<number, Entry>> = {
+    players: new Map(),
+    mobs: new Map(),
+    drops: new Map(),
+    companions: new Map(),
+  };
+  /** Whether nothing has changed since the last frame sent. */
+  private still = false;
   reset() {
-    this.players.clear();
-    this.mobs.clear();
-    this.drops.clear();
-    this.companions.clear();
-    this.last = '';
-    this.repeats = 0;
+    for (const [kind] of kinds) this.known[kind].clear();
+    this.still = false;
   }
   /**
-   * The encoded frame for a viewer at this point, or nothing when it would
-   * repeat the previous one again: one copy goes out so motion settles.
+   * The encoded frame for a viewer at this point, or nothing when nothing
+   * changed again: one empty frame goes out so motion settles. Own is the
+   * viewer's own movement as JSON, when it has to be sent.
    */
-  frame(f: FieldFrame, at: { x: number; y: number }, t: number): string | undefined {
-    const visible = (e: Entry) => Math.abs(at.x - e.x) < 1100 && Math.abs(at.y - e.y) < 800;
-    const p: string[] = [],
-      pi: string[] = [],
-      m: string[] = [],
-      mi: string[] = [],
-      d: string[] = [],
-      di: string[] = [],
-      c: string[] = [],
-      ci: string[] = [];
-    const players = new Map<number, string>();
-    for (const e of f.players)
-      if (visible(e)) {
-        p.push(e.row);
-        players.set(e.id, e.info);
-        if (this.players.get(e.id) !== e.info) pi.push(`"${e.id}":${e.info}`);
+  frame(f: FieldFrame, at: { x: number; y: number }, t: number, own?: string): string | undefined {
+    let body = own ? `,"y":${own}` : '';
+    for (const [kind, key] of kinds) {
+      const known = this.known[kind];
+      let rows = '',
+        infos = '',
+        seen = 0;
+      for (const e of f[kind]) {
+        if (Math.abs(at.x - e.x) >= viewX || Math.abs(at.y - e.y) >= viewY) continue;
+        seen++;
+        const old = known.get(e.id);
+        if (e.row && old?.row !== e.row) rows += (rows && ',') + e.row;
+        // A drop never changes; its release point only stops being sent to newcomers.
+        if (kind === 'drops' ? !old : old?.info !== e.info)
+          infos += (infos && ',') + `"${e.id}":${e.info}`;
+        known.set(e.id, e);
       }
-    const mobs = new Set<number>();
-    for (const e of f.mobs)
-      if (visible(e)) {
-        m.push(e.row);
-        mobs.add(e.id);
-        if (!this.mobs.has(e.id)) mi.push(`"${e.id}":${e.info}`);
-      }
-    const drops = new Set<number>();
-    for (const e of f.drops)
-      if (visible(e)) {
-        d.push(e.row);
-        drops.add(e.id);
-        if (!this.drops.has(e.id)) di.push(`"${e.id}":${e.info}`);
-      }
-    const companions = new Map<number, string>();
-    for (const e of f.companions)
-      if (visible(e)) {
-        c.push(e.row);
-        companions.set(e.id, e.info);
-        if (this.companions.get(e.id) !== e.info) ci.push(`"${e.id}":${e.info}`);
-      }
-    this.players = players;
-    this.mobs = mobs;
-    this.drops = drops;
-    this.companions = companions;
-    let body = `"p":[${p.join(',')}],"m":[${m.join(',')}],"d":[${d.join(',')}]`;
-    if (pi.length) body += `,"pi":{${pi.join(',')}}`;
-    if (mi.length) body += `,"mi":{${mi.join(',')}}`;
-    if (di.length) body += `,"di":{${di.join(',')}}`;
-    if (c.length) body += `,"c":[${c.join(',')}]`;
-    if (ci.length) body += `,"ci":{${ci.join(',')}}`;
-    if (body === this.last) {
-      if (++this.repeats > 1) return;
-    } else {
-      this.last = body;
-      this.repeats = 0;
+      if (rows) body += `,"${key}":[${rows}]`;
+      if (infos) body += `,"${key}i":{${infos}}`;
+      // Everything seen now is known, so any more known than seen has gone.
+      if (known.size === seen) continue;
+      const here = new Set<number>();
+      for (const e of f[kind])
+        if (Math.abs(at.x - e.x) < viewX && Math.abs(at.y - e.y) < viewY) here.add(e.id);
+      const gone: number[] = [];
+      for (const id of known.keys()) if (!here.has(id)) gone.push(id);
+      for (const id of gone) known.delete(id);
+      if (gone.length) body += `,"${key}x":[${gone.join(',')}]`;
     }
-    return `{"type":"frame","t":${t},${body}}`;
+    if (!body) {
+      if (this.still) return;
+      this.still = true;
+    } else this.still = false;
+    return `{"type":"frame","t":${t}${body}}`;
   }
 }

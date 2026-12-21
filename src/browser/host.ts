@@ -1,8 +1,9 @@
+import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { readdirSync, readFileSync } from 'node:fs';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
-import { WebSocketServer, WebSocket } from 'ws';
+import { WebSocketServer, WebSocket, type RawData } from 'ws';
 import type { Runtime } from '../server/runtime.ts';
 import type { Account } from '../server/store.ts';
 import { Reader, Writer } from '../protocol/packet.ts';
@@ -13,55 +14,132 @@ import { command, creationKeys, type Command, type Event } from './messages.ts';
 import type { ClientAssets } from '../wz/assets.ts';
 import { itemDetail } from './items.ts';
 import { Portal } from '../server/portal.ts';
+import { Limiter, type Visitor } from '../server/visitors.ts';
 import { ProbeHub } from './probe.ts';
+import { Responder, Shelf, type Answer } from './responses.ts';
+import { TICKS } from './physics.ts';
 import { artModes, type ArtLibrary, type ArtMode } from '../server/art.ts';
 
+/** What sessions need of the host: finding and ending one another. */
+interface Hub {
+  readonly build: string;
+  /** Hand the game this ticket is for to the socket that shows it, if it is still going. */
+  resume(ticket: string, session: BrowserSession): boolean;
+  /** End whatever session has the account: whoever proves they own it gets it. */
+  evict(account: number): boolean;
+  /** Whether this visitor may try this account name again. */
+  mayTry(visitor: Visitor, name: string): boolean;
+  /** Note a failed try, or a new account, which costs the server as much. */
+  tried(visitor: Visitor, name?: string): void;
+}
 class BrowserSession {
   private readonly runtime: Runtime;
-  private readonly socket: WebSocket;
+  private readonly hub: Hub;
+  private readonly visitor: Visitor;
+  /** The connection the player is on now; a resumed game moves to a new one. */
+  socket: WebSocket;
   private readonly token = Symbol('browser session');
-  private account?: Account;
+  account?: Account;
   private player?: Player;
   private game?: Adventure;
+  /** Picks this game up again after its connection drops. */
+  ticket?: string;
+  /** Set while the connection is lost: when to stop waiting for it (epoch ms). */
+  until = 0;
   private budget = 100;
   private attempts = 0;
+  private failures = 0;
   private alive = true;
   private pending?: Promise<void>;
-  constructor(runtime: Runtime, socket: WebSocket) {
+  constructor(runtime: Runtime, socket: WebSocket, hub: Hub, visitor: Visitor) {
     this.runtime = runtime;
     this.socket = socket;
-    socket.on('message', (data, binary) => {
-      if (socket.readyState !== WebSocket.OPEN) return;
-      const { metrics } = this.runtime;
-      metrics.inbound++;
-      metrics.inboundBytes += (data as Buffer).length ?? 0;
-      try {
-        if (binary || --this.budget < 0) {
-          metrics.protocolErrors++;
-          return socket.close(1008);
-        }
-        const input = command.safeParse(JSON.parse(data.toString()));
-        if (!input.success) return this.error('Check your input and try again.');
-        this.route(input.data);
-      } catch (e) {
-        if (e instanceof SyntaxError) metrics.protocolErrors++;
-        else {
-          metrics.failures++;
-          console.error('Browser message failed', e);
-        }
-        socket.close(1007);
-      }
-    });
-    socket.on('error', () => socket.terminate());
-    socket.on('pong', () => {
-      this.alive = true;
-    });
+    this.hub = hub;
+    this.visitor = visitor;
     const world = this.world;
     this.send({
       type: 'hello',
       world: world.Name,
       channels: world.Channels,
       register: runtime.config.EnableAutoRegister,
+      build: hub.build,
+    });
+  }
+  message(data: RawData, binary: boolean) {
+    const { socket } = this;
+    if (socket.readyState !== WebSocket.OPEN) return;
+    const { metrics } = this.runtime;
+    metrics.inbound++;
+    metrics.inboundBytes += (data as Buffer).length ?? 0;
+    try {
+      if (binary || --this.budget < 0) {
+        metrics.protocolErrors++;
+        return socket.close(1008);
+      }
+      const input = command.safeParse(JSON.parse(data.toString()));
+      if (!input.success) return this.error('Check your input and try again.');
+      this.act(input.data);
+    } catch (e) {
+      if (!(e instanceof SyntaxError)) return this.failed('Browser message failed', e);
+      metrics.protocolErrors++;
+      socket.close(1007);
+    }
+  }
+  /** Carry out a command, whole or not at all. */
+  private act(msg: Command) {
+    const { player } = this;
+    // Moving changes nothing worth keeping a copy for.
+    if (!player || msg.type === 'walk' || msg.type === 'climb') return this.route(msg);
+    const undo = player.checkpoint();
+    try {
+      this.route(msg);
+    } catch (e) {
+      this.failed(`Command ${msg.type} failed`, e);
+      if (this.player !== player) return;
+      player.closeInteraction();
+      undo();
+      this.game?.changed();
+      this.error('That did not work, so nothing was changed.');
+    }
+  }
+  /** Note a failure. One is survivable; a connection that keeps failing is closed. */
+  failed(where: string, error: unknown) {
+    this.runtime.failed(where, error);
+    if (++this.failures < 5) return;
+    this.socket.close(1011, 'Too many failures');
+    if (this.until) this.until = 1;
+  }
+  /** Tell this page that its account is now played from another. */
+  replaced() {
+    this.send({ type: 'kicked', text: 'You signed in from somewhere else.' });
+    this.socket.close(1008, 'Signed in elsewhere');
+  }
+  pong() {
+    this.alive = true;
+  }
+  /** The connection is gone: wait a while for it to come back, if there is a game to come back to. */
+  pause() {
+    const seconds = this.runtime.config.ReconnectSeconds;
+    if (!this.game || !seconds) return false;
+    this.until = Date.now() + seconds * 1000;
+    this.game.pause();
+    return true;
+  }
+  /** Carry on over a new connection. */
+  resume(socket: WebSocket) {
+    this.socket = socket;
+    this.until = 0;
+    this.budget = 100;
+    this.alive = true;
+    this.issue();
+    this.game!.resume();
+  }
+  private issue() {
+    this.ticket = randomBytes(24).toString('base64url');
+    this.send({
+      type: 'ticket',
+      ticket: this.ticket,
+      seconds: this.runtime.config.ReconnectSeconds,
     });
   }
   private get world() {
@@ -85,6 +163,8 @@ class BrowserSession {
   private async login(input: Extract<Command, { type: 'login' }>) {
     if (++this.attempts > 8) return this.socket.close(1008, 'Too many login attempts');
     const { name, password, register } = input;
+    if (!this.hub.mayTry(this.visitor, name))
+      return this.error('Too many failed sign-ins. Try again in a few minutes.');
     const account = await this.runtime.store.login(
       name,
       password,
@@ -99,11 +179,18 @@ class BrowserSession {
           : ' until ' + new Date(ban.until).toUTCString().slice(5, 22) + ' UTC';
       return this.error('This account is banned' + until + (ban?.reason ? ': ' + ban.reason : '.'));
     }
+    if (account === 4) this.hub.tried(this.visitor, name);
+    else if (typeof account !== 'number' && account.fresh) this.hub.tried(this.visitor);
     if (typeof account === 'number')
       return this.error(
         account === 7 ? 'Server busy. Try again shortly.' : 'Check your account name and password.',
       );
-    if (!this.runtime.claim(account, this.token)) return this.error('Account already in use.');
+    if (
+      !this.runtime.claim(account, this.token) &&
+      // A game going elsewhere, or waiting for a lost connection, gives way to its owner signing in anew.
+      !(this.hub.evict(account.id) && this.runtime.claim(account, this.token))
+    )
+      return this.error('Account already in use.');
     this.account = account;
     this.list();
   }
@@ -147,6 +234,10 @@ class BrowserSession {
   }
   private route(msg: Command) {
     if (!this.account) {
+      if (msg.type === 'resume' && !this.pending) {
+        if (!this.hub.resume(msg.ticket, this)) this.send({ type: 'expired' });
+        return;
+      }
       if (msg.type === 'login' && !this.pending) {
         this.pending = this.login(msg)
           .catch(() => this.error('Sign in failed.'))
@@ -201,6 +292,8 @@ class BrowserSession {
       kick: (text) => {
         this.send({ type: 'kicked', text });
         this.socket.close(1008, 'Disconnected by an administrator');
+        // With no connection to close, stop waiting for one.
+        if (this.until) this.until = 1;
       },
       send: (packet) => this.game?.receive(packet),
       announce: (packet) => {
@@ -215,13 +308,15 @@ class BrowserSession {
     });
     this.player = player;
     this.game = new Adventure(player, this.send, this.runtime.client);
+    this.issue();
     player.join();
     this.game.snapshot();
   }
   /** Move this player and, if it controls the field, its monsters. */
   tick(frame: number, now: number) {
-    if (frame % 30 === 0) this.budget = 100;
-    if (frame % 450 === 0) {
+    if (frame % TICKS === 0) this.budget = 100;
+    if (frame % (60 * TICKS) === 0) this.failures = 0;
+    if (frame % (15 * TICKS) === 0 && !this.until) {
       if (!this.alive) return this.socket.terminate();
       this.alive = false;
       this.socket.ping();
@@ -229,13 +324,14 @@ class BrowserSession {
     this.game?.step(now);
   }
   /** Send what this player sees, once everyone has moved this tick. */
-  snapshot(frame: number) {
-    this.game?.snapshot(frame);
+  snapshot(frame: number, now: number) {
+    if (!this.until) this.game?.snapshot(frame, now);
   }
   private leave() {
     const p = this.player;
     this.game = undefined;
     this.player = undefined;
+    this.ticket = undefined;
     p?.leave();
   }
   async close() {
@@ -250,7 +346,11 @@ class BrowserSession {
 
 // Answer /wz/ requests from the client archive. Paths are validated and only
 // canvases, sounds and derived JSON are served, never raw archive bytes.
-function clientAsset(client: ClientAssets | undefined, url: string, art?: ArtLibrary) {
+async function clientAsset(
+  client: ClientAssets | undefined,
+  url: string,
+  art?: ArtLibrary,
+): Promise<(Answer & { ours?: true }) | undefined> {
   const json = (value: unknown) =>
     value === undefined
       ? undefined
@@ -297,7 +397,7 @@ function clientAsset(client: ClientAssets | undefined, url: string, art?: ArtLib
     const wz = `Sound/${file}.img/${rest.join('/')}`;
     art?.seen(wz);
     const ours = art?.sound(wz, mode);
-    if (ours) return ours;
+    if (ours) return { ...ours, ours: true };
     const body = client.sound(m[1]!);
     return body && { type: body.toString('latin1', 0, 4) === 'RIFF' ? 'audio/wav' : 'audio/mpeg', body };
   }
@@ -308,17 +408,25 @@ function clientAsset(client: ClientAssets | undefined, url: string, art?: ArtLib
   if ((m = path.match(/^png\/(.+\.img\/.+)$/))) {
     art?.seen(m[1]!);
     const ours = art?.image(m[1]!, mode);
-    if (ours) return ours;
-    const body = client.png(m[1]!);
+    if (ours) return { ...ours, ours: true };
+    const body = await client.png(m[1]!);
     return body && { type: 'image/png', body };
   }
 }
 
 // Serve a fixed manifest. No access to configuration, reference archives or saves.
 export async function startBrowser(runtime: Runtime, port = runtime.config.WebPort) {
-  const assets = new Map<string, { type: string; path: string; body?: Buffer }>();
+  const assets = new Map<
+    string,
+    { type: string; path: string; cache: string; answer?: Answer; links?: string }
+  >();
+  // The page's own code is checked for changes on every visit; pictures and the font keep for a while.
   function add(route: string, path: string, type: string) {
-    assets.set(route, { type, path });
+    assets.set(route, {
+      type,
+      path,
+      cache: type.startsWith('text/') ? 'no-cache' : 'public, max-age=86400',
+    });
   }
   add('/', 'web/index.html', 'text/html; charset=utf-8');
   const portal = runtime.config.EnableAdminPortal ? new Portal(runtime) : undefined;
@@ -328,15 +436,15 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
     add('/admin.js', 'dist/client/admin.js', 'text/javascript');
   }
   add('/style.css', 'web/style.css', 'text/css');
-  add('/woods.png', 'web/woods.png', 'image/png');
+  add('/woods.webp', 'web/woods.webp', 'image/webp');
   add(
     '/nunito.woff2',
     'node_modules/@fontsource-variable/nunito/files/nunito-latin-wght-normal.woff2',
     'font/woff2',
   );
-  add('/valley.png', 'web/valley.png', 'image/png');
-  add('/logo.png', 'docs/brand/razzle-logo.png', 'image/png');
-  add('/icon.png', 'docs/brand/razzle-icon.png', 'image/png');
+  add('/valley.webp', 'web/valley.webp', 'image/webp');
+  add('/logo.webp', 'web/logo.webp', 'image/webp');
+  add('/icon.webp', 'web/icon.webp', 'image/webp');
   // Every module of the browser build; the portal's own script only with the portal.
   let modules: string[] = [];
   try {
@@ -345,16 +453,43 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
     // Without a build the page loads nothing but the HTML; pnpm build makes one.
   }
   for (const file of modules) add('/' + file, 'dist/client/' + file, 'text/javascript');
+  // Fetch every module at once, rather than each as another is found to import it.
+  assets.get('/')!.links = modules.map((f) => `</${f}>; rel=modulepreload`).join(', ');
+  // The page's code is read now, so everyone gets one version until a restart,
+  // and named, so a page left open across an update knows to reload.
+  const version = createHash('sha1');
+  for (const asset of assets.values()) {
+    if (!asset.type.startsWith('text/')) continue;
+    try {
+      const body = readFileSync(asset.path);
+      asset.answer = { type: asset.type, body };
+      version.update(body);
+    } catch {
+      // Missing until built; asking for it says so.
+    }
+  }
+  const build = version.digest('base64url').slice(0, 12);
   // The probe lets a page evaluate test predicates, so only then may scripts use eval.
   const probe = runtime.config.EnableProbe ? new ProbeHub(runtime, () => address.port) : undefined;
   const security = {
     'X-Content-Type-Options': 'nosniff',
     'Content-Security-Policy':
-      "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'" +
+      // Stand-in icons are drawn by the page, which hands them out as blobs.
+      "default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'" +
       (probe ? "; script-src 'self' 'unsafe-eval'" : ''),
   };
+  const responder = new Responder(security);
+  /** Requests for client art, by visitor: enough for several busy maps at once, then a steady flow. */
+  const artwork = new Limiter(4000, 100);
+  /** Derived JSON as last sent: making a map's anew takes longer than sending it. */
+  const documents = new Shelf<Answer>(32 * 1024 * 1024);
   const http = createServer((req, res) => {
     const url = req.url ?? '';
+    const send = (answer: Answer, cache: string, extra?: Record<string, string>) =>
+      responder.send(req, res, answer, cache, extra).catch((e) => {
+        console.error('Response failed', url, e);
+        res.destroy();
+      });
     if (url === '/debug' || url.startsWith('/debug/') || url.startsWith('/debug?')) {
       if (!probe) return res.writeHead(404).end();
       if (!probe.allowed(req, allowedHost(req.headers.host ?? ''))) return res.writeHead(403).end();
@@ -368,38 +503,41 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
       if (portal.handle(req, res, new URL(url, 'http://portal'))) return;
     }
     if (req.method === 'GET' && url.startsWith('/wz/')) {
-      let found: { type: string; body: Buffer } | undefined;
-      try {
-        found = clientAsset(runtime.client, url, runtime.art);
-      } catch (e) {
-        console.error('Client asset failed', url, e);
-        return res.writeHead(500).end();
-      }
-      if (!found) return res.writeHead(404).end();
-      res.writeHead(200, {
-        'Content-Type': found.type,
-        // Derived JSON follows server changes. Canvas and sound bytes are stable;
-        // replacements can be redrawn, so those are checked again often.
-        'Cache-Control':
-          found.type === 'application/json'
+      const visitor = runtime.visitors.of(req);
+      if (!visitor.local && !artwork.take(visitor.key))
+        return res.writeHead(429, { 'Retry-After': String(artwork.wait(visitor.key)) }).end();
+      const serve = async () => {
+        const found = documents.get(url) ?? (await clientAsset(runtime.client, url, runtime.art));
+        if (!found) return void res.writeHead(404).end();
+        const json = found.type === 'application/json';
+        if (json && !url.includes('?')) documents.set(url, found);
+        await send(
+          found,
+          // Derived JSON follows server changes. Replacements can be redrawn, so
+          // those are checked again often. The client's own art never changes,
+          // but may be replaced: it shows at once while the browser checks.
+          json
             ? 'no-cache'
-            : url.includes('?art=')
+            : 'ours' in found
               ? 'private, max-age=60'
-              : 'private, max-age=3600',
-        ...security,
+              : `private, max-age=${url.includes('?art=') ? 60 : 86400}, stale-while-revalidate=604800`,
+        );
+      };
+      return void serve().catch((e) => {
+        console.error('Client asset failed', url, e);
+        if (!res.headersSent) res.writeHead(500);
+        res.end();
       });
-      return res.end(found.body);
     }
+    const json = (value: unknown) => ({
+      type: 'application/json',
+      body: Buffer.from(JSON.stringify(value)),
+    });
     const item = req.method === 'GET' && /^\/item\/(\d{1,9})\.json$/.exec(url);
     if (item) {
       const detail = itemDetail(runtime.data, runtime.client, Number(item[1]));
       if (!detail) return res.writeHead(404).end();
-      res.writeHead(200, {
-        'Content-Type': 'application/json',
-        'Cache-Control': 'no-cache',
-        ...security,
-      });
-      return res.end(JSON.stringify(detail));
+      return void send(json(detail), 'no-cache');
     }
     const skill = req.method === 'GET' && /^\/skill\/(\d{1,9})\.json$/.exec(url);
     if (skill) {
@@ -407,36 +545,79 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
       const levels = runtime.data.skills.get(id);
       if (!levels) return res.writeHead(404).end();
       const text = runtime.client?.skillText(id);
-      res.writeHead(200, {
-        'Content-Type': 'application/json',
-        'Cache-Control': 'private, max-age=3600',
-        ...security,
-      });
-      return res.end(
-        JSON.stringify({
+      return void send(
+        json({
           id,
           name: runtime.data.names.Skills[id] ?? 'Skill ' + id,
           max: Object.keys(levels).length,
           ...(text?.desc && { desc: text.desc }),
           levels: text?.levels ?? {},
         }),
+        'private, max-age=3600',
       );
     }
     // A query string (such as ?probe=name) does not change which file is served.
     const asset = assets.get(url.split('?')[0]!);
     if (req.method !== 'GET' || !asset) return res.writeHead(404).end();
     try {
-      asset.body ??= readFileSync(asset.path);
+      asset.answer ??= { type: asset.type, body: readFileSync(asset.path) };
     } catch {
       res.writeHead(503).end('Missing browser assets. Run pnpm build.');
       return;
     }
-    res.writeHead(200, { 'Content-Type': asset.type, ...security });
-    res.end(asset.body);
+    void send(asset.answer, asset.cache, asset.links ? { Link: asset.links } : undefined);
   });
   const ws = new WebSocketServer({ noServer: true, maxPayload: 2048, perMessageDeflate: false });
-  const sessions = new Map<WebSocket, BrowserSession>();
+  const sockets = new Map<WebSocket, BrowserSession>();
+  /** Every session, those waiting for a lost connection included. */
+  const sessions = new Set<BrowserSession>();
   const closing = new Set<Promise<void>>();
+  let stopping = false;
+  function end(session: BrowserSession) {
+    if (!sessions.delete(session)) return;
+    const task = session
+      .close()
+      .catch((e) => console.error('Browser disconnect failed', e))
+      .finally(() => closing.delete(task));
+    closing.add(task);
+  }
+  // Sign-ins are limited by visitor and account name, so a password cannot be
+  // guessed at by opening one connection after another, and by visitor alone,
+  // so nobody works through a list of names or fills the server with accounts.
+  const perName = new Limiter(10, 1 / 30),
+    perVisitor = new Limiter(20, 1 / 30);
+  /** Open connections of each visitor. */
+  const lines = new Map<string, number>();
+  const hub: Hub = {
+    build,
+    resume(ticket, session) {
+      const old = [...sessions].find((s) => s.ticket === ticket);
+      if (!old) return false;
+      // The old connection may look alive for a while after its browser has gone.
+      const { socket } = session,
+        lost = old.socket;
+      sockets.delete(lost);
+      lost.terminate();
+      sessions.delete(session);
+      sockets.set(socket, old);
+      old.resume(socket);
+      return true;
+    },
+    evict(account) {
+      const old = [...sessions].find((s) => s.account?.id === account);
+      if (!old) return false;
+      sockets.delete(old.socket);
+      old.replaced();
+      end(old);
+      return true;
+    },
+    mayTry: ({ key, local }, name) =>
+      perName.allows(key + ' ' + name.toLowerCase()) && (local || perVisitor.allows(key)),
+    tried({ key, local }, name) {
+      if (name) perName.spend(key + ' ' + name.toLowerCase());
+      if (!local) perVisitor.spend(key);
+    },
+  };
   http.on('upgrade', (req, socket, head) => {
     const host = req.headers.host ?? '';
     const origin = req.headers.origin;
@@ -447,11 +628,13 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
       (origin === 'http://' + host || origin === 'https://' + host)
     )
       return probe.upgrade(req, socket, head);
+    const visitor = runtime.visitors.of(req);
     if (
       req.url !== '/play' ||
+      (!visitor.local && (lines.get(visitor.key) ?? 0) >= runtime.config.MaxConnectionsPerVisitor) ||
       !allowedHost(host) ||
       (origin !== 'http://' + host && origin !== 'https://' + host) ||
-      sessions.size >= runtime.config.MaxConnections
+      sockets.size >= runtime.config.MaxConnections
     ) {
       runtime.metrics.rejected++;
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
@@ -459,15 +642,24 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
     }
     runtime.metrics.accepted++;
     ws.handleUpgrade(req, socket, head, (client) => {
-      const session = new BrowserSession(runtime, client);
-      sessions.set(client, session);
-      client.once('close', () => {
-        sessions.delete(client);
-        const task = session
-          .close()
-          .catch((e) => console.error('Browser disconnect failed', e))
-          .finally(() => closing.delete(task));
-        closing.add(task);
+      const session = new BrowserSession(runtime, client, hub, visitor);
+      lines.set(visitor.key, (lines.get(visitor.key) ?? 0) + 1);
+      sockets.set(client, session);
+      sessions.add(session);
+      // A resumed game moves between sockets, so each asks whose it is now.
+      client.on('message', (data, binary) => sockets.get(client)?.message(data, binary));
+      client.on('pong', () => sockets.get(client)?.pong());
+      client.on('error', () => client.terminate());
+      client.once('close', (code) => {
+        const left = lines.get(visitor.key)! - 1;
+        if (left) lines.set(visitor.key, left);
+        else lines.delete(visitor.key);
+        const owner = sockets.get(client);
+        sockets.delete(client);
+        if (!owner) return;
+        // 1006: the connection was lost, rather than closed by either side.
+        if (code === 1006 && !stopping && owner.pause()) return;
+        end(owner);
       });
     });
   });
@@ -489,34 +681,52 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
       (local.has(name) && host === `${name}:${address.port}`)
     );
   }
-  let frame = 0;
-  const timer = setInterval(() => {
-    frame++;
-    const now = Date.now();
-    // Everyone moves first, then each field's frame is built once and sent.
-    for (const step of [
-      (session: BrowserSession) => session.tick(frame, now),
-      (session: BrowserSession) => session.snapshot(frame),
-    ])
-      for (const [client, session] of sessions) {
-        if (client.readyState !== WebSocket.OPEN) continue;
-        try {
-          step(session);
-        } catch (e) {
-          console.error('Browser tick failed', e);
-          client.terminate();
-        }
+  let frame = 0,
+    shown = 0;
+  // The world moves in even steps of real time. When the process falls behind,
+  // it catches up by a few steps rather than slowing everyone down.
+  const step = 1000 / TICKS,
+    clock = () => performance.timeOrigin + performance.now();
+  let due = clock() + step;
+  const each = (work: (session: BrowserSession) => void) => {
+    for (const session of [...sessions])
+      try {
+        work(session);
+      } catch (e) {
+        session.failed('Browser tick failed', e);
       }
-  }, 1000 / 30);
+  };
+  function advance() {
+    if (clock() - due > step * 6) due = clock();
+    let moved = false;
+    for (; clock() >= due - 1; due += step) {
+      frame++;
+      moved = true;
+      const now = Date.now();
+      each((session) => {
+        if (session.until && session.until <= now) end(session);
+        else session.tick(frame, now);
+      });
+    }
+    // Everyone moves first, then each field's frame is built once and sent.
+    if (moved) {
+      shown++;
+      each((session) => session.snapshot(shown, due - step));
+    }
+    timer = setTimeout(advance, Math.max(0, due - clock()));
+  }
+  let timer = setTimeout(advance, step);
   return {
     port: address.port,
     probe,
     async close() {
-      clearInterval(timer);
+      stopping = true;
+      clearTimeout(timer);
       await probe?.shutdown();
       const stopped = new Promise<void>((resolve) => http.close(() => resolve()));
       const finished = new Promise<void>((resolve) => ws.close(() => resolve()));
-      for (const client of sessions.keys()) client.terminate();
+      for (const session of [...sessions]) if (session.until) end(session);
+      for (const client of sockets.keys()) client.terminate();
       await Promise.all([finished, stopped]);
       await Promise.all(closing);
     },

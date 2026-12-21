@@ -283,6 +283,7 @@ export interface Skill {
   WeaponDefense?: number;
   Speed?: number;
   Hp?: number;
+  Mp?: number;
   Mastery?: number;
   CostItem?: number;
   ItemCount?: number;

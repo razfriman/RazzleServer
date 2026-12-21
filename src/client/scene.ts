@@ -2,9 +2,13 @@ import type { Actor, Companion, Frame, MapView, Point, ReactorView } from '../br
 import type { SnowballView } from '../game/gmevents.ts';
 import { hero, monster, treasure } from './sprites.ts';
 import * as art from './art.ts';
+import { keep, measure } from './kept.ts';
+import { Sharpness } from './sharpness.ts';
+import { Turf } from './turf.ts';
 import { music, sfx } from './sound.ts';
 import type { Minimap } from './minimap.ts';
 import { drawEmblem } from './emblem.ts';
+import type { Predictor } from './predict.ts';
 import type { Sprite } from '../wz/assets.ts';
 import type { MobShow } from '../game/mobai.ts';
 const mobSound = (template: number, kind: string) => `Mob/${String(template).padStart(7, '0')}/${kind}`;
@@ -19,25 +23,47 @@ function ailments(c: Pen, list: [number, number][], x: number, y: number, now: n
 }
 type Pen = CanvasRenderingContext2D;
 function label(c: Pen, text: string, x: number, y: number, fg = '#fff', bg = '#152538dc') {
-  c.font = '900 14px Nunito, sans-serif';
-  c.textAlign = 'center';
-  c.fillStyle = bg;
-  const width = c.measureText(text).width + 16;
-  c.beginPath();
-  c.roundRect(x - width / 2, y - 15, width, 21, 6);
-  c.fill();
-  c.fillStyle = fg;
-  c.fillText(text, x, y);
+  keep(c, 'label' + fg + bg + text, x, y, () => {
+    const font = '900 14px Nunito, sans-serif';
+    const width = Math.ceil(measure(font, text)) + 16;
+    return {
+      left: -width / 2,
+      top: -15,
+      width,
+      height: 21,
+      paint(c) {
+        c.fillStyle = bg;
+        c.beginPath();
+        c.roundRect(-width / 2, -15, width, 21, 6);
+        c.fill();
+        c.font = font;
+        c.textAlign = 'center';
+        c.fillStyle = fg;
+        c.fillText(text, 0, 0);
+      },
+    };
+  });
 }
 // The original client's small square name tag below a character.
 function tag(c: Pen, text: string, x: number, y: number, fg = '#fff') {
-  c.font = '700 12px Nunito, sans-serif';
-  c.textAlign = 'center';
-  const width = Math.ceil(c.measureText(text).width) + 8;
-  c.fillStyle = '#000000a8';
-  c.fillRect(Math.round(x - width / 2), y, width, 16);
-  c.fillStyle = fg;
-  c.fillText(text, x, y + 12);
+  keep(c, 'tag' + fg + text, x, y, () => {
+    const font = '700 12px Nunito, sans-serif';
+    const width = Math.ceil(measure(font, text)) + 8;
+    return {
+      left: -width / 2,
+      top: 0,
+      width,
+      height: 16,
+      paint(c) {
+        c.fillStyle = '#000000a8';
+        c.fillRect(-width / 2, 0, width, 16);
+        c.font = font;
+        c.textAlign = 'center';
+        c.fillStyle = fg;
+        c.fillText(text, 0, 12);
+      },
+    };
+  });
 }
 /**
  * A stall's sign above its owner: the permit's icon, the title and how many
@@ -52,15 +78,34 @@ function stallSign(
   y: number,
   game = false,
 ) {
-  c.font = '800 13px Nunito, sans-serif';
-  c.textAlign = 'left';
-  const text = Math.ceil(c.measureText(title).width);
   const icon = art.icon(permit)?.[0];
+  const text = Math.ceil(measure('800 13px Nunito, sans-serif', title));
   const iconW = Math.min(icon?.w ?? 22, 26);
   const w = text + iconW + (game && inside >= 3 ? 74 : 52),
-    h = 30,
-    left = Math.round(x - w / 2),
-    top = Math.round(y - h);
+    h = 30;
+  const key = ['sign', !!icon && !!art.image(icon.src), permit, inside, game, title].join();
+  keep(c, key, x, y, () => ({
+    left: -w / 2 - 2,
+    top: -h - 2,
+    width: w + 4,
+    height: h + 10,
+    paint: (c) => paintSign(c, title, icon, inside, game, w, h, text),
+  }));
+  return { x: x - w / 2, y: y - h, w, h };
+}
+function paintSign(
+  c: Pen,
+  title: string,
+  icon: Sprite | undefined,
+  inside: number,
+  game: boolean,
+  w: number,
+  h: number,
+  text: number,
+) {
+  const left = -w / 2,
+    top = -h,
+    iconW = Math.min(icon?.w ?? 22, 26);
   const fill = c.createLinearGradient(0, top, 0, top + h);
   fill.addColorStop(0, game ? '#f3fbff' : '#fffaf0');
   fill.addColorStop(1, game ? '#cfe9ff' : '#ffe7b3');
@@ -78,14 +123,16 @@ function stallSign(
   // The pointer from the sign down to its owner.
   c.fillStyle = game ? '#3f7fd6' : '#d98b1c';
   c.beginPath();
-  c.moveTo(x - 6, top + h);
-  c.lineTo(x + 6, top + h);
-  c.lineTo(x, top + h + 7);
+  c.moveTo(-6, top + h);
+  c.lineTo(6, top + h);
+  c.lineTo(0, top + h + 7);
   c.fill();
   // Icons carry their own origin, so place the picture's box rather than its origin.
   if (icon)
     art.draw(c, icon, left + 8 - icon.x, top + Math.round((h - Math.min(icon.h, 26)) / 2) - icon.y);
   const textX = left + 14 + iconW;
+  c.font = '800 13px Nunito, sans-serif';
+  c.textAlign = 'left';
   c.fillStyle = game ? '#123a6b' : '#4a2a0c';
   c.fillText(title, textX, top + 20);
   c.font = '800 11px Nunito, sans-serif';
@@ -97,30 +144,47 @@ function stallSign(
     textX + text + 6,
     top + 20,
   );
-  return { x: left, y: top, w, h };
 }
 /** A guild's name under a member's, with its emblem to the left as the client shows it. */
 function guildTag(c: Pen, g: NonNullable<Actor['guild']>, x: number, y: number) {
-  const [name, shape, back, mark, colour] = g;
-  c.font = '700 12px Nunito, sans-serif';
-  c.textAlign = 'center';
-  const emblem = shape !== undefined && back && mark !== undefined && colour;
-  const text = Math.ceil(c.measureText(name).width) + 8;
-  const width = text + (emblem ? 20 : 0);
-  const left = Math.round(x - width / 2);
-  c.fillStyle = '#000000a8';
-  c.fillRect(left, y, width, 16);
-  if (emblem) drawEmblem(c, { shape, back, mark, color: colour }, left + 2, y + 1, 14);
-  c.fillStyle = '#ffe9a8';
-  c.fillText(name, left + (emblem ? 20 : 0) + text / 2, y + 12);
+  keep(c, 'guild' + g.join(), x, y, () => {
+    const [name, shape, back, mark, colour] = g;
+    const font = '700 12px Nunito, sans-serif';
+    const emblem = shape !== undefined && back && mark !== undefined && colour;
+    const text = Math.ceil(measure(font, name)) + 8;
+    const width = text + (emblem ? 20 : 0);
+    const left = -width / 2;
+    return {
+      left,
+      top: 0,
+      width,
+      height: 16,
+      paint(c) {
+        c.fillStyle = '#000000a8';
+        c.fillRect(left, 0, width, 16);
+        if (emblem) drawEmblem(c, { shape, back, mark, color: colour }, left + 2, 1, 14);
+        c.font = font;
+        c.textAlign = 'center';
+        c.fillStyle = '#ffe9a8';
+        c.fillText(name, left + (emblem ? 20 : 0) + text / 2, 12);
+      },
+    };
+  });
 }
 /** A quest badge over an NPC: gold ! for a new quest, grey ? in progress, glowing gold ? to turn in. */
 function questMark(c: Pen, mark: 'new' | 'busy' | 'ready', x: number, y: number, now: number) {
-  const bob = Math.sin(now / 260) * 3,
-    r = 13;
+  const r = 13,
+    out = r * 2.2;
+  keep(c, 'quest' + mark, x, y + Math.sin(now / 260) * 3, () => ({
+    left: -out,
+    top: -out,
+    width: out * 2,
+    height: out * 2,
+    paint: (c) => paintMark(c, mark, r),
+  }));
+}
+function paintMark(c: Pen, mark: 'new' | 'busy' | 'ready', r: number) {
   const gold = mark !== 'busy';
-  c.save();
-  c.translate(x, y + bob);
   if (mark === 'ready') {
     const glow = c.createRadialGradient(0, 0, 4, 0, 0, r * 2.2);
     glow.addColorStop(0, '#ffe58a99');
@@ -145,24 +209,33 @@ function questMark(c: Pen, mark: 'new' | 'busy' | 'ready', x: number, y: number,
   c.textAlign = 'center';
   c.textBaseline = 'middle';
   c.fillText(mark === 'new' ? '!' : '?', 0, 1.5);
-  c.restore();
 }
 /** A monster's HP bar: a dark rounded frame with a fill from green to red. */
 function hpBar(c: Pen, x: number, y: number, frac: number, width = 54) {
-  const f = Math.max(0, Math.min(1, frac));
-  c.fillStyle = '#0b1424d9';
-  c.beginPath();
-  c.roundRect(x - width / 2 - 2, y - 2, width + 4, 9, 4);
-  c.fill();
-  const g = c.createLinearGradient(0, y, 0, y + 5);
-  const [top, bottom] =
-    f > 0.5 ? ['#a6f07a', '#4bb83a'] : f > 0.2 ? ['#ffd86b', '#e59b1c'] : ['#ff8c7a', '#d8352a'];
-  g.addColorStop(0, top);
-  g.addColorStop(1, bottom);
-  c.fillStyle = g;
-  c.beginPath();
-  c.roundRect(x - width / 2, y, Math.max(2, width * f), 5, 2.5);
-  c.fill();
+  // Half a unit is finer than the eye follows, and few enough lengths to keep.
+  const f = Math.max(0, Math.min(1, frac)),
+    fill = Math.max(2, Math.round(width * f * 2) / 2);
+  const tone = f > 0.5 ? 0 : f > 0.2 ? 1 : 2;
+  const box = { left: -width / 2 - 2, top: -2, width: width + 4, height: 9 };
+  const paint = (c: Pen) => {
+    c.fillStyle = '#0b1424d9';
+    c.beginPath();
+    c.roundRect(box.left, box.top, box.width, box.height, 4);
+    c.fill();
+    const g = c.createLinearGradient(0, 0, 0, 5);
+    const [top, bottom] = [
+      ['#a6f07a', '#4bb83a'],
+      ['#ffd86b', '#e59b1c'],
+      ['#ff8c7a', '#d8352a'],
+    ][tone]!;
+    g.addColorStop(0, top!);
+    g.addColorStop(1, bottom!);
+    c.fillStyle = g;
+    c.beginPath();
+    c.roundRect(-width / 2, 0, fill, 5, 2.5);
+    c.fill();
+  };
+  keep(c, ['hp', tone, fill, width].join(), x, y, () => ({ ...box, paint }));
 }
 /** Combo orbs circle the warrior: the skill's own orb art, else a golden glow. */
 function comboOrbs(c: Pen, n: number, x: number, y: number, now: number) {
@@ -188,10 +261,18 @@ function comboOrbs(c: Pen, n: number, x: number, y: number, now: number) {
   c.globalAlpha = 1;
 }
 function shadow(c: Pen, x: number, y: number) {
-  c.fillStyle = '#232b3544';
-  c.beginPath();
-  c.ellipse(x, y, 23, 5, 0, 0, 2 * Math.PI);
-  c.fill();
+  keep(c, 'shadow', x, y, () => ({
+    left: -23,
+    top: -5,
+    width: 46,
+    height: 10,
+    paint(c) {
+      c.fillStyle = '#232b3544';
+      c.beginPath();
+      c.ellipse(0, 0, 23, 5, 0, 0, 2 * Math.PI);
+      c.fill();
+    },
+  }));
 }
 // Tile the actual sloping footholds. Decoration is seeded by position so it stays still as the camera moves.
 function ledge(c: Pen, x: number, y: number, x2: number, y2: number, id: number) {
@@ -242,9 +323,80 @@ interface Snap {
   mobs: Map<number, Mob>;
   companions: Map<number, Companion>;
 }
-/** How far behind the newest snapshot the view runs, so there is always a
- * later snapshot to move toward. The server sends 30 a second. */
-const interpDelay = 50;
+/** How far behind the newest snapshot the view runs, in milliseconds, so there
+ * is always a later one to move toward: at least one of the server's steps, and
+ * more on a connection whose messages arrive unevenly. */
+const tickMs = 1000 / 30,
+  leastDelay = 50,
+  mostDelay = 220;
+/** How long a chat balloon stays over its speaker. */
+const balloonTime = 5000;
+/** A line of chat over a player's head, in the client's style: a rounded box with a tail. */
+function balloon(c: Pen, lines: string[], x: number, y: number, mine: boolean) {
+  keep(c, 'say' + mine + lines.join('\n'), x, y, () => {
+    const font = '700 13px Nunito, sans-serif';
+    const width = Math.ceil(Math.max(28, ...lines.map((l) => measure(font, l)))) + 18,
+      height = lines.length * 16 + 11,
+      top = -height - 8,
+      left = -width / 2;
+    return {
+      left: left - 2,
+      top: top - 2,
+      width: width + 4,
+      height: height + 12,
+      paint(c) {
+        c.beginPath();
+        c.roundRect(left, top, width, height, 8);
+        c.moveTo(-6, top + height - 0.5);
+        c.lineTo(0, top + height + 7);
+        c.lineTo(6, top + height - 0.5);
+        c.lineJoin = 'round';
+        c.lineWidth = 2.5;
+        c.strokeStyle = mine ? '#8a6424' : '#3b5a78';
+        c.stroke();
+        c.fillStyle = mine ? '#fffbe9' : '#fbfdff';
+        c.fill();
+        c.font = font;
+        c.textAlign = 'center';
+        c.fillStyle = '#25313d';
+        lines.forEach((l, i) => c.fillText(l, 0, top + 18 + i * 16));
+      },
+    };
+  });
+}
+/** A number or word that jumps off whoever was hit. */
+function popup(c: Pen, text: string, color: string, x: number, y: number) {
+  keep(c, 'pop' + color + text, x, y, () => {
+    const font = '1000 25px Nunito';
+    const width = Math.ceil(measure(font, text)) + 8;
+    return {
+      left: -width / 2,
+      top: -28,
+      width,
+      height: 40,
+      paint(c) {
+        c.font = font;
+        c.textAlign = 'center';
+        c.strokeStyle = '#522233';
+        c.lineWidth = 5;
+        c.lineJoin = 'round';
+        c.fillStyle = color;
+        c.strokeText(text, 0, 0);
+        c.fillText(text, 0, 0);
+      },
+    };
+  });
+}
+/** A stretch of drawn turf, as part of the ground. */
+function ground(line: MapView['lines'][number]) {
+  return {
+    left: line.x - 6,
+    top: Math.min(line.y, line.y2) - 22,
+    right: line.x2 + 12,
+    bottom: Math.max(line.y, line.y2) + 36,
+    draw: (c: Pen) => ledge(c, line.x, line.y, line.x2, line.y2, line.id),
+  };
+}
 const dropFlight = 600,
   dropArc = 60;
 interface MobState {
@@ -331,8 +483,28 @@ export class Scene {
   private reactors = new Map<number, ReactorView & { from: number; since: number }>();
   private taken: (Frame['drops'][number] & { by: number; start: number })[] = [];
   private dying: (MobState & { start: number })[] = [];
+  /** Moves this player's own character ahead of the server, when the page has one running. */
+  predictor?: Predictor;
+  private balloons = new Map<number, { lines: string[]; start: number }>();
   private pops: { text: string; at: Point; start: number; color: string }[] = [];
   private camera?: Point;
+  /** Draw a coconut someone has hit, unless it hangs still again. True when nothing more is to be drawn. */
+  private shaken(c: Pen, s: art.MapScene, { nut, x, y, flip }: art.Piece, now: number) {
+    const state = this.nuts.get(nut!.name);
+    const look = state && s.nuts?.[nut!.look];
+    if (!look) return false;
+    // A shaken coconut plays its hit once; a fallen or burst one plays out, then is gone.
+    const anim = state.state === 2 ? look.fall : state.state === 3 ? look.burst : look.hit;
+    const since = now - state.since;
+    if (since >= anim.reduce((n, f) => n + Math.max(30, f.delay ?? 100), 0)) return state.state >= 2;
+    art.animate(c, [art.frameAt(anim, since, false).frame], 0, x, y, flip, 1, 0.6);
+    return true;
+  }
+  /** The client's scenery and the scene it came from, or the turf drawn without it. */
+  private scenery: ReturnType<typeof art.scenery> = [];
+  private sceneryOf?: art.MapScene;
+  private turf?: Turf;
+  private sharpness = new Sharpness();
   private last = 0;
   private opened = 0;
   private tune?: number;
@@ -367,6 +539,9 @@ export class Scene {
   /** Local clock minus server clock, taken from the fastest arrival. */
   private offset = Infinity;
   private arrival = 0;
+  /** How late messages have lately come after the fastest, and how far behind the view runs for it. */
+  private jitter = 0;
+  private delay = leastDelay;
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d', { alpha: false })!;
@@ -377,15 +552,17 @@ export class Scene {
   private view(now: number) {
     const s = this.snaps;
     if (!s.length) return;
-    const rt = now - this.offset - interpDelay;
+    const rt = now - this.offset - this.delay;
     let a = 0;
     while (a + 1 < s.length && s[a + 1]!.t <= rt) a++;
     const b = Math.min(a + 1, s.length - 1);
     if (a === b && a > 0) a--;
     const A = s[a]!,
       B = s[b]!;
-    const span = B.t - A.t;
-    const k = span > 0 ? Math.max(0, Math.min(1.5, (rt - A.t) / span)) : 1;
+    // Nothing is sent while nothing moves, so what moved after a silence did so
+    // in its last step, not all through it.
+    const span = Math.min(B.t - A.t, tickMs * 1.5);
+    const k = span > 0 ? Math.max(0, Math.min(1.5, (rt - (B.t - span)) / span)) : 1;
     const at = <T extends Point>(to: T, from: T | undefined) =>
       from
         ? {
@@ -405,11 +582,15 @@ export class Scene {
   open(field: MapView) {
     this.field = field;
     this.minimap?.open(field);
+    this.sharpness.rest();
+    this.turf?.close();
+    this.turf = new Turf(field.lines.map(ground));
     this.frame = undefined;
     this.camera = undefined;
     this.positions.clear();
     this.snaps = [];
     this.offset = Infinity;
+    this.balloons.clear();
     this.swings.clear();
     this.mobs.clear();
     this.acts.clear();
@@ -420,7 +601,7 @@ export class Scene {
     this.pops = [];
     this.effects = [];
     this.opened = performance.now();
-    this.backdrop.src = field.id < 100000000 ? '/valley.png' : '/woods.png';
+    this.backdrop.src = field.id < 100000000 ? '/valley.webp' : '/woods.webp';
     this.tune = undefined;
     if (!this.active) {
       this.active = true;
@@ -456,6 +637,11 @@ export class Scene {
     this.offset =
       lag - this.offset > 250 ? lag : Math.min(lag, this.offset + (now - this.arrival) * 0.002);
     this.arrival = now;
+    // Late messages push the view back quickly; a steady connection brings it forward slowly.
+    const late = lag - this.offset;
+    this.jitter = late > this.jitter ? late : this.jitter + (late - this.jitter) * 0.004;
+    const delay = Math.min(mostDelay, Math.max(leastDelay, tickMs + 8 + this.jitter));
+    this.delay += (delay - this.delay) * (delay > this.delay ? 0.2 : 0.02);
     this.snaps.push({
       t: frame.t,
       players: new Map(frame.players.map((p) => [p.id, p])),
@@ -527,6 +713,25 @@ export class Scene {
         }
         this.mobs.delete(id);
       }
+  }
+  /** Show what a player said over their head. */
+  say(id: number, text: string) {
+    const c = this.ctx;
+    c.save();
+    c.font = '700 13px Nunito, sans-serif';
+    const lines: string[] = [];
+    let line = '';
+    for (const word of text.match(/\S{1,18}/g) ?? []) {
+      const next = line ? line + ' ' + word : word;
+      if (line && c.measureText(next).width > 150) {
+        lines.push(line);
+        line = word;
+      } else line = next;
+    }
+    c.restore();
+    if (line) lines.push(line);
+    if (lines.length > 6) lines.splice(6, Infinity, '…');
+    if (lines.length) this.balloons.set(id, { lines, start: performance.now() });
   }
   pickup(id: number, by: number) {
     const d = this.frame?.drops.find((x) => x.id === id);
@@ -875,7 +1080,7 @@ export class Scene {
     if (!field || !frame) return;
     const c = this.ctx,
       canvas = this.canvas,
-      dpr = Math.min(devicePixelRatio, 2);
+      dpr = Math.min(devicePixelRatio, this.sharpness.cap);
     const cw = Math.round(innerWidth * dpr),
       ch = Math.round(innerHeight * dpr);
     if (canvas.width !== cw || canvas.height !== ch) {
@@ -885,11 +1090,21 @@ export class Scene {
     const scale = dpr * Math.max(0.66, Math.min(innerWidth / 980, innerHeight / 620, 1.75));
     const w = cw / scale,
       h = ch / scale;
+    this.sharpness.frame(now - this.last, devicePixelRatio);
     const dt = Math.min(80, now - this.last);
     this.last = now;
     const view = this.view(now);
     const mine = view?.players.find((v) => v.p.id === field.self);
     if (!view || !mine) return;
+    // Your own character answers your keys at once instead of waiting for the server.
+    const own = this.predictor?.at(now);
+    if (own) {
+      mine.x = own.x;
+      mine.y = own.y;
+      mine.vx = own.moving ? 1 : 0;
+      mine.vy = own.climbing ? 1 : 0;
+      if (mine.p.act !== 'dead') mine.p = { ...mine.p, act: own.act, left: own.left };
+    }
     const me = { ...mine.p, x: mine.x, y: mine.y };
     this.minimap?.draw(
       me,
@@ -943,33 +1158,16 @@ export class Scene {
     }
     c.translate(ox, oy);
     const t = now - this.opened;
-    const onScreen = (x: number, y: number, m = 300) =>
-      x + ox > -m && x + ox < w + m && y + oy > -m && y + oy < h + m;
     if (s) {
-      for (const layer of s.layers)
-        for (const p of layer) {
-          if (!onScreen(p.x, p.y, 700)) continue;
-          const nut = p.nut && this.nuts.get(p.nut.name);
-          const look = nut && s.nuts?.[p.nut!.look];
-          if (nut && look) {
-            // A shaken coconut plays its hit once; a fallen or burst one plays out, then is gone.
-            const anim = nut.state === 2 ? look.fall : nut.state === 3 ? look.burst : look.hit;
-            const since = now - nut.since;
-            const length = anim.reduce((n, f) => n + Math.max(30, f.delay ?? 100), 0);
-            if (since < length) {
-              const { frame } = art.frameAt(anim, since, false);
-              art.animate(c, [frame], 0, p.x, p.y, p.flip, 1, 0.6);
-              continue;
-            }
-            if (nut.state >= 2) continue;
-          }
-          art.animate(c, p.frames, t, p.x, p.y, p.flip, 1, 0.6);
-        }
-    } else
-      for (const line of field.lines) {
-        if (line.x + ox > w || line.x2 + ox < 0 || line.y + oy > h + 140 || line.y + oy < -140) continue;
-        ledge(c, line.x, line.y, line.x2, line.y2, line.id);
+      if (this.sceneryOf !== s) {
+        this.sceneryOf = s;
+        this.scenery = art.scenery(s);
       }
+      for (const p of this.scenery) {
+        if (p.nut && this.shaken(c, s, p, now)) continue;
+        if (p.left < w - ox && p.right > -ox && p.top < h - oy && p.bottom > -oy) p.draw(c, t);
+      }
+    } else this.turf!.draw(c, scale, ox, oy, cw, ch);
     // Snowball: each lane's snowman, standing or fallen, and its giant ball, rolling.
     if (s?.snow && this.snow)
       this.snow.lanes.forEach((lane, i) => {
@@ -1005,8 +1203,8 @@ export class Scene {
           c.lineWidth = 2;
           c.stroke();
         }
-        label(c, '↑ ' + name, 0, -52);
         c.restore();
+        label(c, '↑ ' + name, x, y - 81);
       }
     for (const r of this.reactors.values()) {
       if (r.x + ox < -260 || r.x + ox > w + 260 || r.y + oy < -260 || r.y + oy > h + 260) continue;
@@ -1158,7 +1356,7 @@ export class Scene {
           : (p.act === 'ladder' || p.act === 'rope') && !climbing
             ? 0
             : now + p.id * 53;
-        if (art.drawLook(c, look, action, time, x, y, !p.left, !attacking)) {
+        if (art.drawLook(c, look, action, time, x, y, !p.left, !attacking, true)) {
           if (p.orbs) comboOrbs(c, p.orbs, x, y, now);
           if (p.ailments) ailments(c, p.ailments, x, y, now);
           tag(c, p.name, x, y + 4, p.id === me.id ? '#fff' : '#94f3ff');
@@ -1197,20 +1395,23 @@ export class Scene {
     for (const v of view.companions)
       if (v.p.kind === 'summon' || v.p.kind === 'stall' || v.p.kind === 'game' || v.p.kind === 'mist')
         this.companion(c, v.p, v.x, v.y, now);
+    for (const [id, b] of this.balloons) {
+      const at = this.positions.get(id);
+      const left = b.start + balloonTime - now;
+      if (left <= 0) this.balloons.delete(id);
+      else if (at) {
+        c.globalAlpha = Math.min(1, left / 250);
+        balloon(c, b.lines, at.x, at.y - 78, id === me.id);
+        c.globalAlpha = 1;
+      }
+    }
     this.drawEffects(c, now);
     this.pops = this.pops.filter((v) => now - v.start < 900);
     for (const pop of this.pops) {
       const t = (now - pop.start) / 900;
       if (t < 0) continue;
       c.globalAlpha = Math.min(1, 3 * (1 - t));
-      c.font = '1000 25px Nunito';
-      c.textAlign = 'center';
-      c.strokeStyle = '#522233';
-      c.lineWidth = 5;
-      c.lineJoin = 'round';
-      c.fillStyle = pop.color;
-      c.strokeText(pop.text, pop.at.x, pop.at.y - 66 - t * 55);
-      c.fillText(pop.text, pop.at.x, pop.at.y - 66 - t * 55);
+      popup(c, pop.text, pop.color, pop.at.x, pop.at.y - 66 - t * 55);
       c.globalAlpha = 1;
     }
     // A boss's HP runs across the top of the screen, and the clock moves down below it.

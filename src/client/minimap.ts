@@ -25,6 +25,10 @@ export class Minimap {
   private dpr = 1;
   private retry?: ReturnType<typeof setTimeout>;
   private tries = 0;
+  /** What the last picture showed: the markers, over which base and with which NPCs. */
+  private shown = '';
+  private shownOn?: HTMLCanvasElement;
+  private shownNpcs?: MapView['npcs'];
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d')!;
@@ -209,6 +213,16 @@ export class Minimap {
     const view = this.view;
     view.x = Math.round(Math.min(cw - w, Math.max(0, mine.x - w / 2)) * this.dpr) / this.dpr;
     view.y = Math.round(Math.min(ch - h, Math.max(0, mine.y - h / 2)) * this.dpr) / this.dpr;
+    // Nothing to do while every marker stays within a fraction of a pixel.
+    const spots = [me, ...players].map((p) => {
+      const a = this.at(p);
+      return Math.round(a.x * this.dpr * 2) + ',' + Math.round(a.y * this.dpr * 2);
+    });
+    const now = spots.join(' ');
+    if (this.shown === now && this.shownOn === this.base && this.shownNpcs === this.field.npcs) return;
+    this.shown = now;
+    this.shownOn = this.base;
+    this.shownNpcs = this.field.npcs;
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.clearRect(0, 0, this.canvas.width, this.canvas.height);
     c.drawImage(this.base, -view.x * this.dpr, -view.y * this.dpr);

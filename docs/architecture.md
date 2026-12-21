@@ -10,11 +10,21 @@ Each connection is a browser session. It validates every incoming [command](../s
 
 The game logic is written as handlers for the original v40b request layouts, and its results are v40b response layouts. That keeps the [handler table](../src/game/handlers.ts) and its tests unchanged and gives every feature one implementation. [Adventure](../src/browser/adventure.ts) sits between the browser and the game: it turns each command into a request for the player's handler, and reads each response the game sends that player into a browser event, such as a chat line, an NPC dialogue or a stat change. These messages never leave the process; they are not encrypted and no socket carries them.
 
-The server simulates the player's movement against the map's footholds 30 times a second and sends each player a snapshot of everyone and everything nearby with each tick. The browser draws 50 ms behind the newest snapshot and moves things smoothly between snapshots. The first player on a map drives its monsters with the [herd](../src/browser/mobs.ts), which uses each monster's own speed and the original client's stand, walk and turn timing.
+The server simulates the player's movement against the map's footholds 30 times a second and sends each player what changed nearby with each tick: rows for whoever moved, names and looks when they first come into view or change, and the ids of what left. The browser keeps the rest and draws other players and monsters slightly behind the newest snapshot, moving them smoothly between snapshots: 50 ms on a steady connection, up to 220 ms on one whose messages arrive unevenly. The first player on a map drives its monsters with the [herd](../src/browser/mobs.ts), which uses each monster's own speed and the original client's stand, walk and turn timing.
 
 ## Message processing and benchmarks
 
 Writers start at 48 bytes by default. Pass a capacity hint for predictable larger responses. A response sent to everyone on a map is built once and shared, because readers never change it.
+
+### Your own character
+
+Your own character doesn't wait for the server. The [movement code](../src/client/physics.ts) runs on both sides, and the browser's [predictor](../src/client/predict.ts) moves the character as a key is pressed. It numbers each movement key. With its snapshots the server reports the character's exact state, the last key it had reached and how many ticks ago that was. The browser compares that with where it had the character at that moment. If they differ (a blow, a slow, a portal), it takes the server's state, replays the keys pressed since and works the difference off over about a tenth of a second. The server still decides everything: a changed browser only shows its own player something untrue.
+
+The [renderer](../src/client/scene.ts) draws only what is in view, and [keeps](../src/client/kept.ts) names, bars, balloons and composed characters as finished pictures instead of painting them every frame. A kept picture's key must name everything it shows. On a dense screen that stays slow, the page [draws fewer pixels](../src/client/sharpness.ts), and goes back if that doesn't help. PNG compression of client art runs off the main thread, because one large background takes longer than a step of the game.
+
+### Lost connections
+
+When a connection drops without being closed, the player stands still in the game for `ReconnectSeconds` (30 by default). They can still be hurt. The page keeps trying to connect and presents the ticket it was given on entering, which works once and brings back the same game, party quest included. If the time is up or the server restarted, the page signs in again and enters with the same character, using the sign-in it holds in memory while it is open. Closing the page or leaving ends the game at once. A page left open across an update reloads itself, because the greeting names the build of the page's code.
 
 Run `pnpm bench` repeatedly under the same Node version and machine load. The [benchmark](../test/bench.ts) reports median nanoseconds to read and write a short chat response, and how many bytes 20,000 of them keep alive. It then signs in 16 browser players on one map, has one walk back and forth, and reports how evenly another player's frames arrive (median and 95th-percentile gap, ideally about 33 ms) and how many bytes each player receives a second. Last, 24 players hunt on Henesys Hunting Ground I (about 40 monsters), walking, jumping and attacking for ten seconds; it reports how busy the event loop was (`huntEventLoopPercent`, which includes the players' own sockets in the same process) and the bytes each player receives a second. Real network latency and rendering need separate measurement.
 
@@ -22,13 +32,13 @@ Run `pnpm bench` repeatedly under the same Node version and machine load. The [b
 
 Each channel maintains its own player index and creates a field on first use. The fields share static cache definitions. Live monsters, drops, shops, controllers, respawn timers and players belong to the field. One channel cannot see another channel's live objects. A world-scoped lookup handles whispers.
 
-A one-second timer processes respawns, drop expiry, buffs, events, ships and trade timeouts. The web server's 30 Hz timer moves players and monsters and checks that connections are alive. An empty field can be evicted after two minutes once pending respawns are resolved. The first player on a field drives its monsters; control passes on when that player leaves.
+A one-second timer processes respawns, drop expiry, buffs, events, ships and trade timeouts. The web server moves players and monsters in fixed steps, 30 a second, and checks that connections are alive. If the process falls behind, it catches up by at most a few steps. An empty field can be evicted after two minutes once pending respawns are resolved. The first player on a field drives its monsters; control passes on when that player leaves.
 
 The server runs on a single Node event loop. A game handler completes synchronously before the next command can change the same state. Account hashing is asynchronous. SQLite writes and broadcasts to crowded maps can limit throughput. Use the smoke command to compare changes under the same conditions. A distributed deployment would need shared account leases, durable writes and routed world messages. Running multiple copies against the same database is unsupported.
 
 ## Durable state
 
-SQLite uses WAL mode. A character row holds a JSON snapshot and indexed ownership and name fields. SQLite enforces case-insensitive name uniqueness per world. An account can create three characters per world. Each account has one vault per world.
+SQLite uses WAL mode with `synchronous=NORMAL`, so a save doesn't hold the game up while the disk flushes. A crash of the server loses nothing already saved. A power cut or a crash of the whole machine can lose the most recent saves, but doesn't corrupt the database. A character row holds a JSON snapshot and indexed ownership and name fields. SQLite enforces case-insensitive name uniqueness per world. An account can create three characters per world. Each account has one vault per world.
 
 A successful game action marks its character dirty, and the character is saved after the action. Pure movement and chat require no character write. Storage changes commit the character and vault together. Trades and player shops validate proposed snapshots and commit the pair in a single transaction before delivering inventory changes. Pending offers, active buffs, drops and monsters are transient.
 

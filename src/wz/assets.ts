@@ -12,7 +12,7 @@ import {
   type Props,
   type Value,
 } from './archive.ts';
-import { png } from './png.ts';
+import { pngLater } from './png.ts';
 import { readReactorKind, readReactors } from './reactors.ts';
 import type { ReactorSpawn } from '../game/reactors.ts';
 
@@ -226,6 +226,7 @@ function attackFor(weapon: number) {
 export class ClientAssets {
   readonly archive: WzSource;
   private readonly pngs = new Map<string, Buffer>();
+  private readonly encoding = new Map<string, Promise<Buffer>>();
   private pngBytes = 0;
   private readonly memo = new Map<string, unknown>();
   private zmap?: Map<string, number>;
@@ -323,21 +324,28 @@ export class ClientAssets {
   }
 
   /** PNG bytes for a canvas path. Only canvases are served. */
-  png(path: string): Buffer | undefined {
-    const hit = this.pngs.get(path);
+  async png(path: string): Promise<Buffer | undefined> {
+    const hit = this.pngs.get(path) ?? this.encoding.get(path);
     if (hit) return hit;
     const found = this.archive.find(path);
     if (!found || !isCanvas(found.value)) return;
     const c: Canvas = found.value;
-    const body = png(c.width, c.height, pixels(c));
-    this.pngs.set(path, body);
-    this.pngBytes += body.length;
-    for (const [k, v] of this.pngs) {
-      if (this.pngBytes < 96 << 20) break;
-      this.pngs.delete(k);
-      this.pngBytes -= v.length;
+    // Several players may ask for one picture before it is ready.
+    const work = pngLater(c.width, c.height, pixels(c));
+    this.encoding.set(path, work);
+    try {
+      const body = await work;
+      this.pngs.set(path, body);
+      this.pngBytes += body.length;
+      for (const [k, v] of this.pngs) {
+        if (this.pngBytes < 96 << 20) break;
+        this.pngs.delete(k);
+        this.pngBytes -= v.length;
+      }
+      return body;
+    } finally {
+      this.encoding.delete(path);
     }
-    return body;
   }
   /** Audio bytes for a sound such as "Bgm00/FloralLife" or "Weapon/swordL/Attack". */
   sound(name: string): Buffer | undefined {

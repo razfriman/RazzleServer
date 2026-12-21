@@ -21,9 +21,9 @@ export class Limiter {
     if (!entry) return 0;
     return Math.max(0, entry.amount - ((this.now() - entry.at) / 1000) * this.perSecond);
   }
-  /** Whether the visitor has anything left. */
+  /** Whether the visitor has a whole one left. */
   allows(key: string) {
-    return this.current(key) < this.burst;
+    return this.current(key) + 1 <= this.burst;
   }
   /** Spend some of the allowance, past its end if it comes to that. */
   spend(key: string, amount = 1) {
@@ -32,10 +32,11 @@ export class Limiter {
   }
   /** Spend one if there is one to spend. */
   take(key: string) {
-    if (this.current(key) + 1 > this.burst) return false;
+    if (!this.allows(key)) return false;
     this.spend(key);
     return true;
   }
+  /** Start this visitor's allowance afresh. */
   forget(key: string) {
     this.spent.delete(key);
   }
@@ -60,6 +61,12 @@ function group(address: string) {
   return all.slice(0, 4).join(':') + '::/64';
 }
 
+export interface Visitor {
+  /** Who limits count against. */
+  key: string;
+  /** This machine talking to itself, which has no such limits. */
+  local: boolean;
+}
 export class Visitors {
   private readonly trusted = new BlockList();
   constructor(proxies: readonly string[]) {
@@ -69,8 +76,8 @@ export class Visitors {
       this.trusted.addSubnet(address, Number(bits ?? (family === 'ipv6' ? 128 : 32)), family);
     }
   }
-  /** The visitor a request comes from, and whether that is this machine talking to itself. */
-  of(req: IncomingMessage) {
+  /** The visitor a request comes from. */
+  of(req: IncomingMessage): Visitor {
     const peer = plain(req.socket.remoteAddress);
     const kind = isIP(peer);
     const viaProxy = !!kind && this.trusted.check(peer, kind === 6 ? 'ipv6' : 'ipv4');

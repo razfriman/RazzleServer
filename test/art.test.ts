@@ -70,6 +70,14 @@ test('replacements are tracked, switched and served in place of client art', { s
   const marked = await bytes('/wz/png/Mob/0100100.img/move/0?art=mark');
   assert.notDeepEqual(marked, await bytes('/wz/png/Mob/0100100.img/move/0'));
   assert.equal((await fetch(base + '/wz/png/Mob/0100100.img/stand/0?art=other')).status, 404);
+  // The client's own pictures show at once on a later visit; ours may be redrawn, so are checked.
+  const cache = async (path: string) => (await fetch(base + path)).headers.get('cache-control');
+  assert.match((await cache('/wz/png/Mob/0100100.img/move/0?art=new'))!, /stale-while-revalidate/);
+  assert.equal(await cache('/wz/png/Mob/0100100.img/stand/0?art=new'), 'private, max-age=60');
+  // Asked for by several players at once, a picture is encoded once.
+  const { client } = runtime;
+  const [one, two] = await Promise.all([0, 1].map(() => client!.png('Mob/0100100.img/hit1/0')));
+  assert.equal(one, two);
   assert.equal((await bytes('/wz/sound/UI/BtMouseClick.mp3?art=new')).toString(), 'ID3 test sound');
   assert.notEqual((await bytes('/wz/sound/UI/BtMouseClick.mp3')).toString(), 'ID3 test sound');
 

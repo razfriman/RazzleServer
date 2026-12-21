@@ -4,7 +4,7 @@ import { loadData, type Data } from '../game/data.ts';
 import { Social } from '../game/social.ts';
 import { Channel } from '../game/field.ts';
 import { loadLoot } from '../game/loot.ts';
-import { Store } from './store.ts';
+import { Store, type Account } from './store.ts';
 import { ClientAssets } from '../wz/assets.ts';
 import { LiveSettings } from './settings.ts';
 import { ArtLibrary } from './art.ts';
@@ -25,7 +25,7 @@ export class Runtime {
   /** Replacements for the client's art and sound, and what players have seen. */
   readonly art?: ArtLibrary;
   /** Which connection holds each signed-in account, so an account plays once at a time. */
-  private readonly owners = new Map<number, { owner: symbol; evict: () => void; session?: object }>();
+  private readonly owners = new Map<number, symbol>();
   readonly visitors: Visitors;
   private timer?: NodeJS.Timeout;
   constructor(config: Config, data = loadData(config.CacheFolder)) {
@@ -65,20 +65,13 @@ export class Runtime {
     this.metrics.failures++;
     console.error(where, error);
   };
-  /**
-   * Take an account for one connection. Whoever proves they own it gets it: a
-   * connection that already had it saves its player and ends first.
-   */
-  claim(account: number, owner: symbol, evict: () => void, session?: object) {
-    this.owners.get(account)?.evict();
-    this.owners.set(account, { owner, evict, session });
+  claim(account: Account, owner: symbol) {
+    if (this.owners.has(account.id)) return false;
+    this.owners.set(account.id, owner);
+    return true;
   }
-  /** Whoever holds an account now. */
-  holder(account: number) {
-    return this.owners.get(account)?.session;
-  }
-  release(account: number, owner: symbol) {
-    if (this.owners.get(account)?.owner === owner) this.owners.delete(account);
+  release(account: Account, owner: symbol) {
+    if (this.owners.get(account.id) === owner) this.owners.delete(account.id);
   }
   snapshot() {
     const mem = process.memoryUsage();

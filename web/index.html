@@ -5,27 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#193752" />
     <title>RazzleServer · Play</title>
-    <link rel="icon" href="/icon.png" />
+    <link rel="icon" type="image/webp" href="/icon.webp" />
     <link rel="stylesheet" href="/style.css" />
     <script type="module" src="/main.js"></script>
   </head>
-  <body>
+  <body class="client">
     <main id="home">
-      <div id="leaves"></div>
-      <div id="menu">
-        <img src="/logo.png" alt="RazzleServer" id="logo" draggable="false" />
-        <button id="play" class="gold" disabled>
-          <svg viewBox="0 0 24 24"><path d="M5 4Q5 1 8 3L21 11Q23 12 21 14L8 22Q5 23 5 20Z" /></svg>Play
-          now
-        </button>
-        <button id="signin" disabled>
-          <svg viewBox="0 0 24 24">
-            <circle cx="12" cy="7" r="5" />
-            <path d="M2 22V19C2 11 22 11 22 19V22Z" /></svg
-          >Sign in
-        </button>
-        <button id="register" class="link" hidden>Create account</button>
-      </div>
       <canvas id="lobby" aria-hidden="true"></canvas>
       <div id="stage">
         <form class="step panel" data-for="title" id="board" autocomplete="on">
@@ -130,7 +115,6 @@
         <button id="bt-wselect" type="button" class="cb blue">Change world</button>
       </div>
       <aside id="status"><i></i><span id="server">Connecting…</span></aside>
-      <small>RAZZLESERVER &nbsp; / &nbsp; v55</small>
     </main>
     <section id="game" hidden>
       <canvas id="world" aria-label="Game field"></canvas>
@@ -141,6 +125,7 @@
         <strong id="place"></strong><span id="channel"></span>
         <canvas id="minimap" aria-label="Minimap" title="Minimap (M)"></canvas>
       </div>
+      <div id="timers" role="group" aria-label="Buffs"></div>
       <div id="ticker" hidden><span></span></div>
       <div id="invites" hidden aria-live="polite"></div>
       <div id="announce" hidden role="status"></div>
@@ -156,24 +141,6 @@
             aria-label="Chat"
           />
         </form>
-      </div>
-      <div id="hud">
-        <div id="portrait"><canvas width="84" height="84" id="avatar"></canvas><b id="level"></b></div>
-        <div id="vitals">
-          <div><strong id="player"></strong><span id="cash"></span></div>
-          <div class="bar"><meter id="hp"></meter><label for="hp"></label></div>
-          <div class="bar"><meter id="mp"></meter><label for="mp"></label></div>
-          <div class="bar"><meter id="xp"></meter><label for="xp"></label></div>
-        </div>
-        <div id="shortcuts">
-          <button data-action="talk">Talk<kbd>E</kbd></button>
-          <button data-action="attack">Attack<kbd>X</kbd></button>
-          <button data-action="loot">Loot<kbd>Z</kbd></button>
-          <button data-action="potion">Potion<kbd>H</kbd></button>
-          <button id="bag">Bag<kbd>I</kbd></button>
-          <button id="stats">Stats<kbd>C</kbd></button>
-          <button id="options">Menu<kbd>Esc</kbd></button>
-        </div>
       </div>
       <div id="desk"></div>
       <div id="sb-pop" popover></div>
@@ -218,7 +185,9 @@
         <button id="left" aria-label="Move left">◀</button
         ><button id="right" aria-label="Move right">▶</button
         ><button data-action="drop" aria-label="Drop through platform">▼</button
-        ><button data-action="portal">Gate</button><button data-action="jump">Jump</button>
+        ><button data-action="talk">Talk</button><button data-action="portal">Gate</button
+        ><button data-action="loot">Loot</button><button data-action="attack">Attack</button
+        ><button data-action="jump">Jump</button>
       </div>
     </section>
     <nav>
