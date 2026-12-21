@@ -58,14 +58,14 @@ test('browser players party, add buddies and trade', { timeout: 20000 }, async (
   await bo.read('community', (c) => c.buddies.some((b) => b.name === 'Annie' && b.online && !b.pending));
 
   // Ann trades a stack of her starting potions and some mesos for nothing.
-  const potion = start.items.findIndex((i) => i.slot > 0 && i.id === 2000000);
+  const potion = start.items.find((i) => i.slot > 0 && i.id === 2000000)!.uid;
   const id = 2000000;
   const before = count(bobby, id);
   ann.send({ type: 'trade', op: 'invite', id: bo.id });
   await bo.read('community', (c) => c.trade?.state === 'invited' && c.trade.theirs?.name === 'Annie');
   bo.send({ type: 'trade', op: 'accept' });
   await ann.read('community', (c) => c.trade?.state === 'open');
-  ann.send({ type: 'trade', op: 'item', index: potion, quantity: 1 });
+  ann.send({ type: 'trade', op: 'item', uid: potion, quantity: 1 });
   ann.send({ type: 'trade', op: 'meso', amount: 1 });
   await bo.read('community', (c) => c.trade?.theirs?.items[0]?.id === id && c.trade.theirs.meso === 1);
   ann.send({ type: 'trade', op: 'confirm' });

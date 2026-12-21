@@ -4,8 +4,8 @@ import { mountNeed, mountSlot, mountState, riding } from '../game/mounts.ts';
 import { Carnival } from '../game/carnival.ts';
 import { point, type Skill } from '../game/data.ts';
 import { specialKind, specials } from '../client/cashitems.ts';
-import { tab } from '../game/character.ts';
-import { bodySlots } from '../game/inventory.ts';
+import { tab, type Item } from '../game/character.ts';
+import { bodySlots, held } from '../game/inventory.ts';
 import {
   attackRefusal,
   beholderMastery,
@@ -109,6 +109,10 @@ export class Adventure {
       .replace(/#h ?#/g, c.name)
       .replace(/\r\n|\r/g, '\n');
   }
+  /** The character may have changed outside an action: send it again. */
+  changed() {
+    this.statsDirty = this.communityDirty = true;
+  }
   private packet(op: number, w: Writer) {
     this.p.handle(op, new Reader(w.build()));
     this.p.flush();
@@ -203,7 +207,9 @@ export class Adventure {
         break;
       }
       case Out.MapClock:
-        if (r.u8() === 2) this.send({ type: 'clock', seconds: r.i32() });
+        if (r.u8() === 2) {
+          this.send({ type: 'clock', seconds: r.i32() });
+        }
         break;
       case Out.NpcEnterField: {
         // An NPC that appeared after the map was drawn, as one a quest calls up.
@@ -441,6 +447,7 @@ export class Adventure {
       slots: 16,
       meso: vault.meso,
       items: vault.items.map((i) => ({
+        uid: i.uid,
         id: i.id,
         quantity: i.quantity,
         name: data.names.Items[i.id] ?? 'Item ' + i.id,
@@ -533,11 +540,12 @@ export class Adventure {
         },
       }),
       ...(this.p.admin && { admin: { ...this.tools.flags } }),
-      items: c.items.map(({ id, slot, quantity, bonus, slots, successes, pet, serial }) => ({
+      items: c.items.map(({ uid, id, slot, quantity, bonus, slots, successes, pet }) => ({
+        uid,
         id,
         slot,
         quantity,
-        ...(pet && { pet: { ...pet, out: !!serial && this.p.companions.petSerial === serial } }),
+        ...(pet && { pet: { ...pet, out: this.p.companions.petUid === uid } }),
         ...(bonus && Object.values(bonus).some(Boolean) && { bonus }),
         ...(slots !== undefined && { slots }),
         ...(successes && { successes }),
@@ -1070,15 +1078,18 @@ export class Adventure {
         return go(w(0).u8(4).string(op.text.trim()));
       }
       case 'list': {
-        const item = op.index !== undefined ? p.c.items[op.index] : undefined;
-        if (!mine || mine.opened || !item || item.slot <= 0 || !op.price) return;
-        if (item.serial) return this.notice('Cash items cannot be sold in a stall.');
+        const item = held(p.c, op.uid);
+        if (!mine || mine.opened || !item || !op.price) return;
+        if (item.cash) return this.notice('Cash items cannot be sold in a stall.');
         const each = Math.min(op.each ?? 1, item.quantity);
         const bundles = Math.max(1, Math.min(op.bundles ?? 1, Math.floor(item.quantity / each)));
         return go(w(22).u8(tab(item.id)).i16(item.slot).i16(bundles).i16(each).i32(op.price));
       }
       case 'unlist':
-        if (mine && !mine.opened && op.index !== undefined) go(w(27).i16(op.index));
+        if (mine && !mine.opened) {
+          const at = mine.view(p).listings.findIndex((l) => l.uid === op.uid);
+          if (at >= 0) go(w(27).i16(at));
+        }
         return;
       case 'start':
         if (!mine || mine.opened) return;
@@ -1097,12 +1108,14 @@ export class Adventure {
         return;
       }
       case 'buy': {
-        if (!p.merchant || mine || op.index === undefined) return;
-        const listing = p.merchant.view(p).listings[op.index];
+        if (!p.merchant || mine) return;
+        const { listings } = p.merchant.view(p);
+        const at = listings.findIndex((l) => l.uid === op.uid);
+        const listing = listings[at];
         if (!listing) return;
         const n = Math.min(op.bundles ?? 1, listing.bundles);
         if (p.c.meso < n * listing.price) return this.notice("You don't have enough mesos.");
-        return go(w(23).u8(op.index).i16(n));
+        return go(w(23).u8(at).i16(n));
       }
       case 'chat':
         if (p.merchant && op.text) go(w(6).string(op.text));
@@ -1135,9 +1148,9 @@ export class Adventure {
         if (op.amount) go(w(16).i32(op.amount));
         return;
       case 'item': {
-        const item = op.index !== undefined ? p.c.items[op.index] : undefined;
+        const item = held(p.c, op.uid);
         const view = p.trade?.view(p);
-        if (!item || item.slot <= 0 || !view) return;
+        if (!item || !view) return;
         const taken = new Set(view.mine.items.map((i) => i.at));
         const at = [1, 2, 3, 4, 5, 6, 7, 8, 9].find((n) => !taken.has(n));
         if (!at) return this.notice('The trade window is full.');
@@ -1430,8 +1443,8 @@ export class Adventure {
   /** Cash items that take a message, a destination or a choice, through the client's handler. */
   private special(msg: Extract<Command, { type: 'special' }>) {
     const { c } = this.p,
-      item = c.items[msg.index];
-    if (!item || item.slot <= 0 || !specials.has(item.id)) return;
+      item = held(c, msg.uid);
+    if (!item || !specials.has(item.id)) return;
     const w = new Writer().i16(item.slot).i32(item.id),
       kind = specialKind(item.id);
     if (kind === 'rock') {
@@ -1462,9 +1475,8 @@ export class Adventure {
       here: { id: c.map, name: name(c.map), allowed: !(limit & 0x40) && !this.p.instance },
     });
   }
-  private use(index: number) {
-    const { c, data } = this.p,
-      item = c.items[index];
+  private use(item: Item | undefined) {
+    const { c, data } = this.p;
     if (!item) return;
     const ref = data.items.get(item.id);
     if (!ref) return;
@@ -1545,11 +1557,11 @@ export class Adventure {
         this.communityDirty = true;
         return this.guild(msg);
       case 'item':
-        return this.use(msg.index);
+        return this.use(c.items.find((i) => i.uid === msg.uid));
       case 'dropItem': {
-        const item = c.items[msg.index];
-        if (!item || item.slot <= 0 || !c.hp) return;
-        if (item.serial) return this.notice('Cash items cannot be dropped.');
+        const item = held(c, msg.uid);
+        if (!item || !c.hp) return;
+        if (item.cash) return this.notice('Cash items cannot be dropped.');
         const n = Math.min(msg.quantity, item.quantity);
         return this.packet(
           In.InventoryChangeSlot,
@@ -1561,9 +1573,9 @@ export class Adventure {
         if (c.meso < msg.amount) return this.notice('You do not have that many mesos.');
         return this.packet(In.MesoDrop, new Writer().i32(msg.amount));
       case 'use': {
-        const i = c.items.findIndex((item) => item.id === msg.id && item.slot > 0);
-        if (i < 0) return this.notice(`No ${p.data.names.Items[msg.id] ?? 'items'} left.`);
-        return this.use(i);
+        const item = c.items.find((i) => i.id === msg.id && i.slot > 0);
+        if (!item) return this.notice(`No ${p.data.names.Items[msg.id] ?? 'items'} left.`);
+        return this.use(item);
       }
       case 'special':
         return this.special(msg);
@@ -1598,8 +1610,8 @@ export class Adventure {
         return;
       }
       case 'sell': {
-        const item = c.items[msg.index];
-        if (!p.shop || !item || item.slot <= 0) return;
+        const item = held(c, msg.uid);
+        if (!p.shop || !item) return;
         const n = Math.min(msg.quantity ?? item.quantity, item.quantity);
         this.packet(In.NpcShop, new Writer().u8(1).i16(item.slot).i32(item.id).i16(n));
         return;
@@ -1617,7 +1629,7 @@ export class Adventure {
       case 'cash': {
         if (msg.op !== 'open') {
           if (p.busy || !c.hp) return this.notice('Finish what you are doing first.');
-          shopCommand(p, msg.op, String(msg.n ?? 0), msg.name);
+          shopCommand(p, msg.op, String((msg.op === 'claim' ? msg.uid : msg.n) ?? 0), msg.name);
           this.statsDirty = true;
         }
         return this.send({ type: 'cash', ...cashView(p, msg.op === 'open') });
@@ -1639,13 +1651,7 @@ export class Adventure {
         let refusal: string | undefined;
         if (msg.op !== 'open') {
           if (p.busy || !c.hp) return this.notice('Finish what you are doing first.');
-          if (msg.op === 'sell')
-            refusal = sell(
-              p,
-              msg.index !== undefined ? c.items[msg.index] : undefined,
-              msg.quantity ?? 1,
-              msg.price ?? 0,
-            );
+          if (msg.op === 'sell') refusal = sell(p, held(c, msg.uid), msg.quantity ?? 1, msg.price ?? 0);
           else if (msg.id === undefined) return;
           else refusal = msg.op === 'buy' ? buy(p, msg.id) : settle(p, msg.id);
           if (refusal) this.notice(refusal);
@@ -1674,15 +1680,15 @@ export class Adventure {
         if (p.storageFee === undefined) return;
         const w = new Writer();
         if (msg.op === 'put') {
-          const item = c.items[msg.index ?? -1];
-          if (!item || item.slot <= 0) return;
+          const item = held(c, msg.uid);
+          if (!item) return;
           w.u8(4)
             .i16(item.slot)
             .i32(item.id)
             .i16(Math.min(msg.quantity ?? item.quantity, item.quantity));
         } else if (msg.op === 'take') {
           // The server counts storage items per inventory tab.
-          const item = p.vault.items[msg.index ?? -1];
+          const item = p.vault.items.find((i) => i.uid === msg.uid);
           if (!item) return;
           const type = tab(item.id);
           w.u8(3)
@@ -1755,9 +1761,9 @@ export class Adventure {
         if (!c.hp) this.packet(In.ChangeField, new Writer().u8(this.seq).i32(0).string(''));
         break;
       case 'potion': {
-        const i = c.items.findIndex((item) => item.id === 2000000);
-        if (i < 0) this.notice('No Red Potions left.');
-        else if (c.hp < c.maxHp) this.use(i);
+        const potion = c.items.find((i) => i.id === 2000000);
+        if (!potion) this.notice('No Red Potions left.');
+        else if (c.hp < c.maxHp) this.use(potion);
         else this.notice('HP is full.');
         break;
       }

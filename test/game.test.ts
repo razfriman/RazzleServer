@@ -6,7 +6,7 @@ import test, { type TestContext } from 'node:test';
 import { settings } from '../src/config.ts';
 import { Store } from '../src/server/store.ts';
 import { point } from '../src/game/data.ts';
-import { gainExp, type Character } from '../src/game/character.ts';
+import { gainExp, type Character, newUid } from '../src/game/character.ts';
 import { grant, find, move } from '../src/game/inventory.ts';
 import { loadLoot, rollLoot } from '../src/game/loot.ts';
 
@@ -65,9 +65,9 @@ test('rings go on four fingers, pendants round the neck, and hats only on pets t
   const c = character('Jeweller');
   c.level = 70;
   const own = (id: number) => {
-    const serial = String(Math.floor(Math.random() * 1e15));
-    assert(grant(c, data, id, 1, { id, slot: 0, quantity: 0, serial }), 'grant ' + id);
-    return c.items.find((i) => i.serial === serial)!;
+    const uid = newUid();
+    assert(grant(c, data, id, 1, { uid, id, slot: 0, quantity: 1, cash: true }), 'grant ' + id);
+    return c.items.find((i) => i.uid === uid)!;
   };
   // A wedding ring fits any finger but not the pendant's place.
   assert.equal(move(c, data, own(1112803), -17), undefined);

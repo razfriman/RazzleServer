@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { newUid } from '../src/game/character.ts';
 import { Writer } from '../src/protocol/packet.ts';
 import { In } from '../src/protocol/opcodes.ts';
 import { point } from '../src/game/data.ts';
@@ -500,13 +501,13 @@ test('Guild quest: register, join in strategy time, then Sharenian stage by stag
   const bare = rest[0]!;
   for (const p of players)
     if (p !== bare)
-      p.c.items.push({ id: protectorRock, uid: 'rock' + p.c.id, quantity: 1, slot: -4, slots: 0 });
+      p.c.items.push({ id: protectorRock, uid: newUid(), quantity: 1, slot: -4, slots: 0 });
   for (const p of players) pq.enter(p, gq.door);
   advance(10000);
   assert.equal(bare.c.hp, 0, 'the air kills a member without the rock');
   assert(a.c.hp > 0);
   for (const p of players) p.c.hp = p.c.maxHp;
-  bare.c.items.push({ id: protectorRock, uid: 'rock' + bare.c.id, quantity: 1, slot: -4, slots: 0 });
+  bare.c.items.push({ id: protectorRock, uid: newUid(), quantity: 1, slot: -4, slots: 0 });
   // The castle door: three parts of the statues' pattern, each a statue longer.
   const door = a.field;
   for (let part = 1; part <= 3; part++) {

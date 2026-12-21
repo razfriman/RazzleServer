@@ -71,8 +71,8 @@ export function summary(w: Writer, c: Character) {
 }
 export function itemData(w: Writer, i: Item, data: Data) {
   const ref = data.items.get(i.id)!;
-  w.i32(i.id).bool(!!i.serial);
-  if (i.serial) w.i64(BigInt(i.serial));
+  w.i32(i.id).bool(!!i.cash);
+  if (i.cash) w.i64(BigInt(i.uid));
   w.i64(i.expires ? BigInt(i.expires) : permanent);
   if (i.pet)
     return w

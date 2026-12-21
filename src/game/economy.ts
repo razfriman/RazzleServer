@@ -6,7 +6,7 @@ import { canTrade, find, grant, move, quantityChange, remove } from './inventory
 import { readBook } from './jobs.ts';
 import { feedMount } from './mounts.ts';
 import { catchMob } from './catching.ts';
-import { maxMeso, tab } from './character.ts';
+import { maxMeso, split, tab } from './character.ts';
 import type { NpcInfo, Offer } from './data.ts';
 import { near, type Drop } from './field.ts';
 
@@ -22,11 +22,11 @@ export function inventory(p: Player, op: number, r: Reader) {
       if (!item) return p.stats();
       if (to === 0) {
         if (
-          item.serial ||
+          item.cash ||
           from < 0 ||
           amount <= 0 ||
           amount > item.quantity ||
-          !field.drop(0, c.id, p.body.position, item.id, amount, item, undefined, true)
+          !field.drop(0, c.id, p.body.position, item.id, amount, split(item, amount), undefined, true)
         )
           return p.stats();
         p.send(remove(c, item, amount));
@@ -222,11 +222,11 @@ export function storage(p: Player, r: Reader, fee: number) {
       id = r.i32(),
       quantity = r.i16();
     const item = find(c, tab(id), slot);
-    if (slot <= 0 || !item || item.serial || item.id !== id || quantity < 1 || quantity > item.quantity)
+    if (slot <= 0 || !item || item.cash || item.id !== id || quantity < 1 || quantity > item.quantity)
       return p.send(reply(8));
     if (vault.items.length >= vaultSlots) return p.send(reply(12));
     if (!p.money(-fee)) return p.send(reply(11));
-    vault.items.push({ ...item, id, quantity, slot: 0 });
+    vault.items.push({ ...split(item, quantity), slot: 0 });
     p.send(remove(c, item, quantity));
     storagePacket(p, reply(9), flag(tab(id)));
   } else if (action === 3) {

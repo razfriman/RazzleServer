@@ -168,7 +168,7 @@ function evolve(p: Player, pet: Item, into: number) {
   if (pet.pet && pet.pet.name === (p.data.names.Items[before] ?? '').slice(0, 13))
     pet.pet.name = (p.data.names.Items[into] ?? pet.pet.name).slice(0, 13);
   for (const w of transform(p.data, pet, into)) p.send(w);
-  if (pet.serial === p.companions.petSerial) p.companions.redrawPet();
+  if (pet.uid === p.companions.petUid) p.companions.redrawPet();
   p.dirty = true;
 }
 function dragons(again: boolean): (p: Player, q: QuestData) => Script {
@@ -191,11 +191,11 @@ function dragons(again: boolean): (p: Player, q: QuestData) => Script {
       )
         return void (yield say("Your heart's not ready yet? Come back when it is."));
       const into = adult(p, again ? pet.id : undefined);
-      const { serial } = pet;
+      const { uid } = pet;
       const act: QuestAct = { items: [{ id: Rock, count: -1 }], meso: -10000 };
       if (!(yield* handOver(p, q, act, 'cash'))) return;
       // Finishing puts fresh copies of the bag's items in place: find the pet again.
-      const now = p.c.items.find((i) => i.serial === serial);
+      const now = p.c.items.find((i) => i.uid === uid);
       if (now) evolve(p, now, into);
       // Re-evolving can be done again whenever the player likes.
       if (again) resetQuest(p, q.id);

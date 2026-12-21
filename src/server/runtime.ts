@@ -4,10 +4,11 @@ import { loadData, type Data } from '../game/data.ts';
 import { Social } from '../game/social.ts';
 import { Channel } from '../game/field.ts';
 import { loadLoot } from '../game/loot.ts';
-import { Store, type Account } from './store.ts';
+import { Store } from './store.ts';
 import { ClientAssets } from '../wz/assets.ts';
 import { LiveSettings } from './settings.ts';
 import { ArtLibrary } from './art.ts';
+import { Visitors } from './visitors.ts';
 
 // The game world: data, saves, channels and their clock. Players reach it
 // through the browser server in src/browser/host.ts.
@@ -24,12 +25,14 @@ export class Runtime {
   /** Replacements for the client's art and sound, and what players have seen. */
   readonly art?: ArtLibrary;
   /** Which connection holds each signed-in account, so an account plays once at a time. */
-  private readonly owners = new Map<number, symbol>();
+  private readonly owners = new Map<number, { owner: symbol; evict: () => void; session?: object }>();
+  readonly visitors: Visitors;
   private timer?: NodeJS.Timeout;
   constructor(config: Config, data = loadData(config.CacheFolder)) {
     this.config = config;
     this.data = data;
     this.settings = new LiveSettings(config, this.channels);
+    this.visitors = new Visitors(config.TrustedProxies);
     if (!data.maps.get(config.DefaultMapId)?.Portals.length) throw Error('Invalid DefaultMapId');
     const loot = loadLoot(config.CacheFolder, data, process.env.RAZZLE_DROP_SQL);
     for (const world of config.Worlds) {
@@ -37,6 +40,7 @@ export class Runtime {
       for (let i = 0; i < world.Channels; i++) {
         const channel = new Channel(world, i, data, loot, social);
         channel.settings = this.settings;
+        channel.failed = this.failed;
         this.channels.push(channel);
       }
     }
@@ -56,13 +60,25 @@ export class Runtime {
   channel(world: number, index: number) {
     return this.channels.find((ch) => ch.world.Id === world && ch.index === index);
   }
-  claim(account: Account, owner: symbol) {
-    if (this.owners.has(account.id)) return false;
-    this.owners.set(account.id, owner);
-    return true;
+  /** Something in the world went wrong; the part it happened in was skipped and the rest carries on. */
+  readonly failed = (where: string, error: unknown) => {
+    this.metrics.failures++;
+    console.error(where, error);
+  };
+  /**
+   * Take an account for one connection. Whoever proves they own it gets it: a
+   * connection that already had it saves its player and ends first.
+   */
+  claim(account: number, owner: symbol, evict: () => void, session?: object) {
+    this.owners.get(account)?.evict();
+    this.owners.set(account, { owner, evict, session });
   }
-  release(account: Account, owner: symbol) {
-    if (this.owners.get(account.id) === owner) this.owners.delete(account.id);
+  /** Whoever holds an account now. */
+  holder(account: number) {
+    return this.owners.get(account)?.session;
+  }
+  release(account: number, owner: symbol) {
+    if (this.owners.get(account)?.owner === owner) this.owners.delete(account);
   }
   snapshot() {
     const mem = process.memoryUsage();
@@ -87,7 +103,7 @@ export class Runtime {
     this.metrics.start(this, this.config.MetricsIntervalSeconds);
     this.timer = setInterval(() => {
       const now = Date.now();
-      for (const channel of this.channels) channel.tick(now);
+      for (const channel of this.channels) channel.guard('Channel failed', () => channel.tick(now));
     }, 1000);
     return this;
   }

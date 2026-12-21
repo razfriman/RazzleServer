@@ -1,8 +1,8 @@
 import { Writer, type Reader } from '../protocol/packet.ts';
 import { Out } from '../protocol/opcodes.ts';
 import { appearance, itemData, update } from '../protocol/character.ts';
-import { maxMeso, tab, type Item } from './character.ts';
-import { find, grant, remove } from './inventory.ts';
+import { maxMeso, split, type Item } from './character.ts';
+import { find, grant, held, remove } from './inventory.ts';
 import { Merchant, stallRefusal } from './merchant.ts';
 import type { Player } from './player.ts';
 
@@ -35,12 +35,13 @@ function plan(from: Offer, to: Offer) {
   c.meso += to.meso - from.meso;
   const packets = [update(c, 'meso')];
   for (const i of from.items.values()) {
-    const item = find(c, tab(i.id), i.slot);
-    if (!item || item.id !== i.id || item.quantity < i.quantity) return;
+    const item = held(c, i.uid);
+    if (!item || item.quantity < i.quantity) return;
     packets.push(remove(c, item, i.quantity));
   }
   for (const i of to.items.values()) {
-    const added = grant(c, from.player.data, i.id, i.quantity, i);
+    const item = held(to.player.c, i.uid);
+    const added = item && grant(c, from.player.data, i.id, i.quantity, split(item, i.quantity));
     if (!added) return;
     packets.push(...added);
   }
@@ -165,7 +166,7 @@ export class Trade {
       const item = find(p.c, type, slot);
       if (
         !item ||
-        item.serial ||
+        item.cash ||
         slot <= 0 ||
         quantity < 1 ||
         quantity > item.quantity ||
@@ -174,7 +175,7 @@ export class Trade {
         a.items.has(target)
       )
         return;
-      if ([...a.items.values()].some((i) => tab(i.id) === type && i.slot === slot)) return;
+      if ([...a.items.values()].some((i) => i.uid === item.uid)) return;
       const offered = { ...item, quantity };
       a.items.set(target, offered);
       p.send(itemData(packet(code).u8(0).u8(target), offered, p.data));

@@ -134,6 +134,18 @@ function dropPacket(d: Drop, existing = false) {
 export class Channel {
   /** Settings administrators can change while the server runs, when a runtime provides them. */
   settings?: LiveSettings;
+  /** Told of anything that goes wrong in one map, player or event, which is then skipped. */
+  failed: (where: string, error: unknown) => void = (where, error) => console.error(where, error);
+  /** Run one part of the world, so its failure never stops the others. */
+  guard(where: string, work: () => void) {
+    try {
+      work();
+      return true;
+    } catch (e) {
+      this.failed(where, e);
+      return false;
+    }
+  }
   /** The reactors a map places, from the client archive when one is installed. */
   reactors?: (map: number) => ReactorSpawn[];
   /** One reactor's kind by id, for reactors a quest places itself. */
@@ -178,12 +190,14 @@ export class Channel {
     return f;
   }
   tick(now: number) {
-    for (const instance of this.instances) instance.tick(now);
-    this.events.tick(now);
+    for (const instance of this.instances)
+      if (!this.guard('Party quest or event run failed; ending it', () => instance.tick(now)))
+        this.guard('Ending a failed run', () => instance.cancel());
+    this.guard('Game master event failed', () => this.events.tick(now));
     for (const [id, f] of this.fields) {
       if (!f.players.size && now - f.emptySince > 120000 && !f.waiting.size && !f.doors.size)
         this.fields.delete(id);
-      else f.tick(now);
+      else this.guard(`Map ${id} failed`, () => f.tick(now));
     }
   }
 }
@@ -417,8 +431,10 @@ export class Field {
     }
     // A copy: a player warped during their tick may come straight back to this map.
     for (const p of [...this.players.values()]) {
-      p.tick(now);
-      if (p.trade && p.trade.expires <= now) p.trade.close();
+      this.channel.guard(`Player ${p.c.id} failed on map ${this.id}`, () => {
+        p.tick(now);
+        if (p.trade && p.trade.expires <= now) p.trade.close();
+      });
     }
     for (const [s, died] of this.waiting)
       if (now >= this.due(s, died)) {

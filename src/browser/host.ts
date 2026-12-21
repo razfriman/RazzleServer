@@ -131,7 +131,6 @@ class BrowserSession {
         items: ['Tops', 'Bottoms', 'Shoes', 'Weapons'].map((key, i) => ({
           id: options(key)[key === 'Tops' ? style : 0]!,
           slot: [-5, -6, -7, -11][i]!,
-          quantity: 1,
         })),
       }),
     );

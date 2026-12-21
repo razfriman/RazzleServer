@@ -1,9 +1,8 @@
-import { randomBytes } from 'node:crypto';
 import { type Reader, Writer } from '../protocol/packet.ts';
 import { In, Out } from '../protocol/opcodes.ts';
 import { itemData, permanent, update } from '../protocol/character.ts';
 import type { Store } from '../server/store.ts';
-import { tab, type Item, type Character } from './character.ts';
+import { newUid, tab, type Item, type Character } from './character.ts';
 import type { Data } from './data.ts';
 import { grant, remove } from './inventory.ts';
 import { permits, specials } from './data.ts';
@@ -70,7 +69,7 @@ const failure = (code: number) => [packet(33).u8(code).i32(0)];
 const balance = (w: Wallet) => new Writer(Out.CashShopAmounts).i32(0).i32(w.points);
 function cashItem(w: Writer, c: Character, i: Item) {
   return w
-    .i64(BigInt(i.serial!))
+    .i64(BigInt(i.uid))
     .i32(c.account)
     .i32(0)
     .i32(i.id)
@@ -109,7 +108,8 @@ function buy(
     quantity: product.count,
     product: sn,
     slot: 0,
-    serial: (randomBytes(8).readBigUInt64LE() >> 1n).toString(),
+    uid: newUid(),
+    cash: true,
   };
   if (product.days) item.expires = now + product.days * 86400000;
   wallet.points -= product.cost;
@@ -148,13 +148,13 @@ export function shopAction(store: Store, data: Data, c: Character, op: number, r
     return [wish(wallet, true)];
   }
   if (code !== 10 && code !== 11) return failure(0x60);
-  const serial = r.bytes(8).readBigInt64LE().toString(),
+  const uid = Number(r.bytes(8).readBigInt64LE()),
     type = r.u8();
   if (code === 10) {
     r.i16();
-    const item = wallet.items.find((i) => i.serial === serial && tab(i.id) === type);
+    const item = wallet.items.find((i) => i.uid === uid && tab(i.id) === type);
     if (!item || !withdraw(store, data, c, wallet, item)) return failure(0x5d);
-    const moved = c.items.find((i) => i.serial === serial)!;
+    const moved = c.items.find((i) => i.uid === uid)!;
     return [
       itemData(
         packet(47)
@@ -166,7 +166,7 @@ export function shopAction(store: Store, data: Data, c: Character, op: number, r
     ];
   }
   const copy = structuredClone(c);
-  const item = copy.items.find((i) => i.serial === serial && tab(i.id) === type && i.slot > 0);
+  const item = copy.items.find((i) => i.uid === uid && tab(i.id) === type && i.slot > 0);
   if (!item || wallet.items.length >= 50) return failure(0x5d);
   copy.items.splice(copy.items.indexOf(item), 1);
   wallet.items.push(item);
@@ -206,9 +206,10 @@ export function shopCommand(p: Player, cmd: string, arg?: string, name?: string)
     return p.notice('Balance is now ' + wallet.points.toLocaleString() + ' NX.');
   }
   if (cmd === 'claim') {
-    const item = wallet.items[n - 1];
+    // The !claim command counts places from 1; the window names the item itself.
+    const item = wallet.items.find((i) => i.uid === n) ?? wallet.items[n - 1];
     const changes = item && withdraw(store, data, c, wallet, item);
-    if (!changes) return p.notice('Check locker position and inventory space.');
+    if (!changes) return p.notice('Check the locker and your inventory space.');
     for (const w of changes) p.send(w);
     return;
   }
@@ -243,6 +244,7 @@ export function cashView(p: Player, full = false) {
       })),
     }),
     locker: wallet.items.map((i) => ({
+      uid: i.uid,
       id: i.id,
       name: data.names.Items[i.id] ?? 'Item ' + i.id,
       quantity: i.quantity,

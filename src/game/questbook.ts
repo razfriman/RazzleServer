@@ -69,7 +69,7 @@ export function unmet(p: Player, q: QuestData, phase: 0 | 1): Missing | undefine
  */
 export function questPet(p: Player, ids: readonly number[], tameness = 0) {
   const fits = (i: Item) => ids.includes(i.id) && !!i.pet && i.pet.closeness >= tameness && i.slot > 0;
-  const out = p.c.items.find((i) => i.serial && i.serial === p.companions.petSerial);
+  const out = p.c.items.find((i) => i.uid === p.companions.petUid);
   return out && fits(out) ? out : p.c.items.find(fits);
 }
 

@@ -4,7 +4,7 @@
 // and gets names, looks and templates only for what is new to it.
 import type { Field } from '../game/field.ts';
 import type { Data } from '../game/data.ts';
-import { tab, type Character } from '../game/character.ts';
+import { tab, type Character, type Item } from '../game/character.ts';
 import { mobActs } from '../client/wire.ts';
 import { act as mobAct } from './mobs.ts';
 import { Effect } from '../game/buffs.ts';
@@ -18,7 +18,7 @@ export function appearance(c: Character) {
  * A mount and saddle show only while ridden, last.
  */
 export function lookKey(
-  c: Pick<Character, 'skin' | 'face' | 'hair' | 'items'>,
+  c: Pick<Character, 'skin' | 'face' | 'hair'> & { items: Pick<Item, 'id' | 'slot'>[] },
   ride?: { mount: number; saddle: number },
 ) {
   const worn = new Map<number, number>();

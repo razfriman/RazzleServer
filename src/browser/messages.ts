@@ -21,6 +21,8 @@ export const creationKeys = [
   'Weapons',
 ] as const;
 const id = z.int().nonnegative().max(2147483647);
+/** One item, by the identity the server gave it in the stats, storage, stall or locker list. */
+const uid = z.int().positive();
 export const chatTargets = ['all', 'party', 'guild', 'buddy', 'whisper'] as const;
 export type ChatTarget = (typeof chatTargets)[number];
 const line = (max: number) =>
@@ -139,21 +141,21 @@ export const command = z.discriminatedUnion('type', [
   /** Spend Carnival points: 0 a monster, 1 a curse, 2 a guardian, by its place in the window. */
   z.object({ type: z.literal('carnival'), tab: z.int().min(0).max(2), index: z.int().min(0).max(31) }),
   z.object({ type: z.literal('npc'), id }),
-  z.object({ type: z.literal('item'), index: id }),
+  z.object({ type: z.literal('item'), uid }),
   /** Drop some of a stack in the bag onto the field, as dragging it out of the window does. */
-  z.object({ type: z.literal('dropItem'), index: id, quantity: z.int().min(1).max(32767) }),
+  z.object({ type: z.literal('dropItem'), uid, quantity: z.int().min(1).max(32767) }),
   /** Drop mesos onto the field: 10 to 50,000 at a time, as in the client. */
   z.object({ type: z.literal('dropMeso'), amount: z.int().min(10).max(50000) }),
   /** Use the first stack of an item from a hotkey, by item id. */
   z.object({ type: z.literal('use'), id }),
   /**
-   * Use a cash item that needs more than a click, by its inventory index:
+   * Use a cash item that needs more than a click, by its identity:
    * megaphones and weather take a message, the Teleport Rock a saved map or a
    * player's name, AP reset the stats to move a point between.
    */
   z.object({
     type: z.literal('special'),
-    index: id,
+    uid,
     text: z.string().trim().min(1).max(60).optional(),
     whisper: z.boolean().optional(),
     map: z.int().min(0).max(999999999).optional(),
@@ -181,12 +183,11 @@ export const command = z.discriminatedUnion('type', [
     y: z.int().min(-50000).max(50000).optional(),
   }),
   z.object({ type: z.literal('buy'), index: id, quantity: z.int().min(1).max(1000).optional() }),
-  // Index into the stats item list.
-  z.object({ type: z.literal('sell'), index: id, quantity: z.int().min(1).max(32767).optional() }),
+  z.object({ type: z.literal('sell'), uid, quantity: z.int().min(1).max(32767).optional() }),
   z.object({
     type: z.literal('vault'),
     op: z.enum(['put', 'take', 'meso']),
-    index: id.optional(),
+    uid: uid.optional(),
     quantity: z.int().min(1).max(32767).optional(),
     amount: z.int().min(-2147483647).max(2147483647).optional(),
   }),
@@ -195,8 +196,10 @@ export const command = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('cash'),
     op: z.enum(['open', 'buy', 'gift', 'exchange', 'claim']),
-    // A product's serial number, a locker position from 1, or an amount of NX.
+    // A product's serial number, or an amount of NX.
     n: z.int().min(1).max(99999999).optional(),
+    // The locker item to claim.
+    uid: uid.optional(),
     name: z.string().trim().min(1).max(12).optional(),
   }),
   // Administrators moderate: list returns players online, open reports and the audit log.
@@ -225,8 +228,7 @@ export const command = z.discriminatedUnion('type', [
     type: z.literal('trade'),
     op: z.enum(['invite', 'accept', 'decline', 'item', 'meso', 'confirm', 'cancel']),
     id: id.optional(),
-    // Index into the stats item list.
-    index: id.optional(),
+    uid: uid.optional(),
     quantity: z.int().min(1).max(32767).optional(),
     amount: z.int().min(1).max(2147483647).optional(),
   }),
@@ -237,8 +239,8 @@ export const command = z.discriminatedUnion('type', [
     tab: z.int().min(1).max(4).optional(),
     query: z.string().max(30).optional(),
     page: z.int().min(0).max(10000).optional(),
-    // Index into the stats item list, to sell.
-    index: id.optional(),
+    // The bag item to sell.
+    uid: uid.optional(),
     quantity: z.int().min(1).max(32767).optional(),
     price: z.int().min(1).max(2147483647).optional(),
     // A listing, to buy or settle.
@@ -283,8 +285,8 @@ export const command = z.discriminatedUnion('type', [
     type: z.literal('stall'),
     op: z.enum(['open', 'list', 'unlist', 'start', 'close', 'visit', 'buy', 'chat']),
     text: z.string().min(1).max(80).optional(),
-    // Index into the stats item list, to list; into the stall's goods, to unlist or buy.
-    index: id.optional(),
+    // The bag item to list, or the goods to unlist or buy.
+    uid: uid.optional(),
     // The owner's id, to visit.
     id: id.optional(),
     each: z.int().min(1).max(32767).optional(),
@@ -511,6 +513,8 @@ export interface Stats {
     apMp: [number, number];
   };
   items: {
+    /** What requests about this item name it by. */
+    uid: number;
     name: string;
     slot: number;
     id: number;
@@ -590,7 +594,7 @@ export type Event =
       fee: number;
       slots: number;
       meso: number;
-      items: { id: number; name: string; quantity: number }[];
+      items: { uid: number; id: number; name: string; quantity: number }[];
     }
   | {
       type: 'strike';
@@ -744,7 +748,7 @@ export interface StallView {
   /** The store permit, for the stall's look. */
   permit: number;
   /** Goods in bundles of each, at price a bundle; none left is sold out. */
-  listings: { id: number; name: string; each: number; bundles: number; price: number }[];
+  listings: { uid: number; id: number; name: string; each: number; bundles: number; price: number }[];
   visitors: string[];
   chat: string[];
 }

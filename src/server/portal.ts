@@ -9,6 +9,7 @@ import { z } from 'zod';
 import type { Runtime } from './runtime.ts';
 import type { Player } from '../game/player.ts';
 import { settingKeys, labels, type SettingKey } from './settings.ts';
+import { Limiter } from './visitors.ts';
 import { jobList } from '../game/jobs.ts';
 import { span } from '../game/moderation.ts';
 import { Writer } from '../protocol/packet.ts';
@@ -16,9 +17,9 @@ import { Out } from '../protocol/opcodes.ts';
 
 /** Sessions end after this long without a request. */
 const IDLE = 2 * 60 * 60 * 1000;
-/** Failed sign-ins allowed per address in each window. */
+/** Failed sign-ins allowed per visitor in this many seconds. */
 const ATTEMPTS = 8;
-const WINDOW = 10 * 60 * 1000;
+const WINDOW = 10 * 60;
 const COOKIE = 'razzle_admin';
 
 interface Session {
@@ -72,7 +73,7 @@ class Problem extends Error {
 
 export class Portal {
   private readonly sessions = new Map<string, Session>();
-  private readonly failures = new Map<string, { count: number; reset: number }>();
+  private readonly failures = new Limiter(ATTEMPTS, ATTEMPTS / WINDOW);
   private readonly runtime: Runtime;
   private readonly jobs = new Map(jobList().map((j) => [j.id, j.name]));
   private readonly started = Date.now();
@@ -256,19 +257,14 @@ export class Portal {
   }
 
   private async login(req: IncomingMessage, body: unknown) {
-    const address = req.socket.remoteAddress ?? '';
+    const { key } = this.runtime.visitors.of(req);
     const now = Date.now();
-    const tally = this.failures.get(address);
-    if (tally && tally.reset > now && tally.count >= ATTEMPTS)
+    if (!this.failures.allows(key))
       throw new Problem(429, 'Too many failed sign-ins. Try again in a few minutes.');
     const { name, password } = parse(login, body);
     const account = await this.runtime.store.login(name, password, false);
     if (typeof account === 'number' || !account.admin) {
-      const fresh = !tally || tally.reset <= now;
-      this.failures.set(address, {
-        count: fresh ? 1 : tally.count + 1,
-        reset: fresh ? now + WINDOW : tally.reset,
-      });
+      this.failures.spend(key);
       throw new Problem(
         401,
         account === 3
@@ -278,10 +274,10 @@ export class Portal {
             : 'Only administrators can use the admin portal.',
       );
     }
-    this.failures.delete(address);
+    this.failures.forget(key);
     const id = randomBytes(32).toString('base64url');
     this.sessions.set(id, { account: account.id, name: account.name, expires: now + IDLE });
-    this.runtime.store.audit(account.name + ' (portal)', 'sign in', 'from ' + address);
+    this.runtime.store.audit(account.name + ' (portal)', 'sign in', 'from ' + key);
     const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
     return {
       cookie: `${COOKIE}=${id}; Path=/admin; HttpOnly; SameSite=Strict; Max-Age=${IDLE / 1000}${secure}`,

@@ -217,6 +217,21 @@ export class Player {
     this.field.leave(this);
     this.flush();
   }
+  /** Keep the character as they are now; the answer puts them back if an action fails half way. */
+  checkpoint() {
+    const kept = structuredClone([this.c, this.vault]);
+    return () => {
+      // Where they stand is the world's to say.
+      const { map, portal } = this.c;
+      for (const [i, live] of [this.c, this.vault].entries()) {
+        for (const key of Object.keys(live)) delete (live as unknown as Record<string, unknown>)[key];
+        Object.assign(live, kept[i]);
+      }
+      Object.assign(this.c, { map, portal });
+      // Something may have been saved along the way.
+      this.dirty = this.vaultDirty = true;
+    };
+  }
   flush() {
     if (this.dirty) this.store.save(this.c, this.vaultDirty ? this.vault : undefined);
     this.dirty = this.vaultDirty = false;

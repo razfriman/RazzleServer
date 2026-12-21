@@ -13,6 +13,13 @@ export const settings = z
     WebPort: port.default(3000),
     // Host names a reverse proxy forwards to this server, such as play.example.com.
     PublicHosts: z.array(z.string().regex(/^[a-z0-9.-]{1,253}$/i)).default([]),
+    // Proxies whose word is taken for a visitor's address, as addresses or ranges.
+    // The defaults are this machine and Docker's own networks.
+    TrustedProxies: z
+      .array(z.string().regex(/^[0-9a-f.:]+(\/\d{1,3})?$/i))
+      .default(['127.0.0.0/8', '::1/128', '172.16.0.0/12']),
+    // How many connections one visitor may hold at a time.
+    MaxConnectionsPerVisitor: z.int().positive().default(12),
     CacheFolder: z.string().default('Data/DataCache'),
     ClientArchive: z.string().default('Data/WZ'),
     // Our own art and sound to draw in place of the client's, mirroring archive paths.

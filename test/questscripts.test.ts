@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { newUid } from '../src/game/character.ts';
 import { npcQuests, held, unplayable } from '../src/game/questbook.ts';
 import { grant } from '../src/game/inventory.ts';
 import { journal } from '../src/game/quests.ts';
@@ -16,8 +17,10 @@ const done = (p: Player, id: number) => p.c.completed[id] !== undefined;
 const under = (p: Player, id: number) => p.c.quests[id] !== undefined;
 /** A Cash Shop item, as the locker hands it over. */
 function cash(p: Player, id: number) {
-  const serial = String(Math.floor(Math.random() * 1e15));
-  assert(grant(p.c, data, id, 1, { id, slot: 0, quantity: 0, serial }), 'grant ' + id);
+  assert(
+    grant(p.c, data, id, 1, { uid: newUid(), id, slot: 0, quantity: 1, cash: true }),
+    'grant ' + id,
+  );
 }
 function pet(p: Player, id: number, closeness: number) {
   cash(p, id);
@@ -114,7 +117,7 @@ test('Garnox evolves a Baby Dragon, then re-evolves it into another color', asyn
   const p = await add('Tamer');
   p.c.level = 30;
   const dragon = pet(p, 5000029, 2000);
-  const serial = dragon.serial;
+  const { uid } = dragon;
   dragon.pet!.level = 15;
   p.c.meso = 30000;
   p.c.completed[8184] = Date.now();
@@ -129,7 +132,7 @@ test('Garnox evolves a Baby Dragon, then re-evolves it into another color', asyn
   talk(p, 9102001);
   const said = converse(p, /Evolution2/);
   assert(done(p, 8185), said.join(' | '));
-  const adult = p.c.items.find((i) => i.serial === serial)!;
+  const adult = p.c.items.find((i) => i.uid === uid)!;
   assert([5000030, 5000031, 5000032, 5000033].includes(adult.id));
   assert.equal(adult.pet!.level, 15, 'it keeps its level');
   assert.equal(adult.pet!.name, data.names.Items[adult.id]!.slice(0, 13));
@@ -143,7 +146,7 @@ test('Garnox evolves a Baby Dragon, then re-evolves it into another color', asyn
   assert(under(p, 8189));
   talk(p, 9102001);
   converse(p, /Re-Evolution/);
-  const again = p.c.items.find((i) => i.serial === serial)!;
+  const again = p.c.items.find((i) => i.uid === uid)!;
   assert.notEqual(again.id, before, 'a different color');
   assert(!done(p, 8189) && !under(p, 8189), 'free to take again');
   assert.equal(held(p.c, 5380000), 0);

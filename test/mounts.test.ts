@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { newUid } from '../src/game/character.ts';
 import { cast } from '../src/game/skills.ts';
 import { feedMount, monsterRider, mountState, riding } from '../src/game/mounts.ts';
 import { catchMob } from '../src/game/catching.ts';
@@ -28,7 +29,8 @@ async function rider(t: Parameters<typeof world>[0], name: string) {
   p.c.skills[monsterRider] = 1;
   return { ...w, p, clock };
 }
-const wear = (p: Player, id: number, slot: number) => p.c.items.push({ id, slot, quantity: 1 });
+const wear = (p: Player, id: number, slot: number) =>
+  p.c.items.push({ uid: newUid(), id, slot, quantity: 1 });
 
 test('Mounts and saddles have slots of their own', () => {
   assert.deepEqual(bodySlots(data.items.get(hog)!), [-18]);

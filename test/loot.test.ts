@@ -35,8 +35,8 @@ test(
     p.money(5000 - p.c.meso);
     p.give(2000000, 10);
     looter.send({ type: 'dropMeso', amount: 1200 });
-    const index = p.c.items.findIndex((i) => i.id === 2000000 && i.slot > 0);
-    looter.send({ type: 'dropItem', index, quantity: 4 });
+    const { uid } = p.c.items.find((i) => i.id === 2000000 && i.slot > 0)!;
+    looter.send({ type: 'dropItem', uid, quantity: 4 });
     await sleep(150);
     assert.equal(p.c.meso, 3800);
     assert.equal(held(2000000), 6);

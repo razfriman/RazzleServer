@@ -1,8 +1,7 @@
-import { randomUUID } from 'node:crypto';
 import { Writer, type Reader } from '../protocol/packet.ts';
 import { Out } from '../protocol/opcodes.ts';
 import { itemData, appearance } from '../protocol/character.ts';
-import { tab, type Item } from './character.ts';
+import { newUid, tab, type Item } from './character.ts';
 import type { Bonus, Data } from './data.ts';
 import { find, remove } from './inventory.ts';
 import type { Player } from './player.ts';
@@ -13,7 +12,7 @@ export function rollEquipment(p: Player, id: number): Item | undefined {
   const bonus: Item['bonus'] = {};
   for (const k of ['WeaponAttack', 'MagicAttack', 'WeaponDefense', 'MagicDefense'] as const)
     if (ref[k]) bonus[k] = Math.floor(p.channel.random() * 3) - 1;
-  return { id, uid: randomUUID(), quantity: 1, slot: 0, slots: ref.UpgradesAvailable ?? 0, bonus };
+  return { id, uid: newUid(), quantity: 1, slot: 0, slots: ref.UpgradesAvailable ?? 0, bonus };
 }
 export function equipped(p: Player, key: Bonus) {
   let total = 0;
@@ -67,7 +66,7 @@ export function scroll(p: Player, r: Reader) {
   const paper = find(p.c, 2, r.i16()),
     gear = find(p.c, 1, r.i16());
   const rule = paper && scrollRule(p.data, paper.id);
-  if (!gear || !paper || !rule || Math.floor(gear.id / 10000) !== rule.kind || gear.serial)
+  if (!gear || !paper || !rule || Math.floor(gear.id / 10000) !== rule.kind || gear.cash)
     return p.stats();
   const slots = gear.slots ?? p.data.items.get(gear.id)?.UpgradesAvailable ?? 0;
   if (!slots) return p.stats();
@@ -76,7 +75,6 @@ export function scroll(p: Player, r: Reader) {
   const changes = [remove(p.c, paper, 1)];
   if (destroyed) changes.push(remove(p.c, gear, 1));
   else {
-    gear.uid ??= randomUUID();
     gear.slots = slots - 1;
     if (success) {
       const bonus = (gear.bonus ??= {});

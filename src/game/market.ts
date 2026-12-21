@@ -5,7 +5,7 @@
 // Unsold items come back after a week. Every step is one transaction, so an
 // item is never both sold and returned, or bought twice.
 import type { Listing } from '../server/store.ts';
-import { maxMeso, tab, type Item } from './character.ts';
+import { maxMeso, split, tab, type Item } from './character.ts';
 import { canTrade, grant, remove } from './inventory.ts';
 import type { Player } from './player.ts';
 import { update } from '../protocol/character.ts';
@@ -62,7 +62,7 @@ export function sell(p: Player, item: Item | undefined, quantity: number, price:
   const { c, data, store } = p;
   if (!item || item.slot <= 0 || !c.items.includes(item)) return 'Pick an item from your bag.';
   const ref = data.items.get(item.id);
-  if (!canTrade(ref) || item.serial) return 'That item cannot be sold on the Trading Post.';
+  if (!canTrade(ref) || item.cash) return 'That item cannot be sold on the Trading Post.';
   if (!Number.isInteger(price) || price < 1 || price > maxMeso)
     return 'Set a price from 1 to 2,147,483,647 mesos.';
   const n = tab(item.id) === 1 || ref.IsRechargeable ? item.quantity : quantity;
@@ -70,8 +70,8 @@ export function sell(p: Player, item: Item | undefined, quantity: number, price:
   if (store.marketMine(c.id, now(p)).filter((l) => l.status === 'open').length >= market.limit)
     return `You can have ${market.limit} items for sale at once.`;
   const copy = structuredClone(c);
-  const own = copy.items.find((i) => i.slot === item.slot && tab(i.id) === tab(item.id))!;
-  const sold = { ...structuredClone(own), quantity: n };
+  const own = copy.items.find((i) => i.uid === item.uid)!;
+  const sold = split(own, n);
   const change = remove(copy, own, n);
   store.listForSale(
     copy,

@@ -9,12 +9,11 @@ import { zakumParts } from '../game/reactorscripts.ts';
 import { Out } from '../protocol/opcodes.ts';
 import { Writer } from '../protocol/packet.ts';
 import { permanent, type Stat } from '../protocol/character.ts';
-import { bagSize } from '../game/character.ts';
+import { bagSize, newUid } from '../game/character.ts';
 import { find } from '../game/inventory.ts';
 import { bestAmmo, bestGear, bodySlot, perfect } from '../game/gear.ts';
 import { PartyQuest } from '../game/partyquest.ts';
 import { setQuestState } from '../game/questbook.ts';
-import { randomBytes } from 'node:crypto';
 import type { AdminFlags, Command, Event } from './messages.ts';
 
 type AdminCommand = Extract<Command, { type: 'admin' }>;
@@ -67,12 +66,11 @@ export class AdminTools {
         const id = msg.id ?? 0,
           count = Math.max(1, Math.min(1000, value || 1));
         if (!data.items.has(id)) return this.notice('No such item.');
-        // Cash Shop items come one at a time, each with its own serial, as from the locker.
+        // Cash Shop items come one at a time, as from the locker.
         if (data.items.get(id)?.IsCash) {
           let made = 0;
           for (let i = 0; i < Math.min(count, 10); i++) {
-            const serial = (randomBytes(8).readBigUInt64LE() >> 1n).toString();
-            if (p.give(id, 1, { id, slot: 0, quantity: 0, serial })) made++;
+            if (p.give(id, 1, { uid: newUid(), id, slot: 0, quantity: 1, cash: true })) made++;
           }
           return this.notice(
             made ? `Gave ${made} × ${data.names.Items[id] ?? id}.` : 'No room in that inventory tab.',

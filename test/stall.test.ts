@@ -64,10 +64,11 @@ test(
 
     // She puts 30 White Potions up in 3 bundles of 10, and opens.
     await give(2000002, 30);
-    const index = seller().c.items.findIndex((i) => i.id === 2000002 && i.slot > 0);
-    ada.send({ type: 'stall', op: 'list', index, each: 10, bundles: 3, price: 500 });
+    const { uid } = seller().c.items.find((i) => i.id === 2000002 && i.slot > 0)!;
+    ada.send({ type: 'stall', op: 'list', uid, each: 10, bundles: 3, price: 500 });
     view = (await ada.read('community', (c) => !!c.stall?.listings.length)).stall!;
     assert.deepEqual(view.listings[0], {
+      uid,
       id: 2000002,
       name: 'White Potion',
       each: 10,
@@ -97,7 +98,7 @@ test(
     assert.equal(inside.owner, 'Adalyn');
     buyer().c.meso = 5000;
     const before = seller().c.meso;
-    bo.send({ type: 'stall', op: 'buy', index: 0, bundles: 2 });
+    bo.send({ type: 'stall', op: 'buy', uid: inside.listings[0]!.uid, bundles: 2 });
     await ada.read('notice', (n) => n.text === 'Bonnie bought 20 × White Potion for 1,000 mesos.');
     assert.equal(count(buyer(), 2000002), 20);
     assert.equal(count(seller(), 2000002), 10);

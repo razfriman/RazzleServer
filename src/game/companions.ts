@@ -50,7 +50,7 @@ export interface CompanionView {
 }
 export class Companions {
   private p: Player;
-  private pet?: Body & { serial: string };
+  private pet?: Body & { uid: number };
   private summon?: Summon;
   private door?: Door;
   private petAct = 0;
@@ -108,14 +108,14 @@ export class Companions {
     const pet = this.pet,
       p = this.p;
     if (!pet) return;
-    const item = p.c.items.find((i) => i.serial === pet.serial);
+    const item = p.c.items.find((i) => i.uid === pet.uid);
     if (!item?.pet) return;
     const w = new Writer(Out.PetEnter)
       .i32(p.c.id)
       .bool(true)
       .i32(item.id)
       .string(item.pet.name)
-      .i64(BigInt(pet.serial))
+      .i64(BigInt(pet.uid))
       .point(pet.position)
       .u8(pet.stance)
       .i16(pet.foothold)
@@ -134,15 +134,15 @@ export class Companions {
   toggle(r: Reader) {
     const p = this.p,
       item = find(p.c, 5, r.i16());
-    if (!item?.pet || !item.serial) return p.stats();
-    const same = item.serial === this.pet?.serial;
+    if (!item?.pet || !item.cash) return p.stats();
+    const same = item.uid === this.pet?.uid;
     if (this.pet) this.removePet();
     if (!same) {
       if (item.pet.fullness <= 5) {
         p.notice(`${item.pet.name} is too hungry to come out. Feed it Pet Food first.`);
         return p.stats();
       }
-      this.pet = { ...p.body, serial: item.serial };
+      this.pet = { ...p.body, uid: item.uid };
       this.petAct = 0;
       this.idleSince = p.channel.now();
       this.nextHunger = p.channel.now() + 60000;
@@ -164,7 +164,7 @@ export class Companions {
     const body = this.pet,
       p = this.p;
     if (!body) return;
-    const item = p.c.items.find((i) => i.serial === body.serial);
+    const item = p.c.items.find((i) => i.uid === body.uid);
     if (!item?.pet) return this.removePet();
     if (op === In.PetMove) {
       const next = { ...body },
@@ -305,7 +305,7 @@ export class Companions {
   tick(now: number) {
     if (this.summon && this.summon.expires <= now) this.cancel(this.summon.id);
     if (this.door && this.door.expires <= now) this.cancel(2311002);
-    if (this.pet && !this.p.c.items.some((i) => i.serial === this.pet?.serial)) this.removePet();
+    if (this.pet && !this.p.c.items.some((i) => i.uid === this.pet?.uid)) this.removePet();
     if (this.pet && now >= this.nextHunger) this.hunger(now);
   }
   /** The skill of the summon that is out. */
@@ -313,12 +313,12 @@ export class Companions {
     return this.summon?.id;
   }
   /** The bag item of the pet that is out. */
-  get petSerial() {
-    return this.pet?.serial;
+  get petUid() {
+    return this.pet?.uid;
   }
   private petItem() {
-    const serial = this.pet?.serial;
-    return serial ? this.p.c.items.find((i) => i.serial === serial) : undefined;
+    const uid = this.pet?.uid;
+    return uid ? this.p.c.items.find((i) => i.uid === uid) : undefined;
   }
   // Pets grow hungrier each minute out, by their own rate, and go back to
   // the bag when they are starving.

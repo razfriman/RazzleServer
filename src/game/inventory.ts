@@ -1,5 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto';
-import { bagSize, tab, type Character, type Item } from './character.ts';
+import { bagSize, newUid, tab, type Character, type Item } from './character.ts';
 import { permits, specials, type Data, type ItemInfo } from './data.ts';
 import { Writer } from '../protocol/packet.ts';
 import { Out } from '../protocol/opcodes.ts';
@@ -13,6 +12,10 @@ export function quantityChange(item: Item) {
 }
 export function find(c: Character, type: number, slot: number) {
   return c.items.find((i) => tab(i.id) === type && i.slot === slot);
+}
+/** An item in the bag (never one being worn) by its identity. */
+export function held(c: Character, uid: number | undefined) {
+  return c.items.find((i) => i.uid === uid && i.slot > 0);
 }
 
 export function canTrade(info: ItemInfo | undefined): info is ItemInfo {
@@ -33,7 +36,7 @@ export function grant(
     (!canTrade(ref) &&
       !specials.has(id) &&
       !permits.includes(id) &&
-      !source?.serial &&
+      !source?.cash &&
       !(id >= 5000000 && id <= 5000002)) ||
     !Number.isInteger(quantity) ||
     quantity <= 0
@@ -53,11 +56,10 @@ export function grant(
   for (let slot = 1, fresh = 0; quantity && slot <= bagSize; slot++) {
     if (find(c, tab(id), slot)) continue;
     const amount = Math.min(limit, quantity);
-    // A locker entry of several cash items, one to a slot, gives each its own serial.
-    const equipment =
-      (source && fresh++ ? { ...source, serial: undefined } : source) ??
-      (tab(id) === 1 ? { uid: randomUUID(), slots: ref.UpgradesAvailable ?? 0 } : undefined);
-    changes.push({ item: { ...equipment, id, slot, quantity: 0 }, amount });
+    // What moves here keeps its identity; when it fills several slots, the rest are new items.
+    const uid = source && !fresh++ ? source.uid : newUid();
+    const made = source ?? (tab(id) === 1 ? { slots: ref.UpgradesAvailable ?? 0 } : undefined);
+    changes.push({ item: { ...made, uid, id, slot, quantity: 0 }, amount });
     quantity -= amount;
   }
   if (quantity) return;
@@ -72,7 +74,7 @@ export function grant(
         closeness: 0,
         fullness: 100,
       };
-    if (ref.IsCash && !item.serial) item.serial = (randomBytes(8).readBigUInt64LE() >> 1n).toString();
+    if (ref.IsCash) item.cash = true;
     c.items.push(item);
     return itemData(operation(0, item), item, data);
   });

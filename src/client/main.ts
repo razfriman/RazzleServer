@@ -367,7 +367,7 @@ function signature(kind: string) {
     case 'board':
       return JSON.stringify([boardData, boardCompose, crowd?.guild?.rank]);
     case 'special': {
-      const item = specialItem && s.items[specialItem.index];
+      const item = specialItem && itemOf(specialItem.uid);
       return JSON.stringify([specialItem, item?.id, item?.quantity, rocksView]);
     }
     case 'cash':
@@ -963,7 +963,7 @@ function describe(item: Item | undefined, label = '') {
 }
 // One inventory slot: double-click or Enter uses or equips, like the client.
 // Use items can be dragged onto a quick slot or a key.
-function cell(item: Item | undefined, index: number, label = '') {
+function cell(item: Item | undefined, label = '') {
   const b = button('', () => b.focus());
   b.className = 'slot';
   b.onpointerenter = b.onfocus = () => describe(item, label);
@@ -984,13 +984,13 @@ function cell(item: Item | undefined, index: number, label = '') {
     const keys = boundKeys({ t: 'item', id: item.id });
     if (keys.length) b.append(node('kbd', keys[0], 'key'));
   }
-  const use = () => useItem(index);
+  const use = () => useItem(item);
   b.ondblclick = use;
   b.onkeydown = (e) => {
     if (e.key === 'Enter') use();
     else if ((e.key === 'Delete' || e.key === 'Backspace') && item.slot > 0) {
       e.preventDefault();
-      dropItem(index);
+      dropItem(item.uid);
     }
   };
   // Anything in the bag can be dragged out of the window onto the field to drop it.
@@ -999,7 +999,7 @@ function cell(item: Item | undefined, index: number, label = '') {
     const bindingStart = b.ondragstart;
     b.ondragstart = (e) => {
       bindingStart?.call(b, e);
-      e.dataTransfer!.setData(itemDrag, String(index));
+      e.dataTransfer!.setData(itemDrag, String(item.uid));
       e.dataTransfer!.effectAllowed = 'all';
       document.body.classList.add('carrying');
     };
@@ -1012,13 +1012,15 @@ function cell(item: Item | undefined, index: number, label = '') {
   return b;
 }
 const itemDrag = 'application/x-razzle-item';
+/** One of the player's items, by its identity, if they still have it. */
+const itemOf = (uid: number) => stats?.items.find((i) => i.uid === uid);
 /** Drop an item from the bag, asking how many when it is a stack. */
-function dropItem(index: number) {
-  const item = stats?.items[index];
+function dropItem(uid: number) {
+  const item = itemOf(uid);
   if (!item || item.slot <= 0) return;
-  if (item.quantity <= 1) return send({ type: 'dropItem', index, quantity: 1 });
+  if (item.quantity <= 1) return send({ type: 'dropItem', uid, quantity: 1 });
   askAmount('Drop ' + item.name, 'How many do you want to drop?', 1, item.quantity, item.quantity, (n) =>
-    send({ type: 'dropItem', index, quantity: n }),
+    send({ type: 'dropItem', uid, quantity: n }),
   );
 }
 function dropMesos() {
@@ -1159,8 +1161,10 @@ function equipWindow(s: Stats) {
   doll.append(face);
   const slots = equipTab === 'pet' ? petSlots : equipTab === 'mount' ? mountSlots : equipSlots;
   for (const [slot, col, row, label] of slots) {
-    const i = s.items.findIndex((it) => it.slot === slot);
-    const c = cell(s.items[i], i, label);
+    const c = cell(
+      s.items.find((it) => it.slot === slot),
+      label,
+    );
     c.style.gridArea = `${row} / ${col}`;
     doll.append(c);
   }
@@ -1238,8 +1242,7 @@ function inventoryWindow(s: Stats) {
   const slots = node('div', '', 'slots');
   slots.dataset.scroll = 'slots';
   for (let n = 1; n <= size; n++) {
-    const i = s.items.findIndex((it) => it.slot === n && tabOf(it) === bagTab);
-    slots.append(cell(s.items[i], i));
+    slots.append(cell(s.items.find((it) => it.slot === n && tabOf(it) === bagTab)));
   }
   info = node('div', '', 'info');
   describe(undefined);
@@ -2202,8 +2205,8 @@ function run(b: Binding) {
     case 'item': {
       // Cash items that need a choice open their window, from the first stack.
       if (specialKind(b.id)) {
-        const index = stats?.items.findIndex((i) => i.id === b.id && i.slot > 0) ?? -1;
-        return index < 0 ? log('None left.') : useItem(index);
+        const item = stats?.items.find((i) => i.id === b.id && i.slot > 0);
+        return item ? useItem(item) : log('None left.');
       }
       return send({ type: 'use', id: b.id });
     }
@@ -2569,9 +2572,8 @@ function tradeRow(id: number, name: string, note: HTMLElement | string, ...actio
 }
 function mine(s: Stats) {
   return s.items
-    .map((item, index) => ({ item, index }))
-    .filter(({ item }) => item.slot > 0 && tabOf(item) === tradeTab)
-    .sort((a, b) => a.item.slot - b.item.slot);
+    .filter((item) => item.slot > 0 && tabOf(item) === tradeTab)
+    .sort((a, b) => a.slot - b.slot);
 }
 function shopWindow(s: Stats) {
   const shop = shopData!;
@@ -2599,7 +2601,7 @@ function shopWindow(s: Stats) {
   if (!shop.offers.length) buy.append(node('p', 'Nothing for sale today.', 'hint'));
   const sell = node('div', '', 'well list');
   sell.dataset.scroll = 'sell';
-  for (const { item, index } of mine(s)) {
+  for (const item of mine(s)) {
     const note = node('small');
     if (item.price)
       note.append(mesos(item.price), item.quantity > 1 ? ' each · × ' + item.quantity : '');
@@ -2610,7 +2612,7 @@ function shopWindow(s: Stats) {
       n.value = String(item.quantity);
       const go = clientButton(
         'Sell',
-        () => send({ type: 'sell', index, quantity: Number(n.value) || 1 }),
+        () => send({ type: 'sell', uid: item.uid, quantity: Number(n.value) || 1 }),
         'blue',
       );
       n.onkeydown = (e) => {
@@ -2642,13 +2644,13 @@ function storageWindow(s: Stats) {
   const cols = node('div', '', 'cols');
   const kept = node('div', '', 'well list');
   kept.dataset.scroll = 'kept';
-  v.items.forEach((item, index) => {
+  v.items.forEach((item) => {
     kept.append(
       tradeRow(
         item.id,
         item.name,
         item.quantity > 1 ? '× ' + item.quantity : '',
-        clientButton('Take', () => send({ type: 'vault', op: 'take', index }), 'blue'),
+        clientButton('Take', () => send({ type: 'vault', op: 'take', uid: item.uid }), 'blue'),
       ),
     );
   });
@@ -2656,11 +2658,11 @@ function storageWindow(s: Stats) {
   const bag = node('div', '', 'well list');
   bag.dataset.scroll = 'bag';
   const full = v.items.length >= v.slots;
-  for (const { item, index } of mine(s)) {
+  for (const item of mine(s)) {
     const n = qtyBox(item.quantity, 'How many ' + item.name);
     n.value = String(item.quantity);
     const go = clientButton('Store', () =>
-      send({ type: 'vault', op: 'put', index, quantity: Number(n.value) || 1 }),
+      send({ type: 'vault', op: 'put', uid: item.uid, quantity: Number(n.value) || 1 }),
     );
     go.disabled = full || s.meso < v.fee;
     go.title = full ? 'Storage is full' : v.fee ? 'Costs ' + v.fee + ' mesos' : '';
@@ -3003,18 +3005,18 @@ function playerMenu(id: number, x: number, y: number) {
 // ---- Cash items that need more than a click: megaphones, weather, the
 // Teleport Rock and AP reset each open a small window; sacks of mesos and the
 // congratulatory song work at once. ----
-let specialItem: { index: number; id: number; kind: SpecialKind } | undefined;
+let specialItem: { uid: number; id: number; kind: SpecialKind } | undefined;
 let rocksView: Extract<Message, { type: 'rocks' }> | undefined;
 /** Use an item: cash items that need a choice open their window first. */
-function useItem(index: number) {
-  const item = stats?.items[index];
+function useItem(item: Item | undefined) {
   if (!item || !item.usable) return;
+  const { uid } = item;
   if (isPermit(item.id)) return nameStall();
   if (isGameSet(item.id)) return nameRoom(item.id);
   const kind = specialKind(item.id);
-  if (!kind) return send({ type: 'item', index });
-  if (kind === 'instant') return send({ type: 'special', index });
-  specialItem = { index, id: item.id, kind };
+  if (!kind) return send({ type: 'item', uid });
+  if (kind === 'instant') return send({ type: 'special', uid });
+  specialItem = { uid, id: item.id, kind };
   if (kind === 'rock') send({ type: 'rock', op: 'list' });
   if (desk.has('special')) desk.close('special');
   signatures.set('special', signature('special'));
@@ -3022,7 +3024,7 @@ function useItem(index: number) {
 }
 function specialWindow() {
   const sp = specialItem;
-  const item = sp && stats?.items[sp.index];
+  const item = sp && itemOf(sp.uid);
   const w = frame('w-special', item?.name ?? 'Item');
   if (!sp || !item || item.id !== sp.id) {
     w.append(node('p', 'That item is gone.', 'hint'));
@@ -3085,7 +3087,7 @@ function specialWindow() {
       e.preventDefault();
       const text = input.value.trim();
       if (!text) return input.focus();
-      send({ type: 'special', index: sp.index, text, ...(whisper && { whisper: whisper.checked }) });
+      send({ type: 'special', uid: sp.uid, text, ...(whisper && { whisper: whisper.checked }) });
       close();
     };
     w.append(form);
@@ -3109,7 +3111,7 @@ function specialWindow() {
           clientButton(
             'Go',
             () => {
-              send({ type: 'special', index: sp.index, map: m.id });
+              send({ type: 'special', uid: sp.uid, map: m.id });
               close();
             },
             'orange',
@@ -3134,7 +3136,7 @@ function specialWindow() {
       body.append(node('h3', 'Go to a player'));
       body.append(
         nameForm('Name', 'Go', (name) => {
-          send({ type: 'special', index: sp.index, name });
+          send({ type: 'special', uid: sp.uid, name });
           close();
         }),
       );
@@ -3173,7 +3175,7 @@ function specialWindow() {
       if (add.value === sub.value) return log('Choose two different stats.');
       send({
         type: 'special',
-        index: sp.index,
+        uid: sp.uid,
         add: add.value as (typeof keysAp)[number],
         subtract: sub.value as (typeof keysAp)[number],
       });
@@ -3842,11 +3844,11 @@ function swapWindow(s: Stats) {
   const bag = node('div', '', 'well list');
   bag.dataset.scroll = 'swap-bag';
   const offered = new Set(t.mine.items.map((i) => i.id));
-  for (const { item, index } of mine(s)) {
+  for (const item of mine(s)) {
     const n = qtyBox(item.quantity, 'How many ' + item.name);
     n.value = String(item.quantity);
     const go = clientButton('Offer', () =>
-      send({ type: 'trade', op: 'item', index, quantity: Number(n.value) || 1 }),
+      send({ type: 'trade', op: 'item', uid: item.uid, quantity: Number(n.value) || 1 }),
     );
     go.disabled = locked || t.mine.items.length >= 9 || (offered.has(item.id) && tabOf(item) === 1);
     bag.append(
@@ -4168,7 +4170,7 @@ function marketWindow(s: Stats) {
     const yours = node('section', '', 'yours');
     const bag = node('div', '', 'well list');
     bag.dataset.scroll = 'market-bag';
-    for (const { item, index } of mine(s)) {
+    for (const item of mine(s)) {
       // Pets and cash items stay with their owner.
       if (item.pet) continue;
       const parts: HTMLElement[] = [];
@@ -4180,7 +4182,7 @@ function marketWindow(s: Stats) {
       const go = clientButton('List', () =>
         marketSend({
           op: 'sell',
-          index,
+          uid: item.uid,
           quantity: Number(n.value) || 1,
           price: Number(price.value) || 1,
         }),
@@ -4559,7 +4561,7 @@ function stallWindow(s: Stats) {
   w.append(head);
   const goods = node('div', '', 'well list goods');
   goods.dataset.scroll = 'stall-goods';
-  st.listings.forEach((l, index) => {
+  st.listings.forEach((l) => {
     const sold = l.bundles === 0;
     const note = node('span', '', 'note');
     note.append(
@@ -4571,11 +4573,13 @@ function stallWindow(s: Stats) {
     );
     const actions: HTMLElement[] = [];
     if (st.mine && !st.open)
-      actions.push(clientButton('Remove', () => send({ type: 'stall', op: 'unlist', index }), 'blue'));
+      actions.push(
+        clientButton('Remove', () => send({ type: 'stall', op: 'unlist', uid: l.uid }), 'blue'),
+      );
     if (!st.mine && !sold) {
       const n = numberBox('How many bundles', l.bundles);
       const buy = clientButton('Buy', () =>
-        send({ type: 'stall', op: 'buy', index, bundles: Number(n.value) || 1 }),
+        send({ type: 'stall', op: 'buy', uid: l.uid, bundles: Number(n.value) || 1 }),
       );
       buy.disabled = s.meso < l.price;
       buy.title =
@@ -4600,7 +4604,7 @@ function stallWindow(s: Stats) {
     const bag = node('div', '', 'well list');
     bag.dataset.scroll = 'stall-bag';
     const listed = new Set(st.listings.map((l) => l.id));
-    for (const { item, index } of mine(s)) {
+    for (const item of mine(s)) {
       if (tabOf(item) === 5 || isPermit(item.id)) continue;
       const each = numberBox('How many in each bundle', item.quantity);
       const bundles = numberBox('How many bundles', item.quantity);
@@ -4610,7 +4614,7 @@ function stallWindow(s: Stats) {
         send({
           type: 'stall',
           op: 'list',
-          index,
+          uid: item.uid,
           each: Number(each.value) || 1,
           bundles: Number(bundles.value) || 1,
           price: Number(price.value) || 1,
@@ -4925,7 +4929,7 @@ function cashWindow(s: Stats) {
   const locker = node('section', '', 'locker');
   const kept = node('div', '', 'well list');
   kept.dataset.scroll = 'cash-locker';
-  shop.locker.forEach((i, index) => {
+  shop.locker.forEach((i) => {
     const left = i.expires ? Math.max(0, Math.ceil((i.expires - Date.now()) / 86400000)) : 0;
     kept.append(
       tradeRow(
@@ -4937,7 +4941,7 @@ function cashWindow(s: Stats) {
         ]
           .filter(Boolean)
           .join(' · '),
-        clientButton('Take', () => send({ type: 'cash', op: 'claim', n: index + 1 }), 'blue'),
+        clientButton('Take', () => send({ type: 'cash', op: 'claim', uid: i.uid }), 'blue'),
       ),
     );
   });
@@ -5744,10 +5748,10 @@ el('world').addEventListener('dragover', (e) => {
   e.dataTransfer.dropEffect = 'move';
 });
 el('world').addEventListener('drop', (e) => {
-  const index = e.dataTransfer?.getData(itemDrag);
-  if (!index) return;
+  const uid = e.dataTransfer?.getData(itemDrag);
+  if (!uid) return;
   e.preventDefault();
-  dropItem(Number(index));
+  dropItem(Number(uid));
 });
 el('world').addEventListener('pointerup', (e) => {
   const sign = scene.signAt(e.clientX, e.clientY);

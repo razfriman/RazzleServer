@@ -205,7 +205,7 @@ test('pet items and timed summons use separate state', async (t) => {
   assert(packets.some((w) => w[0] === Out.SummonLeaveField));
 });
 
-test('shop charges once, persists gifts, and preserves serial numbers across locker transfers', async (t) => {
+test('shop charges once, persists gifts, and keeps each item the same across locker transfers', async (t) => {
   const { add, store } = await world(t);
   const p = await add('Customer'),
     q = await add('Receiver');
@@ -219,27 +219,27 @@ test('shop charges once, persists gifts, and preserves serial numbers across loc
   shopCommand(q, 'claim', '1');
   assert.equal(store.wallet(0, q.c.account).items.length, 0);
   const pet = find(q.c, 5, 1)!;
-  assert.equal(pet.serial, gift.serial);
+  assert.equal(pet.uid, gift.uid);
   assert(pet.pet);
   const action = (w: Writer) =>
     shopAction(store, q.data, q.c, In.ShopAction, new Reader(w.build()))[0]!.build()[1];
-  const deposit = new Writer().u8(11).i64(BigInt(gift.serial!)).u8(5);
+  const deposit = new Writer().u8(11).i64(BigInt(gift.uid)).u8(5);
   assert.equal(action(deposit), 49);
   assert.equal(action(deposit), 33);
   assert.equal(store.wallet(0, q.c.account).items.length, 1);
-  const withdraw = new Writer().u8(10).i64(BigInt(gift.serial!)).u8(5).i16(1);
+  const withdraw = new Writer().u8(10).i64(BigInt(gift.uid)).u8(5).i16(1);
   assert.equal(action(withdraw), 47);
   assert.equal(action(withdraw), 33);
   assert.equal(store.wallet(0, q.c.account).items.length, 0);
-  assert.equal(store.list(q.c.account, 0)[0]!.items.filter((i) => i.serial === gift.serial).length, 1);
+  assert.equal(store.list(q.c.account, 0)[0]!.items.filter((i) => i.uid === gift.uid).length, 1);
   shopCommand(p, 'gift', '30100000', q.c.name);
   assert.equal(store.wallet(0, p.c.account).points, 300);
   const megaphone = store.wallet(0, q.c.account).items[0]!;
   assert(megaphone.expires);
   shopCommand(q, 'claim', '1');
-  assert(q.c.items.some((i) => i.serial === megaphone.serial));
+  assert(q.c.items.some((i) => i.uid === megaphone.uid));
   q.tick(megaphone.expires + 1);
-  assert(!q.c.items.some((i) => i.serial === megaphone.serial));
+  assert(!q.c.items.some((i) => i.uid === megaphone.uid));
 });
 test('second advancement trials isolate spawns and issue proof once', async (t) => {
   let now = 10000;
@@ -412,7 +412,7 @@ test('the world spawn rate sets how fast killed monsters come back', async (t) =
   channel.tick(now);
   assert.equal(field.mobs.size, count);
 });
-test('a pack of cash items lands one to a slot, each with its own serial', async (t) => {
+test('a pack of cash items lands one to a slot, each an item of its own', async (t) => {
   const { add, store } = await world(t);
   const p = await add('Shouter');
   p.money(300000);
@@ -424,6 +424,6 @@ test('a pack of cash items lands one to a slot, each with its own serial', async
   shopCommand(p, 'claim', '1');
   const megaphones = p.c.items.filter((i) => i.id === 5071000);
   assert.equal(megaphones.length, 11);
-  assert.equal(new Set(megaphones.map((i) => i.serial)).size, 11);
-  assert(megaphones.some((i) => i.serial === pack.serial));
+  assert.equal(new Set(megaphones.map((i) => i.uid)).size, 11);
+  assert(megaphones.some((i) => i.uid === pack.uid));
 });

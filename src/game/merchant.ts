@@ -1,8 +1,8 @@
 import { Writer, type Reader } from '../protocol/packet.ts';
 import { Out } from '../protocol/opcodes.ts';
 import { appearance, itemData, update } from '../protocol/character.ts';
-import { maxMeso, tab, type Item } from './character.ts';
-import { canTrade, find, grant, remove } from './inventory.ts';
+import { maxMeso, split, type Item } from './character.ts';
+import { canTrade, find, grant, held, remove } from './inventory.ts';
 import { permits } from './data.ts';
 import type { Player } from './player.ts';
 
@@ -74,6 +74,7 @@ export class Merchant {
       open: this.open,
       permit: this.permit,
       listings: this.listings.map(({ item, bundles, price }) => ({
+        uid: item.uid,
         id: item.id,
         name: names[item.id] ?? 'Item ' + item.id,
         each: item.quantity,
@@ -159,7 +160,7 @@ export class Merchant {
     )
       return;
     if (!canTrade(this.owner.data.items.get(item.id))) return;
-    if (this.listings.some((entry) => tab(entry.item.id) === type && entry.item.slot === slot)) return;
+    if (this.listings.some((entry) => entry.item.uid === item.uid)) return;
     this.listings.push({ item: { ...item, quantity }, price, bundles });
     this.broadcast(this.content(packet(25)));
   }
@@ -171,16 +172,10 @@ export class Merchant {
       quantity = n * item.quantity;
     const seller = structuredClone(this.owner.c),
       buyer = structuredClone(p.c);
-    const source = find(seller, tab(item.id), item.slot);
-    if (
-      !source ||
-      source.id !== item.id ||
-      source.quantity < quantity ||
-      buyer.meso < cost ||
-      seller.meso + cost > maxMeso
-    )
+    const source = held(seller, item.uid);
+    if (!source || source.quantity < quantity || buyer.meso < cost || seller.meso + cost > maxMeso)
       return;
-    const changes = grant(buyer, p.data, item.id, quantity, item);
+    const changes = grant(buyer, p.data, item.id, quantity, split(source, quantity));
     if (!changes) return p.notice('Please make room in your inventory.');
     const sold = remove(seller, source, quantity);
     seller.meso += cost;
