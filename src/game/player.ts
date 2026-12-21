@@ -229,8 +229,9 @@ export class Player {
       this.dirty = this.vaultDirty = true;
     };
   }
+  /** Have what changed saved with everyone else's, within a second. */
   flush() {
-    if (this.dirty) this.store.save(this.c, this.vaultDirty ? this.vault : undefined);
+    if (this.dirty) this.store.later(this.c, this.vaultDirty ? this.vault : undefined);
     this.dirty = this.vaultDirty = false;
   }
   ready(key: string, ms: number) {

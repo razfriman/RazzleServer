@@ -1,15 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { journal, onKill } from '../src/game/quests.ts';
 import { canFinish, finishQuest, held, startQuest, wantsItem } from '../src/game/questbook.ts';
 import { rollLoot, type LootTable } from '../src/game/loot.ts';
-import { Store } from '../src/server/store.ts';
 import type { Player } from '../src/game/player.ts';
-import { character, converse, data, talk, world } from './world.ts';
+import { converse, data, talk, world } from './world.ts';
 
 const give = (p: Player, id: number, n: number) => assert(p.give(id, n), 'give ' + id);
 
@@ -116,46 +111,4 @@ test('quest-only drops fall just for players who still need them', async (t) => 
     roll().map((d) => d.item),
     [4031005],
   );
-});
-
-test('the old hand-written quests are forgotten when a save is upgraded', async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'razzle-quests-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const path = join(dir, 'game.sqlite');
-  let store = new Store(path);
-  const account = await store.login('Veteran', 'test', true);
-  assert(typeof account === 'object');
-  const c = character('Veteran', account.id);
-  c.quests = { 1001: 3, 2005: 0 };
-  c.completed = { 1003: 1, 1000: 1 };
-  store.create(c);
-  store.close();
-  const db = new DatabaseSync(path);
-  db.exec('PRAGMA user_version=6');
-  db.close();
-  store = new Store(path);
-  const row = new DatabaseSync(path).prepare('SELECT state FROM characters').get()!;
-  const saved = JSON.parse(String(row.state)) as { quests: object; completed: object };
-  assert.deepEqual(saved.quests, { 2005: 0 });
-  assert.deepEqual(saved.completed, { 1000: 1 });
-  store.close();
-});
-
-test('Cash Shop points become NX, ten to the old point, when a save is upgraded', async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'razzle-nx-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const path = join(dir, 'game.sqlite');
-  let store = new Store(path);
-  const account = await store.login('Spender', 'test', true);
-  assert(typeof account === 'object');
-  const c = character('Spender', account.id);
-  store.create(c);
-  store.saveWallet(c, { points: 37, items: [], wishlist: [] });
-  store.close();
-  const db = new DatabaseSync(path);
-  db.exec('PRAGMA user_version=7');
-  db.close();
-  store = new Store(path);
-  assert.equal(store.wallet(c.world, account.id).points, 370);
-  store.close();
 });

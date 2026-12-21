@@ -24,7 +24,7 @@ export const settings = z
     ClientArchive: z.string().default('Data/WZ'),
     // Our own art and sound to draw in place of the client's, mirroring archive paths.
     ReplacementFolder: z.string().default('assets/replacements'),
-    Database: z.string().min(1).default('Data/DB/razzle.sqlite'),
+    Database: z.string().min(1).default('Data/DB/world.sqlite'),
     DefaultMapId: z.int().nonnegative().default(180000000),
     EnableAutoRegister: z.boolean().default(true),
     MetricsIntervalSeconds: z.int().min(0).max(3600).default(0),

@@ -46,6 +46,7 @@ export class Runtime {
       }
     }
     this.store = new Store(config.Database);
+    this.store.failed = this.failed;
     try {
       this.client = ClientAssets.open(config.ClientArchive);
     } catch (e) {
@@ -95,6 +96,7 @@ export class Runtime {
   }
   start() {
     this.metrics.start(this, this.config.MetricsIntervalSeconds);
+    this.store.start();
     return this;
   }
   /**
@@ -108,6 +110,13 @@ export class Runtime {
       if ((this.steps + i * 7) % TICKS === 0) channel.guard('Channel failed', () => channel.tick(now));
       channel.step(now);
     });
+  }
+  private savedAt = 0;
+  /** Once a second, save what changed: after a step's frames are out, so that nobody waits for it. */
+  save() {
+    if (this.steps - this.savedAt < TICKS) return;
+    this.savedAt = this.steps;
+    this.store.commit();
   }
   close() {
     this.metrics.stop();

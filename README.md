@@ -55,7 +55,7 @@ To build or test a feature with real clients but no screenshots, start the serve
 
 ### Accounts and saves
 
-The server creates `Data/DB/razzle.sqlite` on first boot. It stores salted scrypt password digests, characters, shared vaults and player reports. Use a new database for this version. The previous EF Core database has a different schema and is left untouched. Stop the server before copying a database backup.
+The server creates `Data/DB/world.sqlite` on first boot. It stores salted scrypt password digests, characters, items, shared vaults and player reports. Databases from earlier versions, such as `Data/DB/razzle.sqlite`, have a different layout and are left untouched. Stop the server before copying a database backup.
 
 New accounts default to male characters and ordinary player access. Set both fields explicitly for an existing account with the local CLI. Changes take effect on the next login and leave existing characters unchanged.
 

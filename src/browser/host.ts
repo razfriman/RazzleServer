@@ -712,6 +712,7 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
   }
   function advance() {
     together(ticks);
+    runtime.save();
     timer = setTimeout(advance, Math.max(0, due - clock()));
   }
   function ticks() {

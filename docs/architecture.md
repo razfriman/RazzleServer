@@ -44,9 +44,11 @@ The server runs on a single Node event loop. A game handler completes synchronou
 
 ## Durable state
 
-SQLite uses WAL mode with `synchronous=NORMAL`, so a save doesn't hold the game up while the disk flushes. A crash of the server loses nothing already saved. A power cut or a crash of the whole machine can lose the most recent saves, but doesn't corrupt the database. A character row holds a JSON snapshot and indexed ownership and name fields. SQLite enforces case-insensitive name uniqueness per world. An account can create three characters per world. Each account has one vault per world.
+A successful game action marks its character as changed. Once a second, right after a tick's frames have gone out, [the store](../src/server/store.ts) saves every changed character in one transaction, so an item that changed hands is saved with its new owner and without its old one. Trades, Cash Shop and Trading Post purchases and fame are saved at once, together with whatever was waiting. Pure movement and chat require no character write. If the server process crashes, at most the last second is lost. A power cut can lose the last few seconds, but doesn't corrupt the database. Pending offers, active buffs, drops and monsters are transient.
 
-A successful game action marks its character dirty, and the character is saved after the action. Pure movement and chat require no character write. Storage changes commit the character and vault together. Trades and player shops validate proposed snapshots and commit the pair in a single transaction before delivering inventory changes. Pending offers, active buffs, drops and monsters are transient.
+[The tables](../src/server/schema.ts) keep every item as a row of its own, in exactly one place: a character's bag, an account's storage or Cash Shop locker, or a listing. Its `uid` is unique, so the database refuses to save a copy; the server reports the attempt and carries on. A save writes only the items that changed. The rest of a character is a JSON column beside the fields that need indexes. One character that can't be saved is reported and tried again, and doesn't hold back the others. Names are unique per world, ignoring case. An account can create three characters per world and has one vault per world.
+
+SQLite uses WAL mode with `synchronous=NORMAL`, so a commit doesn't wait for the disk. Moving the log into the database does, so [another thread](../src/server/checkpoint.ts) does that every five seconds. There are no migrations yet: the server refuses a database from before this layout and leaves it unchanged.
 
 ## Game data
 

@@ -46,8 +46,8 @@ test('a timed map that returns to itself does not warp its players in a loop', a
   assert.equal(info.ForcedReturnMapId, 990001101);
   assert(p.warp(990001101));
   let saves = 0;
-  const save = store.save.bind(store);
-  store.save = (c, s) => (saves++, save(c, s));
+  const later = store.later.bind(store);
+  store.later = (c, s) => (saves++, later(c, s));
   channel.tick(Date.now() + 60000);
   assert.equal(p.c.map, 990001101);
   assert(saves <= 2);
@@ -157,6 +157,7 @@ test('shop sells only what it offers and a second connection reads the shared va
   p.leave();
   const alt = character('Banker');
   assert(store.create(alt));
+  store.commit();
   const reopened = new Store(file);
   try {
     assert.equal(reopened.list(1, 0)[0]!.meso, 250);
