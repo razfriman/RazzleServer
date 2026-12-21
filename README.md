@@ -106,6 +106,7 @@ Edit [Data/appsettings.json](Data/appsettings.json) or set `RAZZLE_CONFIG` to a 
 | DefaultMapId | Starting field. The supplied guide is on map 180000000. |
 | EnableMultiLeveling | Allow a single award to cross more than one level. |
 | MaxConnections | Most players connected at once. |
+| ReconnectSeconds | How long a player whose connection drops stays in the game, waiting for it to come back (0 to 300, default 30). 0 ends the game at once. |
 | EnableAdminPortal | Serve the [admin portal](#admin-portal) at `/admin`. Defaults to `true`; only administrators can sign in. |
 | CacheFolder, Database | Paths to the cache directory and SQLite file. Use `:memory:` for disposable saves. |
 | ClientArchive | Optional path to the client: a `Data.wz`, or a folder of split `.wz` files. Default `Data/WZ`. Overridden by `RAZZLE_WZ`. Supplies art, sound, ladders and ropes. |

@@ -106,7 +106,7 @@ svg {
   place-items: center;
   background:
     linear-gradient(transparent 76%, #102f433d),
-    url('/valley.png') center/cover;
+    url('/valley.webp') center/cover;
 }
 #leaves {
   overflow: hidden;
@@ -6996,4 +6996,95 @@ body.boss-bar #carnival-bar {
 }
 body.boss-bar #quiz-card {
   top: calc(62px + 44px * var(--ui, 1));
+}
+/* Buffs running on the player, with what is left of each, and skills cooling down. */
+#timers {
+  position: absolute;
+  z-index: 11;
+  right: 12px;
+  /* Under the buttons in the corner; the zoom below scales this too. */
+  top: calc(40px + 24px / var(--ui, 1));
+  display: flex;
+  flex-flow: row-reverse wrap;
+  gap: 4px;
+  max-width: 250px;
+  zoom: var(--ui, 1);
+}
+#timers button,
+#timers button:hover,
+#timers button:active {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid #0d0f13;
+  border-radius: 5px;
+  background: linear-gradient(#fdfdfd, #d9dde3);
+  box-shadow: 0 2px 6px #0006;
+  transform: none;
+}
+#timers img {
+  max-width: 30px;
+  max-height: 30px;
+  image-rendering: pixelated;
+}
+#timers em {
+  align-self: start;
+  padding-top: 4px;
+  color: #364152;
+  font:
+    900 12px/1 Nunito,
+    system-ui,
+    sans-serif;
+}
+#timers img + em {
+  display: none;
+}
+#timers i {
+  position: absolute;
+  inset: 0;
+  background: conic-gradient(#0b1020a6 calc(var(--spent, 0) * 360deg), #0000 0);
+}
+#timers b {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  padding: 0 2px;
+  border-radius: 3px;
+  background: #10141cd0;
+  color: #fff;
+  font:
+    800 10px/12px Nunito,
+    system-ui,
+    sans-serif;
+}
+#timers .ending {
+  animation: ending 1s ease-in-out infinite alternate;
+}
+@keyframes ending {
+  to {
+    opacity: 0.45;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #timers .ending {
+    animation: none;
+  }
+}
+#quickslot .cool {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 2px;
+  background: linear-gradient(to top, #0b1020c0 calc(var(--left, 0) * 100%), #0b102055 0);
+  color: #fff;
+  font:
+    900 12px/1 Nunito,
+    system-ui,
+    sans-serif;
+  text-shadow: 0 1px 2px #000;
 }

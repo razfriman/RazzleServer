@@ -138,3 +138,19 @@ export function weaponBase(
 export const hitRoll = [0.8, 1.3] as const;
 export const rangedWeapon = (id: number | undefined) =>
   !!id && [145, 146, 147].includes(Math.trunc(id / 10000));
+
+/**
+ * What ten seconds' rest gives back: 10 HP and 3 MP, more with Improved HP
+ * Recovery, a Crusader's or White Knight's Improving MP Recovery, and Improved
+ * MP Recovery, which gives a tenth of the magician's level for each of its own.
+ */
+export function recovery(c: Character, data: Data) {
+  const learned = (id: number) => data.skills.get(id)?.[c.skills[id] ?? 0];
+  return {
+    hp: 10 + (learned(1000000)?.Hp ?? 0),
+    mp:
+      3 +
+      (learned(1110000)?.Mp ?? learned(1210000)?.Mp ?? 0) +
+      Math.floor(((c.skills[2000000] ?? 0) * c.level) / 10),
+  };
+}

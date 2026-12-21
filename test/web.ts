@@ -15,12 +15,15 @@ export function connect(port: number, timeout = 14000) {
   const incoming = on(ws, 'message', { signal: AbortSignal.timeout(timeout) });
   const send = (cmd: Command) => ws.send(JSON.stringify(cmd));
   const wire = new Expander();
+  /** The latest ticket for coming back to this game after a lost connection. */
+  let ticket = '';
   /** The next event of any type, with frames expanded as the browser does. */
   async function next(): Promise<Seen> {
     const n = await incoming.next();
     assert(!n.done);
     const msg = JSON.parse(String(n.value[0])) as Event;
     if (msg.type === 'field') wire.reset();
+    if (msg.type === 'ticket') ({ ticket } = msg);
     return msg.type === 'frame' ? wire.expand(msg) : msg;
   }
   /** Wait for an event of this type, failing on any error the server reports. */
@@ -31,7 +34,7 @@ export function connect(port: number, timeout = 14000) {
       if (msg.type === 'error' && type !== 'error') assert.fail(msg.text);
     }
   }
-  return { ws, send, read, next };
+  return { ws, send, read, next, ticket: () => ticket };
 }
 
 /** Sign in (registering if asked), make a character if there is none, and enter the game. */

@@ -15,7 +15,6 @@ RUN corepack pnpm install --prod --frozen-lockfile --ignore-scripts \
     && chown node:node Data/DB Data/Config
 COPY --from=build /srv/razzle/dist ./dist
 COPY web ./web
-COPY docs/brand ./docs/brand
 COPY Data/appsettings.json ./Data/
 COPY Data/DataCache ./Data/DataCache
 USER node

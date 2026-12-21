@@ -44,7 +44,7 @@ export class Lobby {
     this.canvas = canvas;
     this.stage = stage;
     this.ctx = canvas.getContext('2d', { alpha: false })!;
-    this.logo.src = '/logo.png';
+    this.logo.src = '/logo.webp';
   }
   /** True once the login field has loaded from the client archive. */
   get ready() {

@@ -21,11 +21,29 @@ import { In, Out } from '../protocol/opcodes.ts';
 import { statBits } from '../protocol/character.ts';
 import { Reader, Writer } from '../protocol/packet.ts';
 import { canLearn } from '../game/jobs.ts';
-import { apRange, hitRoll, skillCap, rangedWeapon, requirements, weaponBase } from '../game/ability.ts';
+import {
+  apRange,
+  hitRoll,
+  recovery,
+  skillCap,
+  rangedWeapon,
+  requirements,
+  weaponBase,
+} from '../game/ability.ts';
 import { journal } from '../game/quests.ts';
-import { Motion, terrain, walls } from './physics.ts';
+import { Motion, terrain, TICKS, walls } from './physics.ts';
 import { equipped } from '../game/equipment.ts';
-import type { Command, Community, Event, FrameWire, MapView, Point } from './messages.ts';
+import type {
+  Command,
+  Community,
+  Event,
+  FrameWire,
+  MapView,
+  OwnWire,
+  Point,
+  Timer,
+} from './messages.ts';
+import { hold } from '../client/predict.ts';
 import { appearance, fieldFrame, lookKey, stances, Viewer } from './frames.ts';
 import type { ClientAssets } from '../wz/assets.ts';
 import { Herd, gait } from './mobs.ts';
@@ -40,8 +58,6 @@ import { gameSets, MiniGame, roomRefusal } from '../game/minigame.ts';
 import { buy, marketView, sell, settle } from '../game/market.ts';
 import { cashView, shopCommand } from '../game/shop.ts';
 import { expandCost, guildRules } from '../game/guilds.ts';
-/** Megaphones take a line of text; the last one reaches every channel. */
-
 export { appearance, lookKey };
 /** How far away a clicked NPC can be: about a screen, as in the client. */
 export const reach = 1000;
@@ -86,7 +102,10 @@ export class Adventure {
     this.tools = new AdminTools(player, send, (text) => this.notice(text));
     player.summonHit = (at, damage, skill) => this.send({ type: 'summonHit', at, damage, skill });
     player.pop = (text) => this.send({ type: 'pop', text });
-    player.knock = (from) => this.motion.knock(from.x);
+    player.knock = (from) => {
+      this.motion.knock(from.x);
+      this.pushes++;
+    };
     player.show = (event) => this.send(event);
   }
   /** When the last notice went out, so a refused portal that already said why says nothing more. */
@@ -117,16 +136,13 @@ export class Adventure {
     const { field, body, c, data, channel } = this.p;
     this.seq = seq;
     this.prompt = undefined;
-    this.statsDirty = true;
-    this.viewer.reset();
-    this.lastJournal = '';
-    // The browser forgets the reactors with each new map, even one entered again from inside it.
-    this.reactorField = undefined;
+    this.forget();
     const lines = terrain(field.info);
     // Ladders and ropes exist only in the client archive, not in the data cache.
     const ladders = this.client?.ladders(c.map) ?? [];
     const sides = walls(field.info);
     this.motion = new Motion(lines, body.position, ladders, sides);
+    this.since = 0;
     this.herd = new Herd(
       lines,
       sides,
@@ -147,6 +163,7 @@ export class Adventure {
       self: c.id,
       lines,
       ladders,
+      walls: sides.map((w) => [w.x, w.y1, w.y2]),
       npcs: this.npcList(),
       // Inside a party quest, scripted portals lead somewhere too: the quest decides where.
       // So do the public portals whose scripts the server knows, as the Clocktower's gate.
@@ -162,6 +179,45 @@ export class Adventure {
       ),
     };
     this.send(this.map);
+  }
+  /** The browser starts afresh, on a new map or connection: send everything again as it comes up. */
+  private forget() {
+    this.statsDirty = true;
+    this.viewer.reset();
+    this.lastJournal = '';
+    // The browser forgets the reactors with each new map, even one entered again from inside it.
+    this.reactorField = undefined;
+    this.lastOwn = '';
+  }
+  /** The connection dropped: stand still, and end what cannot wait for it to come back. */
+  pause() {
+    this.wanted = this.motion.dir = this.motion.vdir = 0;
+    this.prompt = undefined;
+    this.p.closeInteraction(true);
+  }
+  /** The player is back on a new connection, whose browser knows nothing yet. */
+  resume() {
+    this.forget();
+    this.lastCommunity = this.lastCarnival = this.lastQuiz = this.lastTimers = '';
+    // The new page counts its inputs from the start.
+    this.reached = this.since = 0;
+    this.send(this.map);
+    this.send({ type: 'clock', seconds: Math.max(0, Math.ceil((this.clockEnd - Date.now()) / 1000)) });
+    this.send({ type: 'ticker', text: this.p.channel.world.TickerMessage });
+    if (this.tune) this.send({ type: 'music', name: this.tune });
+    const { weather } = this;
+    if (weather && weather.until > Date.now())
+      this.send({ ...weather.event, ms: weather.until - Date.now() });
+    this.communityDirty = true;
+    this.snapshot();
+  }
+  /** What a page that comes back must be told again: the countdown, the field's music, the weather. */
+  private clockEnd = 0;
+  private tune = '';
+  private weather?: { event: Extract<Event, { type: 'weather' }>; until: number };
+  private countdown(seconds: number) {
+    this.clockEnd = Date.now() + seconds * 1000;
+    this.send({ type: 'clock', seconds });
   }
   /** The map's NPCs as the browser draws them. */
   private npcList() {
@@ -183,8 +239,10 @@ export class Adventure {
     switch (op) {
       case Out.SetField:
         r.i32();
+        this.tune = '';
+        this.weather = undefined;
         this.field(r.u8());
-        this.send({ type: 'clock', seconds: 0 });
+        this.countdown(0);
         break;
       case Out.MapEffect: {
         const kind = r.u8(),
@@ -192,11 +250,11 @@ export class Adventure {
         if (kind === 3 && /party\/(clear|wrong)/.test(path))
           this.send({ type: 'stage', ok: path.includes('clear') });
         else if (kind === 4) this.send({ type: 'sound', name: path });
-        else if (kind === 6) this.send({ type: 'music', name: path });
+        else if (kind === 6) this.send({ type: 'music', name: (this.tune = path) });
         break;
       }
       case Out.MapClock:
-        if (r.u8() === 2) this.send({ type: 'clock', seconds: r.i32() });
+        if (r.u8() === 2) this.countdown(r.i32());
         break;
       case Out.NpcEnterField: {
         // An NPC that appeared after the map was drawn, as one a quest calls up.
@@ -232,9 +290,14 @@ export class Adventure {
         break;
       }
       case Out.RemotePlayerChat: {
-        const speaker = field.players.get(r.i32());
+        const id = r.i32();
         r.skip(1);
-        this.send({ type: 'chat', name: speaker?.c.name ?? 'Player', text: r.string() });
+        this.send({
+          type: 'chat',
+          id,
+          name: field.players.get(id)?.c.name ?? 'Player',
+          text: r.string(),
+        });
         break;
       }
       case Out.RemotePlayerMeleeAttack:
@@ -281,17 +344,16 @@ export class Adventure {
           item = r.i32(),
           text = item && r.remaining ? r.string(4096) : '',
           info = data.items.get(item);
-        if (stop || !info?.Weather)
-          this.send({ type: 'weather', item, text: '', art: '', float: 0, ms: 0 });
-        else
-          this.send({
-            type: 'weather',
-            item,
-            text,
-            art: info.Weather,
-            float: info.WeatherFloat ?? 0,
-            ms: Math.max(0, field.weatherUntil - this.p.channel.now()),
-          });
+        const event = {
+          type: 'weather' as const,
+          item,
+          text: stop || !info?.Weather ? '' : text,
+          art: (!stop && info?.Weather) || '',
+          float: (!stop && info?.WeatherFloat) || 0,
+          ms: stop || !info?.Weather ? 0 : Math.max(0, field.weatherUntil - this.p.channel.now()),
+        };
+        this.weather = event.ms ? { event, until: Date.now() + event.ms } : undefined;
+        this.send(event);
         break;
       }
       case Out.JukeboxEffect: {
@@ -413,6 +475,12 @@ export class Adventure {
       }
       case Out.TransferFieldReqIgnored:
         if (Date.now() - this.noticedAt > 100) this.notice('This passage is closed.');
+        break;
+      case Out.SkillsGiveBuff:
+      case Out.SkillsGiveDebuff:
+        // Buffs change what the stat window shows.
+        this.statsDirty = true;
+        this.timers();
         break;
       case Out.StatsChanged:
       case Out.InventoryOperation:
@@ -559,6 +627,51 @@ export class Adventure {
     this.lastQuiz = view ? text : '';
     this.send({ type: 'quiz', view }, text);
   }
+  /** The buffs and cooldowns running, sent when one starts or ends. */
+  private timers() {
+    const { p } = this,
+      now = p.channel.now(),
+      { names, skills } = p.data;
+    const buffs: Timer[] = [];
+    let key = '';
+    for (const [id, { expires, duration }] of p.buffs.sources()) {
+      key += `${id}:${expires},`;
+      buffs.push({
+        id,
+        name: (id < 0 ? names.Items[-id] : names.Skills[id]) ?? 'Buff',
+        left: expires - now,
+        total: duration,
+      });
+    }
+    const cooldowns: Timer[] = [];
+    for (const [id, until] of p.cooldowns) {
+      if (until <= now) continue;
+      key += `/${id}:${until}`;
+      const total = (skills.get(id)?.[p.c.skills[id] ?? 0]?.Cooldown ?? 0) * 1000;
+      cooldowns.push({
+        id,
+        name: names.Skills[id] ?? 'Skill',
+        left: until - now,
+        total: Math.max(total, until - now),
+      });
+    }
+    if (key === this.lastTimers) return;
+    this.lastTimers = key;
+    this.send({ type: 'timers', buffs, cooldowns });
+  }
+  private lastTimers = '';
+  /** Walking speed and jump in percent: gear and buffs within the client's caps, or a mount's own pace. */
+  private pace() {
+    const { p } = this;
+    const within = (cap: number, key: 'Speed' | 'Jump', bit: number) =>
+      Math.min(cap, Math.max(100, 100 + equipped(p, key) + p.buffs.value(bit)));
+    const mounted = riding(p);
+    const speed = within(140, 'Speed', Effect.speed);
+    return {
+      speed: mounted ? Math.max(speed, mounted.speed) : speed,
+      jump: within(123, 'Jump', Effect.jump),
+    };
+  }
   /** The Carnival window's state, sent when it changes. */
   private carnival() {
     const run = this.p.instance;
@@ -594,8 +707,8 @@ export class Adventure {
         magicDefense: equipped(p, 'MagicDefense'),
         accuracy: Math.floor(dex * 0.8 + luk * 0.5) + equipped(p, 'Accuracy'),
         avoid: Math.floor(dex * 0.25 + luk * 0.5) + equipped(p, 'Avoidability'),
-        speed: Math.min(140, 100 + equipped(p, 'Speed')),
-        jump: Math.min(123, 100 + equipped(p, 'Jump')),
+        speed: this.pace().speed,
+        jump: this.pace().jump,
         apHp: apRange(c, data, 'maxHp'),
         apMp: apRange(c, data, 'maxMp'),
       },
@@ -1125,11 +1238,12 @@ export class Adventure {
   private marketAt = { tab: 2, query: '', page: 0 };
   private readonly viewer = new Viewer();
   /** Send this player's frame; stamp identifies the tick so a field builds its entries once. */
-  snapshot(stamp = -1) {
+  snapshot(stamp = -1, now = Date.now()) {
     if (this.statsDirty) this.stats();
     if (stamp < 0 || stamp % 6 === 0 || this.communityDirty) {
       this.communityDirty = false;
       this.community();
+      this.timers();
     }
     const { field, data, body } = this.p;
     // Reactors change rarely, so their whole list goes out only when one changes.
@@ -1138,8 +1252,67 @@ export class Adventure {
       this.reactorStamp = field.reactors.stamp;
       this.send({ type: 'reactors', list: field.reactors.view() });
     }
-    const encoded = this.viewer.frame(fieldFrame(field, data, stamp), body.position, Date.now());
+    const encoded = this.viewer.frame(
+      fieldFrame(field, data, stamp),
+      body.position,
+      Math.round(now),
+      this.own(),
+    );
     if (encoded) this.send({ type: 'frame' } as FrameWire, encoded);
+  }
+  /** The last numbered input taken, and the ticks run since. */
+  private reached = 0;
+  private since = 0;
+  /** Counts what moves the player that their browser cannot foresee: blows, and turning to face a target. */
+  private pushes = 0;
+  private lastOwn = '';
+  private ownAt = 0;
+  /** Why the player's keys may be ignored. */
+  private holding() {
+    const { p } = this;
+    return (
+      (this.held || p.merchant?.owner === p || p.game ? hold.rooted : 0) |
+      (p.c.hp ? 0 : hold.still) |
+      (p.ailing(122) ? hold.grounded : 0)
+    );
+  }
+  /**
+   * The player's own movement for their browser, which moves them by itself
+   * from the last report: sent when an input was taken or something it cannot
+   * foresee happened, and twice a second while moving in case they part ways.
+   */
+  private own() {
+    const m = this.motion.save(),
+      holding = this.holding();
+    const key = [this.reached, m.dir, m.vdir, m.speed, m.jumpPower, holding, this.pushes].join();
+    const moving = m.vx || m.vy || (m.climb && m.vdir);
+    if (key === this.lastOwn && !(moving && this.since - this.ownAt >= TICKS / 2)) return;
+    this.lastOwn = key;
+    this.ownAt = this.since;
+    const { x, y, vx, vy, floor, climb, dir, vdir, left, speed, jumpPower } = m;
+    const own: OwnWire = [
+      this.reached,
+      this.since,
+      x,
+      y,
+      vx,
+      vy,
+      floor,
+      climb,
+      dir,
+      vdir,
+      left ? 1 : 0,
+      speed,
+      jumpPower,
+      holding,
+    ];
+    return JSON.stringify(own);
+  }
+  /** Take note of a numbered input. */
+  private reach(n: number | undefined) {
+    if (n === undefined) return;
+    this.reached = n;
+    this.since = this.ownAt = 0;
   }
   /** Set after the player's own party, buddy or trade action, to show it at once. */
   private communityDirty = false;
@@ -1150,7 +1323,7 @@ export class Adventure {
     const p = this.p;
     if (p.field.controller !== p) return;
     const now = p.channel.now();
-    this.herd.step(p.field.mobs.values(), now, 1 / 30);
+    this.herd.step(p.field.mobs.values(), now, 1 / TICKS);
     mobMind(p.field, now, (id) => this.client?.mobGait(id));
   }
   step(now: number) {
@@ -1163,16 +1336,14 @@ export class Adventure {
     }
     const p = this.p,
       m = this.motion;
+    this.since++;
     if (!p.c.hp) {
       m.dir = 0;
       return;
     }
-    // Equipment raises speed and jump within the client's caps.
-    m.speed = Math.min(140, Math.max(100, 100 + equipped(p, 'Speed')));
-    m.jumpPower = Math.min(123, Math.max(100, 100 + equipped(p, 'Jump')));
-    // A ridden mount carries its rider at its own pace.
-    const mounted = riding(p);
-    if (mounted) m.speed = Math.max(m.speed, mounted.speed);
+    const pace = this.pace();
+    m.speed = pace.speed;
+    m.jumpPower = pace.jump;
     // A monster's hold: a stun roots the player, a seduction walks them toward
     // the monster, and a slow drags their feet to a fifth of their speed.
     const stun = p.ailing(123),
@@ -1186,8 +1357,9 @@ export class Adventure {
       m.dir = this.wanted;
     }
     if (slow) m.speed = Math.max(20, Math.round((m.speed * (100 - slow.x)) / 100));
-    m.step(1 / 30);
-    p.companions.follow(1 / 30, this.map.lines);
+    m.step(1 / TICKS);
+    this.rest(now);
+    p.companions.follow(1 / TICKS, this.map.lines);
     const pos = { x: Math.round(m.x), y: Math.round(m.y) },
       stance = m.climb
         ? m.climb.rope
@@ -1230,6 +1402,20 @@ export class Adventure {
         );
       }
     }
+  }
+  private restedAt = Date.now();
+  /** Standing still for ten seconds gives back some HP and MP, as in the client. */
+  private rest(now: number) {
+    const { p, motion: m } = this;
+    const { c } = p;
+    if (m.dir || !m.floor || p.ailing(125) || (c.hp >= p.buffs.maxHp && c.mp >= p.buffs.maxMp)) {
+      this.restedAt = now;
+      return;
+    }
+    if (now - this.restedAt < 10000) return;
+    this.restedAt = now;
+    const { hp, mp } = recovery(c, p.data);
+    this.packet(In.HealOverTime, new Writer().i32(0).i16(hp).i16(mp));
   }
   // Administrators can have drops within reach collected as they land.
   private autoLoot(now: number) {
@@ -1303,7 +1489,11 @@ export class Adventure {
       (m) => m.position,
       reach,
     );
-    if (mob) this.motion.left = mob.position.x < body.position.x;
+    if (mob) {
+      const left = mob.position.x < body.position.x;
+      if (left !== this.motion.left) this.pushes++;
+      this.motion.left = left;
+    }
     const targets = this.targets(mob, skill, reach);
     const hits = Math.min(15, skill?.HitCount ?? skill?.CostBullet ?? 1);
     const swing = new Writer()
@@ -1464,13 +1654,19 @@ export class Adventure {
       { c, body } = p;
     switch (msg.type) {
       case 'walk':
+        this.reach(msg.n);
         this.wanted = p.merchant?.owner === p || p.game ? 0 : msg.dir;
         if (!this.held) this.motion.dir = this.wanted;
         return;
       case 'climb':
-        if (p.ailing(123) || p.ailing(128)) return;
+        this.reach(msg.n);
+        if (p.ailing(123) || p.ailing(128) || p.merchant?.owner === p || p.game) return;
         this.motion.vdir = msg.dir;
         this.motion.grab();
+        return;
+      case 'unbuff':
+        // Only what is yours to call off: a potion or a skill, not a monster's hold.
+        if (p.buffs.active(msg.id)) this.packet(In.SkillStop, new Writer().i32(msg.id));
         return;
       case 'npc':
         if (
@@ -1702,12 +1898,15 @@ export class Adventure {
         break;
       case 'jump':
       case 'drop': {
+        this.reach(msg.n);
         if (p.merchant?.owner === p || p.game) break;
         // Weakness, a stun or a seduction keeps the player's feet on the ground.
         if (p.ailing(122) || p.ailing(123) || p.ailing(128)) break;
         const before = this.motion.vy;
         this.motion.jump(msg.key === 'drop');
-        if (this.motion.vy < before) this.send({ type: 'sound', name: 'Game/Jump' });
+        // A page that counts its inputs has played the jump already.
+        if (this.motion.vy < before && msg.n === undefined)
+          this.send({ type: 'sound', name: 'Game/Jump' });
         break;
       }
       case 'portal': {

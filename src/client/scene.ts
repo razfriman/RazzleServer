@@ -4,6 +4,7 @@ import * as art from './art.ts';
 import { music, sfx } from './sound.ts';
 import type { Minimap } from './minimap.ts';
 import { drawEmblem } from './emblem.ts';
+import type { Predictor } from './predict.ts';
 import type { Sprite } from '../wz/assets.ts';
 import type { MobShow } from '../game/mobai.ts';
 const mobSound = (template: number, kind: string) => `Mob/${String(template).padStart(7, '0')}/${kind}`;
@@ -241,9 +242,36 @@ interface Snap {
   mobs: Map<number, Mob>;
   companions: Map<number, Companion>;
 }
-/** How far behind the newest snapshot the view runs, so there is always a
- * later snapshot to move toward. The server sends 30 a second. */
-const interpDelay = 50;
+/** How far behind the newest snapshot the view runs, in milliseconds, so there
+ * is always a later one to move toward: at least one of the server's steps, and
+ * more on a connection whose messages arrive unevenly. */
+const tickMs = 1000 / 30,
+  leastDelay = 50,
+  mostDelay = 220;
+/** How long a chat balloon stays over its speaker. */
+const balloonTime = 5000;
+/** A line of chat over a player's head, in the client's style: a rounded box with a tail. */
+function balloon(c: Pen, lines: string[], x: number, y: number, mine: boolean) {
+  c.font = '700 13px Nunito, sans-serif';
+  c.textAlign = 'center';
+  const width = Math.max(28, ...lines.map((l) => c.measureText(l).width)) + 18,
+    height = lines.length * 16 + 11,
+    top = y - height - 8,
+    left = Math.round(x - width / 2);
+  c.beginPath();
+  c.roundRect(left, top, width, height, 8);
+  c.moveTo(x - 6, top + height - 0.5);
+  c.lineTo(x, top + height + 7);
+  c.lineTo(x + 6, top + height - 0.5);
+  c.lineJoin = 'round';
+  c.lineWidth = 2.5;
+  c.strokeStyle = mine ? '#8a6424' : '#3b5a78';
+  c.stroke();
+  c.fillStyle = mine ? '#fffbe9' : '#fbfdff';
+  c.fill();
+  c.fillStyle = '#25313d';
+  lines.forEach((l, i) => c.fillText(l, x, top + 18 + i * 16));
+}
 const dropFlight = 600,
   dropArc = 60;
 interface MobState {
@@ -302,6 +330,9 @@ export class Scene {
   private reactors = new Map<number, ReactorView & { from: number; since: number }>();
   private taken: (Frame['drops'][number] & { by: number; start: number })[] = [];
   private dying: (MobState & { start: number })[] = [];
+  /** Moves this player's own character ahead of the server, when the page has one running. */
+  predictor?: Predictor;
+  private balloons = new Map<number, { lines: string[]; start: number }>();
   private pops: { text: string; at: Point; start: number; color: string }[] = [];
   private camera?: Point;
   private last = 0;
@@ -338,6 +369,9 @@ export class Scene {
   /** Local clock minus server clock, taken from the fastest arrival. */
   private offset = Infinity;
   private arrival = 0;
+  /** How late messages have lately come after the fastest, and how far behind the view runs for it. */
+  private jitter = 0;
+  private delay = leastDelay;
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d', { alpha: false })!;
@@ -348,15 +382,17 @@ export class Scene {
   private view(now: number) {
     const s = this.snaps;
     if (!s.length) return;
-    const rt = now - this.offset - interpDelay;
+    const rt = now - this.offset - this.delay;
     let a = 0;
     while (a + 1 < s.length && s[a + 1]!.t <= rt) a++;
     const b = Math.min(a + 1, s.length - 1);
     if (a === b && a > 0) a--;
     const A = s[a]!,
       B = s[b]!;
-    const span = B.t - A.t;
-    const k = span > 0 ? Math.max(0, Math.min(1.5, (rt - A.t) / span)) : 1;
+    // Nothing is sent while nothing moves, so what moved after a silence did so
+    // in its last step, not all through it.
+    const span = Math.min(B.t - A.t, tickMs * 1.5);
+    const k = span > 0 ? Math.max(0, Math.min(1.5, (rt - (B.t - span)) / span)) : 1;
     const at = <T extends Point>(to: T, from: T | undefined) =>
       from
         ? {
@@ -381,6 +417,7 @@ export class Scene {
     this.positions.clear();
     this.snaps = [];
     this.offset = Infinity;
+    this.balloons.clear();
     this.swings.clear();
     this.mobs.clear();
     this.acts.clear();
@@ -391,7 +428,7 @@ export class Scene {
     this.pops = [];
     this.effects = [];
     this.opened = performance.now();
-    this.backdrop.src = field.id < 100000000 ? '/valley.png' : '/woods.png';
+    this.backdrop.src = field.id < 100000000 ? '/valley.webp' : '/woods.webp';
     this.tune = undefined;
     if (!this.active) {
       this.active = true;
@@ -427,6 +464,11 @@ export class Scene {
     this.offset =
       lag - this.offset > 250 ? lag : Math.min(lag, this.offset + (now - this.arrival) * 0.002);
     this.arrival = now;
+    // Late messages push the view back quickly; a steady connection brings it forward slowly.
+    const late = lag - this.offset;
+    this.jitter = late > this.jitter ? late : this.jitter + (late - this.jitter) * 0.004;
+    const delay = Math.min(mostDelay, Math.max(leastDelay, tickMs + 8 + this.jitter));
+    this.delay += (delay - this.delay) * (delay > this.delay ? 0.2 : 0.02);
     this.snaps.push({
       t: frame.t,
       players: new Map(frame.players.map((p) => [p.id, p])),
@@ -498,6 +540,25 @@ export class Scene {
         }
         this.mobs.delete(id);
       }
+  }
+  /** Show what a player said over their head. */
+  say(id: number, text: string) {
+    const c = this.ctx;
+    c.save();
+    c.font = '700 13px Nunito, sans-serif';
+    const lines: string[] = [];
+    let line = '';
+    for (const word of text.match(/\S{1,18}/g) ?? []) {
+      const next = line ? line + ' ' + word : word;
+      if (line && c.measureText(next).width > 150) {
+        lines.push(line);
+        line = word;
+      } else line = next;
+    }
+    c.restore();
+    if (line) lines.push(line);
+    if (lines.length > 6) lines.splice(6, Infinity, '…');
+    if (lines.length) this.balloons.set(id, { lines, start: performance.now() });
   }
   pickup(id: number, by: number) {
     const d = this.frame?.drops.find((x) => x.id === id);
@@ -861,6 +922,15 @@ export class Scene {
     const view = this.view(now);
     const mine = view?.players.find((v) => v.p.id === field.self);
     if (!view || !mine) return;
+    // Your own character answers your keys at once instead of waiting for the server.
+    const own = this.predictor?.at(now);
+    if (own) {
+      mine.x = own.x;
+      mine.y = own.y;
+      mine.vx = own.moving ? 1 : 0;
+      mine.vy = own.climbing ? 1 : 0;
+      if (mine.p.act !== 'dead') mine.p = { ...mine.p, act: own.act, left: own.left };
+    }
     const me = { ...mine.p, x: mine.x, y: mine.y };
     this.minimap?.draw(
       me,
@@ -1136,6 +1206,16 @@ export class Scene {
     for (const v of view.companions)
       if (v.p.kind === 'summon' || v.p.kind === 'stall' || v.p.kind === 'game' || v.p.kind === 'mist')
         this.companion(c, v.p, v.x, v.y, now);
+    for (const [id, b] of this.balloons) {
+      const at = this.positions.get(id);
+      const left = b.start + balloonTime - now;
+      if (left <= 0) this.balloons.delete(id);
+      else if (at) {
+        c.globalAlpha = Math.min(1, left / 250);
+        balloon(c, b.lines, at.x, at.y - 78, id === me.id);
+        c.globalAlpha = 1;
+      }
+    }
     this.drawEffects(c, now);
     this.pops = this.pops.filter((v) => now - v.start < 900);
     for (const pop of this.pops) {

@@ -38,6 +38,14 @@ These are the default keys. Every key except movement, Enter, Esc and Tab can be
 | Chat | Enter (see below for party, guild and whispers) |
 | Close the front window, or open the menu | Esc |
 
+### Buffs, cooldowns and chat balloons
+
+- **Buffs** show in the top right corner with the time left. Right-click one to end it early.
+- **Cooldowns** darken a skill on the quick slots and count down until it is ready.
+- **Chat** to the map shows over the speaker's head for five seconds as well as in the log.
+- **Rest**: standing still for ten seconds gives back 10 HP and 3 MP, more with the recovery skills.
+- **Haste** and speed or jump potions change how you move, up to 140% speed and 123% jump.
+
 ### Windows
 
 The inventory, equipment, stats, skills, key setting, shop, storage and admin windows float over the field, and any number can be open at once. You keep moving and fighting while they are open. Drag a window by its title to move it, and click a window to bring it to the front. Each window reopens where you left it; one you have not moved opens in the clearest free space. Press a window's key again to close it, or **Esc** to close the window in front. **Shortcut** on the status bar lists every window with its key and can close them all. In the inventory, double-click an item to use or equip it. Drag an item out of the window onto the field, or select it and press **Delete**, to drop it; for a stack you choose how many. **Drop** beside your mesos drops 10 to 50,000 mesos. The orange arrows spend ability and skill points. The stat window shows each stat's total with its base and equipment parts, what an AP adds to Max HP or MP (a random amount in your job's range), and under **Detail** your attack range, defences, magic, accuracy, avoidability, speed and jump. The skill window has a tab for each job advancement; skills whose prerequisites aren't met are locked and say what they need, and hovering a skill shows its description with this level's and the next level's effect. NPC chat and the menu pause the game: use the arrow keys to move between buttons, **Enter** to choose, and **1**–**9** to pick an NPC's numbered options.

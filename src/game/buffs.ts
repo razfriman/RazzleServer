@@ -7,6 +7,8 @@ interface Effect {
   source: number;
   expires: number;
   value: number;
+  /** How long it was given for, in milliseconds. */
+  duration: number;
 }
 type Bonuses = Record<number, number | undefined>;
 // Weapon categories accepted by each v40 job's booster.
@@ -35,6 +37,8 @@ export const mapleWarriors = new Set([
 ]);
 // Effects of the fourth job's own buffs, kept by the server alone.
 export const Effect = {
+  speed: 0x80,
+  jump: 0x100,
   mapleWarrior: 0x8000000,
   sharpEyes: 0x20000000,
   infinity: 0x80000,
@@ -102,7 +106,7 @@ export class Buffs {
     const w = new Writer(Out.SkillsGiveBuff).u32(bits);
     const expires = this.player.channel.now() + duration;
     for (const [key, value] of list) {
-      this.effects.set(Number(key), { source, value: value!, expires });
+      this.effects.set(Number(key), { source, value: value!, expires, duration });
       w.i16(value!)
         .i32(source)
         // The client counts in tenths of a second, up to its 16-bit limit; the server keeps the real end.
@@ -141,6 +145,13 @@ export class Buffs {
       value: e.value,
       left: Math.round((e.expires - now) / 1000),
     }));
+  }
+  /** Each skill or item whose effects are on, once, with when it ends. */
+  sources() {
+    const out = new Map<number, { expires: number; duration: number }>();
+    for (const { source, expires, duration } of this.effects.values())
+      out.set(source, { expires, duration });
+    return out;
   }
   /** Change an effect's value and keep its time, as the combo counter does. */
   set(bit: number, value: number) {

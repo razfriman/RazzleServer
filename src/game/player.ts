@@ -371,9 +371,12 @@ export class Player {
     );
     if (target && near(from, this.body.position, 250)) this.body.position = to;
   }
-  closeInteraction() {
-    this.merchant?.leave(this);
-    this.game?.leave(this);
+  /** End what the player is in the middle of; a stall or game room can be kept. */
+  closeInteraction(keepRoom = false) {
+    if (!keepRoom) {
+      this.merchant?.leave(this);
+      this.game?.leave(this);
+    }
     this.trade?.close();
     this.shop = undefined;
     this.dialogue = undefined;

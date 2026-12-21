@@ -23,6 +23,8 @@ import { emblemSvg, marks, palette, shapes } from './emblem.ts';
 import { Weather } from './weather.ts';
 import { Expander } from './wire.ts';
 import { record, startProbe } from './probe.ts';
+import { Predictor, type MoveKind } from './predict.ts';
+import { Timers } from './timers.ts';
 import * as keyset from './keys.ts';
 import { isPermit, specialKind, type SpecialKind } from './cashitems.ts';
 import type { Binding, WinKey } from './keys.ts';
@@ -87,11 +89,25 @@ function log(text: string, cls = '') {
   while (box.childElementCount > 7) box.firstChild?.remove();
 }
 function send(msg: Command) {
-  if (socket.readyState !== WebSocket.OPEN) return say('Disconnected. Reload to connect.');
-  socket.send(JSON.stringify(msg));
+  if (msg.type === 'login') credentials = msg;
+  // Nothing pressed while the connection is down should happen when it is back.
+  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(msg));
+}
+/** Moves your own character at once, ahead of the server's word. */
+let predictor: Predictor | undefined;
+/** Press a movement key: here first, then on the server, which checks it. */
+function move(kind: MoveKind, dir: -1 | 0 | 1 = 0) {
+  const done = predictor?.input(kind, dir, performance.now());
+  const n = done && { n: done.n };
+  if (kind === 'walk' || kind === 'climb') send({ type: kind, dir, ...n });
+  else {
+    send({ type: 'action', key: kind, ...n });
+    if (done?.jumped) sfx('Game/Jump');
+  }
 }
 function action(key: Action) {
-  send({ type: 'action', key });
+  if (key === 'jump' || key === 'drop') move(key);
+  else send({ type: 'action', key });
   if (key === 'jump') tone(530, 0.13);
   if (key === 'attack') tone(160, 0.08);
 }
@@ -99,11 +115,11 @@ function reset() {
   keys.clear();
   if (direction) {
     direction = 0;
-    send({ type: 'walk', dir: 0 });
+    move('walk');
   }
   if (vertical) {
     vertical = 0;
-    send({ type: 'climb', dir: 0 });
+    move('climb');
   }
 }
 function close() {
@@ -1868,18 +1884,50 @@ function setupGameUI() {
 function receive(msg: Message) {
   switch (msg.type) {
     case 'hello':
+      // The server was updated while this page was open: get the page that goes with it.
+      if (hello && hello.build !== msg.build) return reload();
       hello = msg;
       el('status').classList.add('online');
       el('server').textContent = msg.world + '  ·  Online';
       play.disabled = signin.disabled = false;
       el('register').hidden = !msg.register;
       el('bt-register').hidden = !msg.register;
+      welcomeBack();
+      break;
+    case 'ticket':
+      ticket = msg.ticket;
+      break;
+    case 'expired':
+      ticket = '';
+      signInAgain();
       break;
     case 'error':
       pendingCreate = false;
+      if (rejoin) {
+        rejoin = undefined;
+        offline(msg.text);
+        break;
+      }
       say(msg.text);
       break;
     case 'roster':
+      signedIn = true;
+      if (rejoin) {
+        // Back after a lost game: straight in with the same character, if it is still there.
+        const { id, channel: ch } = rejoin;
+        rejoin = undefined;
+        if (msg.characters.some((c) => c.id === id)) {
+          roster = msg;
+          channel = ch;
+          send({ type: 'enter', id, channel });
+          break;
+        }
+      }
+      ticket = '';
+      playing = undefined;
+      predictor = scene.predictor = undefined;
+      timers.set([], []);
+      if (modal === 'offline') close();
       home.hidden = false;
       game.hidden = true;
       scene.stop();
@@ -1906,8 +1954,16 @@ function receive(msg: Message) {
       home.hidden = true;
       game.hidden = false;
       lobby.stop();
-      reset();
       wire.reset();
+      playing = { id: msg.self, channel: msg.channel - 1 };
+      predictor = scene.predictor = new Predictor(
+        msg.lines,
+        msg.ladders,
+        msg.walls.map(([x, y1, y2]) => ({ x, y1, y2 })),
+        predictor?.last,
+      );
+      // Everyone arrives standing; a key still held walks on.
+      direction = vertical = 0;
       el('toast').textContent = '';
       // Entering from the roster plays the client's game-in chime.
       if (!field) sfx('Game/GameIn');
@@ -1919,6 +1975,7 @@ function receive(msg: Message) {
       }
       field = msg;
       scene.open(msg);
+      movement();
       el('place').textContent = msg.name;
       el('channel').textContent = hello!.world + ' · Channel ' + msg.channel;
       const touch = matchMedia('(pointer:coarse)').matches;
@@ -1928,6 +1985,7 @@ function receive(msg: Message) {
       break;
     case 'frame': {
       const frame = wire.expand(msg);
+      if (msg.y) predictor?.correct(msg.y, performance.now());
       scene.update(frame);
       const me = frame.players.find((p) => p.id === field?.self);
       if (me && (me.act === 'dead') !== dead) {
@@ -1984,7 +2042,11 @@ function receive(msg: Message) {
       log(msg.text);
       if (dialog.open) say(msg.text);
       break;
+    case 'timers':
+      timers.set(msg.buffs, msg.cooldowns);
+      break;
     case 'chat':
+      if (msg.id !== undefined) scene.say(msg.id, msg.text);
       if (msg.channel === 'whispered') lastWhisper = msg.name;
       log(
         (msg.channel === 'whisper'
@@ -2088,41 +2150,125 @@ function receive(msg: Message) {
 void setupLobby();
 uiScale();
 addEventListener('resize', uiScale);
-const socket = new WebSocket('ws://' + location.host + '/play');
-socket.onmessage = (e) => {
-  const msg = JSON.parse(e.data) as Message;
-  record(msg);
-  receive(msg);
-};
+// ---- The connection -------------------------------------------------------------
+// A dropped connection is tried again by itself. The server keeps the player
+// in the game for a while, and the ticket it gave picks that game up where it
+// was; after that, or if the server restarted, the page signs in again and
+// enters with the same character.
+/** The last sign-in tried, kept only by this page while it is open. */
+let credentials: Extract<Command, { type: 'login' }> | undefined;
+let signedIn = false,
+  ticket = '',
+  playing: { id: number; channel: number } | undefined,
+  /** The character to go straight back in with. */
+  rejoin: { id: number; channel: number } | undefined;
+let socket: WebSocket | undefined,
+  lostAt = 0,
+  attempts = 0;
+const giveUp = 5 * 60000;
+function connect() {
+  const ws = (socket = new WebSocket(
+    (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/play',
+  ));
+  ws.onmessage = (e) => {
+    const msg = JSON.parse(e.data) as Message;
+    record(msg);
+    receive(msg);
+  };
+  ws.onclose = () => {
+    el('status').classList.remove('online');
+    if (kicked) return offline(kicked);
+    lostAt ||= Date.now();
+    if (Date.now() - lostAt > giveUp) return offline('The server cannot be reached.');
+    keys.clear();
+    direction = vertical = 0;
+    if (signedIn && modal !== 'offline') {
+      desk.closeAll();
+      panel('Connection lost', 'offline', false);
+      content.append(
+        node('p', 'Reconnecting…'),
+        button('Reload the page', () => location.reload(), 'link'),
+      );
+    } else if (!signedIn) el('server').textContent = 'Reconnecting…';
+    // Soon at first, then every five seconds, not all at the same moment after a restart.
+    const wait = Math.min(5000, 400 * 1.7 ** attempts++) * (0.8 + Math.random() * 0.4);
+    setTimeout(connect, wait);
+  };
+}
+/** The server answers again: take up what was lost. */
+function welcomeBack() {
+  lostAt = attempts = 0;
+  try {
+    // A guest whose page reloaded for an update goes back to the game too.
+    const saved = sessionStorage.getItem('razzle.rejoin');
+    sessionStorage.removeItem('razzle.rejoin');
+    if (saved && !signedIn) {
+      rejoin = JSON.parse(saved) as { id: number; channel: number };
+      return quickPlay();
+    }
+  } catch {
+    // Without storage they sign in themselves.
+  }
+  if (!signedIn) return;
+  if (ticket) send({ type: 'resume', ticket });
+  else signInAgain();
+}
+function signInAgain() {
+  if (!credentials) return offline();
+  rejoin = playing;
+  send(credentials);
+}
+function reload() {
+  try {
+    if (guest && playing) sessionStorage.setItem('razzle.rejoin', JSON.stringify(playing));
+  } catch {
+    // Without storage they sign in themselves.
+  }
+  location.reload();
+}
+/** Say the game is over for this page, and why. */
+function offline(why = 'Reconnect to return to your adventure.') {
+  reset();
+  scene.stop();
+  signedIn = false;
+  panel('Disconnected', 'offline', false);
+  content.append(
+    node('p', why),
+    button('Reconnect', () => location.reload(), 'gold'),
+  );
+}
+const timers = new Timers(
+  el('timers'),
+  el('quickslot'),
+  (id, into) => {
+    if (id < 0) return iconOf(-id, into);
+    const img = picture(skillIcon(id));
+    img.onerror = () => img.remove();
+    into.append(img);
+  },
+  (id) => send({ type: 'unbuff', id }),
+);
+connect();
 // On a local server with the probe on, tests and tools can read and drive this page.
 void startProbe({
   scene,
   send,
-  connected: () => socket.readyState === WebSocket.OPEN,
+  connected: () => socket?.readyState === WebSocket.OPEN,
   game: () => ({ hello, roster, field, stats }),
 });
-socket.onclose = () => {
-  reset();
-  scene.stop();
-  panel('Disconnected', 'offline', false);
-  content.append(
-    node('p', kicked ?? 'Reconnect to return to your adventure.'),
-    button('Reconnect', () => location.reload(), 'gold'),
-  );
-};
 function movement() {
   const next =
     keys.has('ArrowLeft') || keys.has('KeyA') ? -1 : keys.has('ArrowRight') || keys.has('KeyD') ? 1 : 0;
   if (next !== direction) {
     direction = next;
-    send({ type: 'walk', dir: next });
+    move('walk', next);
   }
   // Up and down climb ladders and ropes from the client data.
   const climb =
     keys.has('ArrowUp') || keys.has('KeyW') ? -1 : keys.has('ArrowDown') || keys.has('KeyS') ? 1 : 0;
   if (climb !== vertical) {
     vertical = climb;
-    send({ type: 'climb', dir: climb });
+    move('climb', climb);
   }
 }
 
@@ -2277,6 +2423,7 @@ function keyCap(code: string, where: 'dock' | 'board') {
     if (now) run(now);
   });
   cap.dataset.key = code;
+  if (b?.t === 'skill') cap.dataset.skill = String(b.id);
   cap.className = 'cap' + (b ? '' : ' empty') + (code in keyset.fixed ? ' fixed' : '');
   cap.classList.toggle('picked', keyPick.code === code);
   const label = keyset.label(code);
@@ -2304,6 +2451,7 @@ function refreshDock() {
   const box = el('quickslot');
   if (!box.childElementCount) return;
   box.replaceChildren(...keyset.dock.map((code) => keyCap(code, 'dock')));
+  timers.draw();
 }
 function pickKey(code: string) {
   if (code in keyset.fixed) return say(keyset.label(code) + ' is kept for ' + keyset.fixed[code] + '.');

@@ -24,6 +24,8 @@ export const settings = z
     RequireJobTrials: z.boolean().default(false),
     EnableMultiLeveling: z.boolean().default(true),
     CommandIndicator: z.string().length(1).default('!'),
+    // How long a player whose connection drops stays in the game, waiting for it to come back; 0 ends it at once.
+    ReconnectSeconds: z.int().min(0).max(300).default(30),
     MaxConnections: z.int().positive().default(1000),
     // The web admin portal at /admin, for administrator accounts only.
     EnableAdminPortal: z.boolean().default(true),
