@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import { readdirSync, readFileSync } from 'node:fs';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
+import type { Duplex } from 'node:stream';
 import { WebSocketServer, WebSocket, type RawData } from 'ws';
 import type { Runtime } from '../server/runtime.ts';
 import type { Account } from '../server/store.ts';
@@ -144,7 +145,7 @@ class BrowserSession {
   private get world() {
     return this.runtime.config.Worlds[0]!;
   }
-  private send = (msg: Event, encoded?: string) => {
+  private send = (msg: Event, encoded?: string | Uint8Array) => {
     if (this.socket.readyState !== WebSocket.OPEN) return;
     const { metrics } = this.runtime;
     if (this.socket.bufferedAmount > 1024 * 1024) {
@@ -568,6 +569,8 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
   });
   const ws = new WebSocketServer({ noServer: true, maxPayload: 2048, perMessageDeflate: false });
   const sockets = new Map<WebSocket, BrowserSession>();
+  /** What each one writes to. */
+  const pipes = new Map<WebSocket, Duplex>();
   /** Every session, those waiting for a lost connection included. */
   const sessions = new Set<BrowserSession>();
   const closing = new Set<Promise<void>>();
@@ -644,6 +647,7 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
       const session = new BrowserSession(runtime, client, hub, visitor);
       lines.set(visitor.key, (lines.get(visitor.key) ?? 0) + 1);
       sockets.set(client, session);
+      pipes.set(client, socket);
       sessions.add(session);
       // A resumed game moves between sockets, so each asks whose it is now.
       client.on('message', (data, binary) => sockets.get(client)?.message(data, binary));
@@ -655,6 +659,7 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
         else lines.delete(visitor.key);
         const owner = sockets.get(client);
         sockets.delete(client);
+        pipes.delete(client);
         if (!owner) return;
         // 1006: the connection was lost, rather than closed by either side.
         if (code === 1006 && !stopping && owner.pause()) return;
@@ -695,7 +700,21 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
         session.failed('Browser tick failed', e);
       }
   };
+  /** Run a tick's work, then send all that it wrote to each player in one go. */
+  function together(work: () => void) {
+    const held = [...pipes.values()];
+    for (const pipe of held) pipe.cork();
+    try {
+      work();
+    } finally {
+      for (const pipe of held) pipe.uncork();
+    }
+  }
   function advance() {
+    together(ticks);
+    timer = setTimeout(advance, Math.max(0, due - clock()));
+  }
+  function ticks() {
     if (clock() - due > step * 6) due = clock();
     let moved = false;
     for (; clock() >= due - 1; due += step) {
@@ -713,7 +732,6 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
       shown++;
       each((session) => session.snapshot(shown, due - step));
     }
-    timer = setTimeout(advance, Math.max(0, due - clock()));
   }
   let timer = setTimeout(advance, step);
   return {

@@ -22,7 +22,7 @@ import { attachSkillTip, attachTip, detail } from './tooltip.ts';
 import { Minimap } from './minimap.ts';
 import { emblemSvg, marks, palette, shapes } from './emblem.ts';
 import { Weather } from './weather.ts';
-import { Expander } from './wire.ts';
+import { Expander, Ledger } from './wire.ts';
 import { record, startProbe } from './probe.ts';
 import { Predictor, type MoveKind } from './predict.ts';
 import { Timers } from './timers.ts';
@@ -39,6 +39,7 @@ const game = el('game'),
   scene = new Scene(el('world'), el('words'));
 /** Expands the server's compact frames. */
 const wire = new Expander();
+const ledger = new Ledger();
 const lobby = new Lobby(el<HTMLCanvasElement>('lobby'), el('stage'));
 const desk = new Desk(el('desk'));
 const keymap = new keyset.Keymap();
@@ -2097,8 +2098,13 @@ function connect() {
   const ws = (socket = new WebSocket(
     (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/play',
   ));
-  ws.onmessage = (e) => {
-    const msg = JSON.parse(e.data) as Message;
+  ws.binaryType = 'arraybuffer';
+  ws.onmessage = (e: MessageEvent<string | ArrayBuffer>) => {
+    // Frames come as bytes, everything else as JSON.
+    const msg =
+      typeof e.data === 'string'
+        ? ledger.read(JSON.parse(e.data) as Message)
+        : wire.read(new Uint8Array(e.data as ArrayBuffer));
     record(msg);
     receive(msg);
   };

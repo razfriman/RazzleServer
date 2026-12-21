@@ -1,11 +1,12 @@
 // Frames for browser players. Each field builds its players, monsters and
 // drops once a tick, with every row and every piece of static information
-// already encoded. A viewer then picks what is in view, and gets the rows that
-// changed since its last frame, with names, looks and templates only for what
-// is new to it.
+// already encoded. A viewer then picks what is in view, and gets what changed
+// since its last frame, with names, looks and templates only for what is new
+// to it.
 import type { Field, Mob } from '../game/field.ts';
 import type { Data } from '../game/data.ts';
 import { tab, type Character, type Item } from '../game/character.ts';
+import { ByteWriter } from '../client/bytes.ts';
 import { mobActs } from '../client/wire.ts';
 import { act as mobAct } from '../game/herd.ts';
 import { Effect } from '../game/buffs.ts';
@@ -40,8 +41,8 @@ interface Entry {
   id: number;
   x: number;
   y: number;
-  /** The row as JSON. */
-  row: string;
+  /** Everything about it that changes as it moves, as numbers; a drop has none. */
+  row?: number[];
   /** The static information as JSON; a change resends it. */
   info: string;
 }
@@ -110,7 +111,7 @@ export function fieldFrame(field: Field, data: Data, stamp: number): FieldFrame 
       id: c.id,
       x,
       y,
-      row: `[${c.id},${x},${y},${playerAct(b.stance, c.hp > 0)},${b.stance & 1}${orbs > 0 ? ',' + orbs : ''}]`,
+      row: [x, y, playerAct(b.stance, c.hp > 0), b.stance & 1, Math.max(0, orbs)],
       info: JSON.stringify(
         ailing.length
           ? [c.name, appearance(c), look, guild ?? 0, ailing]
@@ -127,7 +128,7 @@ export function fieldFrame(field: Field, data: Data, stamp: number): FieldFrame 
       id: m.oid,
       x,
       y,
-      row: `[${m.oid},${x},${y},${m.hp},${mobCode(m.stance)},${m.stance & 1}]`,
+      row: [x, y, m.hp, mobCode(m.stance), m.stance & 1],
       info: mobInfo(m, data),
     });
   }
@@ -139,7 +140,6 @@ export function fieldFrame(field: Field, data: Data, stamp: number): FieldFrame 
       id: d.oid,
       x,
       y,
-      row: '',
       info: JSON.stringify(now - d.created < 1500 ? [...head, d.origin.x, d.origin.y] : head),
     });
   }
@@ -152,7 +152,7 @@ export function fieldFrame(field: Field, data: Data, stamp: number): FieldFrame 
         id: q.c.id * 4 + v.kind,
         x: v.x,
         y: v.y,
-        row: `[${q.c.id * 4 + v.kind},${v.x},${v.y},${v.act},${v.left ? 1 : 0}]`,
+        row: [v.x, v.y, v.act, v.left ? 1 : 0],
         info: JSON.stringify(v.hat ? [v.kind, v.template, v.name, v.hat] : [v.kind, v.template, v.name]),
       });
   for (const [owner, at] of field.doors)
@@ -160,7 +160,7 @@ export function fieldFrame(field: Field, data: Data, stamp: number): FieldFrame 
       id: owner * 4 + 2,
       x: at.x,
       y: at.y,
-      row: `[${owner * 4 + 2},${at.x},${at.y},${at.town ? 1 : 0},0]`,
+      row: [at.x, at.y, at.town ? 1 : 0, 0],
       info: JSON.stringify([2, 2311002, '']),
     });
   // Smokescreens take ids below every game room's.
@@ -171,7 +171,7 @@ export function fieldFrame(field: Field, data: Data, stamp: number): FieldFrame 
       id,
       x: mist.x,
       y: mist.y,
-      row: `[${id},${mist.x},${mist.y},0,0]`,
+      row: [mist.x, mist.y, 0, 0],
       // A monster's poison mist has its skill (131) and level; a Shadower's smokescreen, its own skill.
       info: JSON.stringify(
         mist.poison
@@ -186,7 +186,7 @@ export function fieldFrame(field: Field, data: Data, stamp: number): FieldFrame 
       id: owner * 4 + 3,
       x,
       y,
-      row: `[${owner * 4 + 3},${x},${y},${stall.visitors},0]`,
+      row: [x, y, stall.visitors, 0],
       info: JSON.stringify([3, stall.permit, stall.description]),
     });
   }
@@ -198,7 +198,7 @@ export function fieldFrame(field: Field, data: Data, stamp: number): FieldFrame 
       id: -(owner + 1),
       x,
       y,
-      row: `[${-(owner + 1)},${x},${y},${act},0]`,
+      row: [x, y, act, 0],
       info: JSON.stringify([4, game.set, game.title]),
     });
   }
@@ -217,6 +217,7 @@ const kinds: [Kind, string][] = [
   ['drops', 'd'],
   ['companions', 'c'],
 ];
+const writer = new ByteWriter();
 /** What one player's browser knows: each thing in its last frame as it was sent. */
 export class Viewer {
   private readonly known: Record<Kind, Map<number, Entry>> = {
@@ -235,26 +236,46 @@ export class Viewer {
    * The encoded frame for a viewer at this point, or nothing when nothing
    * changed again: one empty frame goes out so motion settles. Own is the
    * viewer's own movement as JSON, when it has to be sent.
+   *
+   * It holds the time; for players, monsters and companions in turn, a row for
+   * each that changed and a 0; then the rest as JSON, when there is any. A row
+   * has a byte that says which numbers changed, plus 1, how far its id is from
+   * the row's before, and how far each of those numbers moved.
    */
-  frame(f: FieldFrame, at: { x: number; y: number }, t: number, own?: string): string | undefined {
-    let body = own ? `,"y":${own}` : '';
+  frame(f: FieldFrame, at: { x: number; y: number }, t: number, own?: string): Uint8Array | undefined {
+    let rest = own ? `,"y":${own}` : '',
+      moved = false;
+    writer.start();
+    writer.count(t);
     for (const [kind, key] of kinds) {
       const known = this.known[kind];
-      let rows = '',
-        infos = '',
-        seen = 0;
+      let infos = '',
+        seen = 0,
+        last = 0;
       for (const e of f[kind]) {
         if (Math.abs(at.x - e.x) >= viewX || Math.abs(at.y - e.y) >= viewY) continue;
         seen++;
         const old = known.get(e.id);
-        if (e.row && old?.row !== e.row) rows += (rows && ',') + e.row;
+        if (old === e) continue;
+        const { row } = e;
+        if (row) {
+          let changed = 0;
+          for (let i = 0; i < row.length; i++) if (row[i] !== (old?.row?.[i] ?? 0)) changed |= 1 << i;
+          if (changed || !old) {
+            moved = true;
+            writer.count(changed + 1);
+            writer.number(e.id - last);
+            last = e.id;
+            for (let i = 0; i < row.length; i++)
+              if (changed & (1 << i)) writer.number(row[i]! - (old?.row?.[i] ?? 0));
+          }
+        }
         // A drop never changes; its release point only stops being sent to newcomers.
-        if (kind === 'drops' ? !old : old?.info !== e.info)
-          infos += (infos && ',') + `"${e.id}":${e.info}`;
+        if (row ? old?.info !== e.info : !old) infos += (infos && ',') + `"${e.id}":${e.info}`;
         known.set(e.id, e);
       }
-      if (rows) body += `,"${key}":[${rows}]`;
-      if (infos) body += `,"${key}i":{${infos}}`;
+      if (kind !== 'drops') writer.count(0);
+      if (infos) rest += `,"${key}i":{${infos}}`;
       // Everything seen now is known, so any more known than seen has gone.
       if (known.size === seen) continue;
       const here = new Set<number>();
@@ -263,12 +284,13 @@ export class Viewer {
       const gone: number[] = [];
       for (const id of known.keys()) if (!here.has(id)) gone.push(id);
       for (const id of gone) known.delete(id);
-      if (gone.length) body += `,"${key}x":[${gone.join(',')}]`;
+      if (gone.length) rest += `,"${key}x":[${gone.join(',')}]`;
     }
-    if (!body) {
+    if (!moved && !rest) {
       if (this.still) return;
       this.still = true;
     } else this.still = false;
-    return `{"type":"frame","t":${t}${body}}`;
+    if (rest) writer.raw(Buffer.from(`{${rest.slice(1)}}`));
+    return writer.finish();
   }
 }

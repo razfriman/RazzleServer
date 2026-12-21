@@ -38,10 +38,12 @@ import type {
   OwnWire,
   Point,
   Timer,
+  Report,
 } from './messages.ts';
 import { hold } from '../client/predict.ts';
 import { appearance, fieldFrame, lookKey, stances, Viewer } from './frames.ts';
 import type { ClientAssets } from '../wz/assets.ts';
+import { Reports } from './reports.ts';
 import { AdminTools } from './admin.ts';
 import { attack, damageMob, shielded, touched, type Swing } from '../game/combat.ts';
 import { mobDamage } from '../game/mobai.ts';
@@ -107,9 +109,13 @@ export class Adventure {
   private readonly skillIds: number[] = [];
   private job = -1;
   private readonly p: Player;
-  private readonly send: (event: Event, encoded?: string) => void;
+  private readonly send: (event: Event, encoded?: string | Uint8Array) => void;
   private readonly client?: ClientAssets;
-  constructor(player: Player, send: (event: Event, encoded?: string) => void, client?: ClientAssets) {
+  constructor(
+    player: Player,
+    send: (event: Event, encoded?: string | Uint8Array) => void,
+    client?: ClientAssets,
+  ) {
     this.p = player;
     this.send = send;
     this.client = client;
@@ -185,7 +191,6 @@ export class Adventure {
   private forget() {
     this.statsDirty = true;
     this.viewer.reset();
-    this.lastJournal = '';
     // The browser forgets the reactors with each new map, even one entered again from inside it.
     this.reactorField = undefined;
     this.lastOwn = '';
@@ -199,7 +204,8 @@ export class Adventure {
   /** The player is back on a new connection, whose browser knows nothing yet. */
   resume() {
     this.forget();
-    this.lastCommunity = this.lastCarnival = this.lastQuiz = this.lastTimers = '';
+    this.reports.reset();
+    this.lastCarnival = this.lastQuiz = this.lastTimers = '';
     this.lastCoconut = this.lastSnowball = '';
     // The new page counts its inputs from the start.
     this.reached = this.since = 0;
@@ -382,6 +388,12 @@ export class Adventure {
       })),
     });
   }
+  private readonly reports = new Reports();
+  /** Send a report, or what changed in it since the last one. */
+  private report(event: Report) {
+    const encoded = this.reports.encode(event);
+    if (encoded) this.send(event, encoded);
+  }
   private stats() {
     const { c, data } = this.p;
     const {
@@ -410,7 +422,7 @@ export class Adventure {
     }
     // A skill a book must teach stays out of the window until it does.
     const shown = this.skillIds.filter((id) => skillCap(c, data, id) > 0);
-    this.send({
+    this.report({
       type: 'stats',
       skills: shown.map((id) => {
         const levels = data.skills.get(id)!;
@@ -484,13 +496,8 @@ export class Adventure {
       })),
     });
     this.statsDirty = false;
-    const log = JSON.stringify({ type: 'quests', ...journal(this.p) });
-    if (log !== this.lastJournal) {
-      this.lastJournal = log;
-      this.send(JSON.parse(log) as Event, log);
-    }
+    this.report({ type: 'quests', ...journal(this.p) });
   }
-  private lastJournal = '';
   private lastCarnival = '';
   private carnivalAt = 0;
   private lastQuiz = '';
@@ -609,7 +616,6 @@ export class Adventure {
   }
   // Party, buddies, nearby players and trade go out when they change. Buddies
   // come from the database, so they are read every two seconds or after a change.
-  private lastCommunity = '';
   private buddies: Community['buddies'] = [];
   private buddiesAt = 0;
   private community() {
@@ -691,11 +697,7 @@ export class Adventure {
         },
       }),
     };
-    const encoded = JSON.stringify(view);
-    if (encoded !== this.lastCommunity) {
-      this.lastCommunity = encoded;
-      this.send(view, encoded);
-    }
+    this.report(view);
   }
   private guildView(): Pick<Community, 'guild' | 'guildInvite' | 'founding'> {
     const { p } = this;

@@ -119,11 +119,10 @@ test(
     send({ type: 'npc', id: kerning.npcs.find((n) => n.name === 'Mr. Hong')!.id });
     const vault = await read('storage');
     assert.deepEqual([vault.items.length, vault.slots], [0, 16]);
-    const now = await read('stats');
     send({
       type: 'vault',
       op: 'put',
-      uid: now.items.find((i) => i.id === 2000000 && i.slot > 0)!.uid,
+      uid: sold.items.find((i) => i.id === 2000000 && i.slot > 0)!.uid,
       quantity: 3,
     });
     const kept = await read('storage', (v) => v.items.length === 1);

@@ -470,8 +470,8 @@ export type OwnWire = [
   hold: number,
 ];
 /**
- * A frame as sent: only what changed since this player's last one. Positions
- * and actions come as short arrays, and names, looks, monster templates and
+ * A frame as sent: only what changed since this player's last one. It travels as
+ * bytes (see Viewer.frame) rather than JSON. Positions and actions are rows of numbers, and names, looks, monster templates and
  * drop contents only for what is new to this player, or changed. What left
  * view, or the field, is listed by id. The browser expands it to a Frame.
  */
@@ -594,9 +594,24 @@ export interface ReactorView {
   y: number;
   flip?: boolean;
 }
+/** The reports that go out whole once, then as changes. */
+export type ReportType = 'stats' | 'quests' | 'community';
+export type Report = Extract<Event, { type: ReportType }>;
+/** What changed in a report since it was last sent. */
+export interface Changes {
+  type: 'changes';
+  of: ReportType;
+  /** Fields with a new value. */
+  set?: Record<string, unknown>;
+  /** Lists of things with a uid or id: the new and changed ones, and the ids of those gone. */
+  lists?: Record<string, { set: { uid?: number; id?: number }[]; gone: number[] }>;
+  /** Fields no longer there. */
+  gone?: string[];
+}
 export type Event =
   | MapView
   | FrameWire
+  | Changes
   | Stats
   /** Build names the version of the page the server would serve now, so an old page can reload. */
   | { type: 'hello'; world: string; channels: number; register: boolean; build: string }
