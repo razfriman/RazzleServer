@@ -1,5 +1,3 @@
-import { Writer } from '../protocol/packet.ts';
-import { Out } from '../protocol/opcodes.ts';
 import type { ItemInfo } from './data.ts';
 import type { Player } from './player.ts';
 
@@ -103,23 +101,11 @@ export class Buffs {
     const list = Object.entries(values).filter(([, value]) => value);
     if (!list.length) return false;
     const bits = list.reduce((mask, [key]) => mask | Number(key), 0);
-    const w = new Writer(Out.SkillsGiveBuff).u32(bits);
     const expires = this.player.channel.now() + duration;
-    for (const [key, value] of list) {
+    for (const [key, value] of list)
       this.effects.set(Number(key), { source, value: value!, expires, duration });
-      w.i16(value!)
-        .i32(source)
-        // The client counts in tenths of a second, up to its 16-bit limit; the server keeps the real end.
-        .i16(Math.min(32767, Math.floor(duration / 100)));
-    }
-    this.player.send(w.i16(0).zeros(8));
+    this.player.send({ type: 'buffs' });
     if (bits & 0x6000) this.clamp();
-    const visible = bits & 0x480;
-    if (visible) {
-      const remote = new Writer(Out.RemotePlayerSkillBuff).i32(this.player.c.id).u32(visible);
-      if (visible & 128) remote.u8(this.value(128) & 255);
-      this.player.field.broadcast(remote.i16(0), this.player);
-    }
     return true;
   }
   consume(info: ItemInfo) {
@@ -214,7 +200,7 @@ export class Buffs {
       case 2121002:
       case 2221002:
       case 2321002:
-        // Its chance is read from the skill when a blow lands: the value goes to the client as 16 bits.
+        // Its chance is read from the skill when a blow lands: only the share it returns is kept here.
         return this.apply(id, duration, { [Effect.manaReflection]: s.ParameterA ?? 0 });
       case 3121007:
         return this.apply(id, duration, { [Effect.hamstring]: level });
@@ -264,13 +250,8 @@ export class Buffs {
       }
     }
     if (!mask) return;
-    this.player.send(new Writer(Out.SkillsGiveDebuff).u32(mask));
+    this.player.send({ type: 'buffs' });
     if (mask & 0x6000) this.clamp();
-    if (mask & 0x480)
-      this.player.field.broadcast(
-        new Writer(Out.RemotePlayerSkillDebuff).i32(this.player.c.id).u32(mask & 0x480),
-        this.player,
-      );
   }
   clear() {
     this.remove(() => true);

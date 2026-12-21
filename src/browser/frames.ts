@@ -155,7 +155,7 @@ export function fieldFrame(field: Field, data: Data, stamp: number): FieldFrame 
         row: `[${q.c.id * 4 + v.kind},${v.x},${v.y},${v.act},${v.left ? 1 : 0}]`,
         info: JSON.stringify(v.hat ? [v.kind, v.template, v.name, v.hat] : [v.kind, v.template, v.name]),
       });
-  for (const [owner, at] of field.doorSpots)
+  for (const [owner, at] of field.doors)
     companions.push({
       id: owner * 4 + 2,
       x: at.x,

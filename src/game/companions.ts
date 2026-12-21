@@ -1,15 +1,12 @@
 import type { Player } from './player.ts';
-import type { ItemInfo, Skill } from './data.ts';
+import type { ItemInfo, Point, Skill } from './data.ts';
 import type { Line } from '../browser/messages.ts';
-import type { Body } from '../protocol/character.ts';
-import { type Point, Writer, Reader } from '../protocol/packet.ts';
-import { movement } from '../protocol/movement.ts';
-import { In, Out } from '../protocol/opcodes.ts';
 import { damageMob } from './combat.ts';
 import { near } from './field.ts';
-import { inventory, takeDrop } from './economy.ts';
+import { takeDrop, useItem } from './economy.ts';
 import { find, petSkills } from './inventory.ts';
-import type { Drop } from './field.ts';
+import type { Body, Drop } from './field.ts';
+import type { Item } from './character.ts';
 
 type Summon = Body & {
   id: number;
@@ -87,56 +84,18 @@ export class Companions {
     this.nextSummonHit = this.summonSince + 1200;
     this.nextAura = this.summonSince + this.beholderSkill(1320008).every;
     this.nextHex = this.summonSince + this.beholderSkill(1320009).every;
-    this.showSummon();
   }
-  private showSummon(viewer?: Player) {
-    const s = this.summon;
-    if (!s) return;
-    const w = new Writer(Out.SummonEnter)
-      .i32(this.p.c.id)
-      .i32(s.id)
-      .u8(s.level)
-      .point(s.position)
-      .u8(s.stance)
-      .i16(s.foothold)
-      .bool(!s.puppet)
-      .bool(!!viewer);
-    if (viewer) viewer.send(w);
-    else this.p.field.broadcast(w);
+  /** Follow the player onto a new map. */
+  arrive() {
+    if (this.summon) Object.assign(this.summon, this.p.body);
+    if (this.pet) Object.assign(this.pet, this.p.body);
   }
-  private showPet(viewer?: Player) {
-    const pet = this.pet,
-      p = this.p;
-    if (!pet) return;
-    const item = p.c.items.find((i) => i.uid === pet.uid);
-    if (!item?.pet) return;
-    const w = new Writer(Out.PetEnter)
-      .i32(p.c.id)
-      .bool(true)
-      .i32(item.id)
-      .string(item.pet.name)
-      .i64(BigInt(pet.uid))
-      .point(pet.position)
-      .u8(pet.stance)
-      .i16(pet.foothold)
-      .zeros(16);
-    if (viewer) viewer.send(w);
-    else p.field.broadcast(w);
-  }
-  show(viewer?: Player) {
-    if (!viewer) {
-      if (this.summon) Object.assign(this.summon, this.p.body);
-      if (this.pet) Object.assign(this.pet, this.p.body);
-    }
-    this.showSummon(viewer);
-    this.showPet(viewer);
-  }
-  toggle(r: Reader) {
-    const p = this.p,
-      item = find(p.c, 5, r.i16());
-    if (!item?.pet || !item.cash) return p.stats();
+  /** Call a pet out, or send the one that is out back to the bag. */
+  toggle(item: Item) {
+    const p = this.p;
+    if (!item.pet || !item.cash) return p.stats();
     const same = item.uid === this.pet?.uid;
-    if (this.pet) this.removePet();
+    this.pet = undefined;
     if (!same) {
       if (item.pet.fullness <= 5) {
         p.notice(`${item.pet.name} is too hungry to come out. Feed it Pet Food first.`);
@@ -146,106 +105,8 @@ export class Companions {
       this.petAct = 0;
       this.idleSince = p.channel.now();
       this.nextHunger = p.channel.now() + 60000;
-      this.showPet();
     }
     p.stats();
-  }
-  /** Draw the pet out walking again, as after it changes into another kind. */
-  redrawPet() {
-    if (!this.pet) return;
-    this.p.field.broadcast(new Writer(Out.PetEnter).i32(this.p.c.id).bool(false).zeros(16));
-    this.showPet();
-  }
-  private removePet() {
-    this.pet = undefined;
-    this.p.field.broadcast(new Writer(Out.PetEnter).i32(this.p.c.id).bool(false).zeros(16));
-  }
-  petAction(op: number, r: Reader) {
-    const body = this.pet,
-      p = this.p;
-    if (!body) return;
-    const item = p.c.items.find((i) => i.uid === body.uid);
-    if (!item?.pet) return this.removePet();
-    if (op === In.PetMove) {
-      const next = { ...body },
-        path = movement(r, next);
-      if (!near(next.position, p.body.position, 700)) return;
-      this.pet = next;
-      p.field.broadcast(new Writer(Out.PetMove).i32(p.c.id).bytes(path), p);
-    } else if (op === In.PetChat && p.ready('petChat', 500)) {
-      r.skip(3);
-      p.field.broadcast(new Writer(Out.PetChat).i32(p.c.id).i16(0).string(r.string(100)));
-    } else if (op === In.PetAction && p.ready('petAction', 5000)) {
-      r.u8();
-      const act = r.u8();
-      const success = p.channel.random() < 0.5;
-      if (success) {
-        item.pet.closeness = Math.min(30000, item.pet.closeness + 1);
-        item.pet.level = petLevel(item.pet.closeness);
-        p.dirty = true;
-      }
-      p.field.broadcast(
-        new Writer(Out.PetAction)
-          .i32(p.c.id)
-          .bool(act === 1)
-          .u8(act)
-          .bool(success)
-          .zeros(16),
-      );
-    } else if (op === In.PetLoot) {
-      if (r.remaining < 8) return;
-      const drop = p.field.drops.get(r.data.readInt32LE(r.offset + 4));
-      if (drop && this.mayLoot(drop) && near(drop.position, body.position, 100))
-        inventory(p, In.DropPickup, r);
-    }
-  }
-  summonAction(op: number, r: Reader) {
-    const p = this.p,
-      s = this.summon;
-    if (!s || s.id !== r.i32() || s.expires <= p.channel.now()) return;
-    if (op === In.SummonMove && !s.puppet) {
-      const next = { ...s },
-        path = movement(r, next);
-      if (!near(next.position, p.body.position, 850)) return;
-      this.summon = next;
-      p.field.broadcast(new Writer(Out.SummonMove).i32(p.c.id).i32(s.id).bytes(path).zeros(24), p);
-    } else if (op === In.SummonAttack && !s.puppet && p.ready('summon', 900)) {
-      const animation = r.u8(),
-        mob = p.field.mobs.get(r.i32());
-      if (!mob || !near(mob.position, s.position, 500)) return;
-      r.skip(13);
-      const amount = Math.min(r.u32(), Math.ceil((s.power * (p.c.level + 10)) / 10));
-      r.skip(4);
-      p.field.broadcast(
-        new Writer(Out.SummonAttack)
-          .i32(p.c.id)
-          .i32(s.id)
-          .u8(animation)
-          .u8(1)
-          .i32(mob.oid)
-          .u8(6)
-          .i32(amount)
-          .zeros(24),
-        p,
-      );
-      damageMob(p, mob, amount);
-    } else if (op === In.SummonDamage && p.ready('summonDamage', 500)) {
-      r.u8();
-      const amount = r.i32(),
-        mob = r.i32();
-      if (
-        amount <= 0 ||
-        ![...p.field.mobs.values()].some(
-          (m) => m.spawn.MapleId === mob && near(m.position, s.position, 500),
-        )
-      )
-        return;
-      s.hp -= amount;
-      p.field.broadcast(
-        new Writer(Out.SummonDamage).i32(p.c.id).i32(s.id).u8(255).i32(amount).i32(mob).u8(0).zeros(24),
-      );
-      if (s.hp <= 0) this.cancel(s.id);
-    }
   }
   openDoor(seconds: number) {
     const p = this.p,
@@ -266,14 +127,8 @@ export class Companions {
       town,
     };
     for (const field of [p.field, target]) {
-      const packet = new Writer(Out.DoorEnterField)
-        .bool(field === target)
-        .i32(p.c.id)
-        .point(field === target ? town : p.body.position);
-      field.doors.set(p.c.id, packet);
       const at = field === target ? town : p.body.position;
-      field.doorSpots.set(p.c.id, { x: at.x, y: at.y, town: field === target });
-      field.broadcast(packet);
+      field.doors.set(p.c.id, { x: at.x, y: at.y, town: field === target });
     }
     return true;
   }
@@ -288,16 +143,10 @@ export class Companions {
     p.warp(town ? d.from : d.to, town ? d.origin : d.town);
   }
   cancel(id: number) {
-    if (this.summon?.id === id) {
-      this.p.field.broadcast(new Writer(Out.SummonLeaveField).i32(this.p.c.id).i32(id).u8(1).zeros(24));
-      this.summon = undefined;
-    }
+    if (this.summon?.id === id) this.summon = undefined;
     if (id === 2311002 && this.door) {
       for (const map of [this.door.from, this.door.to]) {
-        const field = this.p.channel.fields.get(map);
-        field?.doorSpots.delete(this.p.c.id);
-        if (field?.doors.delete(this.p.c.id))
-          field.broadcast(new Writer(Out.DoorLeaveField).u8(1).i32(this.p.c.id));
+        this.p.channel.fields.get(map)?.doors.delete(this.p.c.id);
       }
       this.door = undefined;
     }
@@ -305,7 +154,7 @@ export class Companions {
   tick(now: number) {
     if (this.summon && this.summon.expires <= now) this.cancel(this.summon.id);
     if (this.door && this.door.expires <= now) this.cancel(2311002);
-    if (this.pet && !this.p.c.items.some((i) => i.uid === this.pet?.uid)) this.removePet();
+    if (this.pet && !this.p.c.items.some((i) => i.uid === this.pet?.uid)) this.pet = undefined;
     if (this.pet && now >= this.nextHunger) this.hunger(now);
   }
   /** The skill of the summon that is out. */
@@ -332,7 +181,7 @@ export class Companions {
     p.dirty = true;
     if (item.pet.fullness <= 5) {
       item.pet.fullness = 15;
-      this.removePet();
+      this.pet = undefined;
       p.notice(`${item.pet.name} is starving and went back to your bag. Feed it Pet Food.`);
     } else if (item.pet.fullness <= 30 && item.pet.fullness + rate > 30)
       p.notice(`${item.pet.name} is getting hungry.`);
@@ -414,8 +263,7 @@ export class Companions {
           const r = p.data.items.get(i.id);
           return r && !r.PetFood && r.CMoveTo === undefined && heals(r);
         });
-      if (potion)
-        inventory(p, In.UseItem, new Reader(new Writer().i16(potion.slot).i32(potion.id).build()));
+      if (potion) useItem(p, potion);
     }
   }
   /**
@@ -612,7 +460,7 @@ export class Companions {
   /** Use a door this player stands beside, when they may. */
   enterDoor() {
     const p = this.p;
-    for (const [owner, at] of p.field.doorSpots)
+    for (const [owner, at] of p.field.doors)
       if (Math.abs(at.x - p.body.position.x) < 60 && Math.abs(at.y - p.body.position.y) < 70) {
         const caster = p.social.online.get(owner);
         if (!caster) return false;
@@ -626,6 +474,6 @@ export class Companions {
   close() {
     if (this.summon) this.cancel(this.summon.id);
     this.cancel(2311002);
-    if (this.pet) this.removePet();
+    this.pet = undefined;
   }
 }

@@ -8,8 +8,6 @@
 // rules follow the game of its day; the code, wording and quiz questions are
 // our own (v55's quiz text is Korean, so the questions are built from the
 // game's own data instead).
-import { Writer } from '../protocol/packet.ts';
-import { Out } from '../protocol/opcodes.ts';
 import { award } from './combat.ts';
 import { discard } from '../scripts/exchange.ts';
 import type { Channel, Field } from './field.ts';
@@ -222,7 +220,7 @@ export class EventHost {
       this.asked = -1;
       this.next(now);
       this.endsAt = now + (QUESTIONS * (ANSWER_SECONDS + 3) + 30) * 1000;
-    } else for (const p of this.players()) p.send(new Writer(Out.MapClock).u8(2).i32(spec.minutes * 60));
+    } else for (const p of this.players()) p.send({ type: 'clock', seconds: spec.minutes * 60 });
     return `Started ${spec.title}.`;
   }
   /** End the event: time ran out, the quiz finished, or a game master stopped it. */
@@ -235,7 +233,7 @@ export class EventHost {
         p.notice(reason);
         p.warp(EventGrounds.exit);
       }
-      p.send(new Writer(Out.MapClock).u8(2).i32(0));
+      p.send({ type: 'clock', seconds: 0 });
       p.flush();
     }
     this.phase = 'closed';
@@ -276,7 +274,7 @@ export class EventHost {
     discard(p, [TreasureScroll]);
     p.notice('Congratulations, you won! Talk to Pietro for your prize.');
     p.warp(EventGrounds.prizes);
-    p.send(new Writer(Out.MapClock).u8(2).i32(0));
+    p.send({ type: 'clock', seconds: 0 });
   }
   /** Pietro's check: did this player win, and not yet claim the prize? */
   claim(p: Player) {
@@ -358,7 +356,7 @@ export class EventHost {
       p.notice(`You're on the ${coconutTeams[team]} team!`);
     });
     this.endsAt = now + rules.Seconds * 1000;
-    for (const p of this.players()) p.send(new Writer(Out.MapClock).u8(2).i32(rules.Seconds));
+    for (const p of this.players()) p.send({ type: 'clock', seconds: rules.Seconds });
   }
   /** Snowball's rules, from its field. */
   private get snow() {
@@ -457,9 +455,11 @@ export class EventHost {
     for (const p of this.players()) {
       const won = winner !== undefined && this.teams.get(p.c.id) === winner;
       if (this.teams.has(p.c.id))
-        p.send(
-          new Writer(Out.MapEffect).u8(3).string(won ? 'event/coconut/victory' : 'event/coconut/lose'),
-        );
+        p.send({
+          type: 'stage',
+          ok: won,
+          text: won ? 'Victory! Your team wins.' : 'Your team lost this round.',
+        });
       if (won) this.win(p);
     }
     this.stop(
@@ -537,7 +537,7 @@ export class EventHost {
       this.endsAt = now + rules.Extra * 1000;
       for (const p of this.players()) {
         p.notice(`A draw! ${rules.Extra / 60} more minutes to break the tie.`);
-        p.send(new Writer(Out.MapClock).u8(2).i32(rules.Extra));
+        p.send({ type: 'clock', seconds: rules.Extra });
       }
       return;
     }
@@ -547,10 +547,12 @@ export class EventHost {
     for (const p of field?.players.values() ?? []) {
       const team = this.teams.get(p.c.id);
       const won = team !== undefined && team === winner;
-      p.send(
-        new Writer(Out.MapEffect).u8(3).string(won ? 'event/coconut/victory' : 'event/coconut/lose'),
-      );
-      p.send(new Writer(Out.MapEffect).u8(4).string(won ? 'Coconut/Victory' : 'Coconut/Failed'));
+      p.send({
+        type: 'stage',
+        ok: won,
+        text: won ? 'Victory! Your team wins.' : 'Your team lost this round.',
+      });
+      p.send({ type: 'sound', name: won ? 'Field/Coconut/Victory' : 'Field/Coconut/Failed' });
       p.notice(
         winner === undefined
           ? `It's a draw, ${a} to ${b}!`
@@ -609,7 +611,7 @@ export class EventHost {
     this.answerAt = now + ANSWER_SECONDS * 1000;
     for (const p of this.players()) {
       p.notice(`Question ${this.asked + 1} of ${this.questions.length}: ${q.text}`);
-      p.send(new Writer(Out.MapClock).u8(2).i32(ANSWER_SECONDS));
+      p.send({ type: 'clock', seconds: ANSWER_SECONDS });
     }
   }
   /** OX: time's up on a question. Wrong answers go home, right ones earn EXP. */

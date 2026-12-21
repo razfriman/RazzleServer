@@ -1,31 +1,16 @@
-import { Writer, type Reader } from '../protocol/packet.ts';
-import { Out } from '../protocol/opcodes.ts';
-import { appearance, itemData, update } from '../protocol/character.ts';
 import { maxMeso, split, type Item } from './character.ts';
-import { find, grant, held, remove } from './inventory.ts';
-import { Merchant, stallRefusal } from './merchant.ts';
+import { grant, held, remove } from './inventory.ts';
 import type { Player } from './player.ts';
 
-const action = {
-  create: 0,
-  invite: 2,
-  decline: 3,
-  visit: 4,
-  room: 5,
-  chat: 6,
-  exit: 10,
-  item: 15,
-  meso: 16,
-  confirm: 17,
-};
-const packet = (code: number) => new Writer(Out.PlayerInteraction).u8(code);
 interface Offer {
   player: Player;
+  /** What is on the table, by its place from 1 to 9. */
   items: Map<number, Item>;
   meso: number;
   confirmed: boolean;
 }
 const offer = (player: Player): Offer => ({ player, items: new Map(), meso: 0, confirmed: false });
+const places = 9;
 
 // Offers reserve no persistent state. Validate both complete inventories on
 // copies, then commit both snapshots together before publishing the result.
@@ -33,21 +18,23 @@ function plan(from: Offer, to: Offer) {
   const c = structuredClone(from.player.c);
   if (c.meso < from.meso || c.meso - from.meso + to.meso > maxMeso) return;
   c.meso += to.meso - from.meso;
-  const packets = [update(c, 'meso')];
   for (const i of from.items.values()) {
     const item = held(c, i.uid);
     if (!item || item.quantity < i.quantity) return;
-    packets.push(remove(c, item, i.quantity));
+    remove(c, item, i.quantity);
   }
   for (const i of to.items.values()) {
     const item = held(to.player.c, i.uid);
-    const added = item && grant(c, from.player.data, i.id, i.quantity, split(item, i.quantity));
-    if (!added) return;
-    packets.push(...added);
+    if (!item || !grant(c, from.player.data, i.id, i.quantity, split(item, i.quantity))) return;
   }
-  return { c, packets };
+  return c;
 }
 
+/**
+ * Two players swapping items and mesos. Opening it makes its owner wait; they
+ * invite one player, who joins or declines. Once either side confirms nothing
+ * on the table can change, and when both have, everything moves at once.
+ */
 export class Trade {
   private owner: Offer;
   private visitor?: Offer;
@@ -57,13 +44,15 @@ export class Trade {
     this.expires = owner.channel.now() + 120000;
     this.owner = offer(owner);
     owner.trade = this;
-    const w = packet(action.room).u8(3).u8(2).u8(0).u8(0);
-    owner.send(appearance(w, owner.c).string(owner.c.name).u8(255));
+    this.changed();
+  }
+  /** Both sides see the table again. */
+  private changed() {
+    for (const side of [this.owner, this.visitor]) side?.player.send({ type: 'community' });
   }
   /** What one side of the trade sees: who, what is on the table and who has agreed. */
   view(p: Player) {
-    const mine = p === this.owner.player ? this.owner : this.visitor;
-    const theirs = mine === this.owner ? this.visitor : this.owner;
+    const [mine, theirs] = this.sides(p);
     if (!mine) return;
     const side = (o?: Offer) =>
       o && {
@@ -83,127 +72,73 @@ export class Trade {
       theirs: side(theirs),
     };
   }
-  close(success = false) {
-    for (const side of [this.owner, this.visitor]) {
-      if (!side) continue;
-      side.player.trade = undefined;
-      side.player.send(
-        packet(action.exit)
-          .u8(0)
-          .u8(success ? 6 : 2),
-      );
-    }
+  /** This player's side, then the other one's. */
+  private sides(p: Player) {
+    return p === this.owner.player ? [this.owner, this.visitor] : [this.visitor, this.owner];
   }
-  private invite(id: number) {
+  /** Call the trade off, or put it away once done: nothing left on the table changes hands. */
+  close() {
+    for (const side of [this.owner, this.visitor]) if (side) side.player.trade = undefined;
+    this.changed();
+  }
+  invite(p: Player, target: Player) {
     const owner = this.owner.player;
-    const target = owner.field.players.get(id);
-    if (!target || target === owner || target.busy || !target.c.hp) return this.close();
+    if (p !== owner || this.visitor) return;
+    if (target === owner || target.field !== owner.field || target.busy || !target.c.hp)
+      return this.close();
     this.visitor = offer(target);
     target.trade = this;
-    target.send(packet(action.invite).u8(3).string(owner.c.name).i32(owner.c.id));
+    this.changed();
   }
-  private visit(visitor: Player) {
+  /** Take up the invitation. */
+  accept(p: Player) {
+    if (this.active || p !== this.visitor?.player) return;
     this.active = true;
-    const owner = this.owner.player;
-    owner.send(appearance(packet(action.visit).u8(1), visitor.c).string(visitor.c.name));
-    const w = packet(action.room).u8(3).u8(2).u8(1).u8(0);
-    appearance(w, owner.c).string(owner.c.name).u8(1);
-    visitor.send(appearance(w, visitor.c).string(visitor.c.name).u8(255));
+    this.changed();
+  }
+  /** This player's side and the other's, while the table can still change. */
+  private table(p: Player) {
+    const [mine, theirs] = this.sides(p);
+    if (this.active && mine && theirs && !mine.confirmed) return { mine, theirs };
+  }
+  confirm(p: Player) {
+    const table = this.table(p);
+    if (!table) return;
+    const { mine, theirs } = table;
+    mine.confirmed = true;
+    this.changed();
+    if (theirs.confirmed) this.finish(mine, theirs);
+  }
+  /** Add mesos to what this player offers. */
+  addMesos(p: Player, n: number) {
+    const table = this.table(p);
+    if (!table || table.theirs.confirmed || n <= 0 || table.mine.meso + n > p.c.meso) return;
+    table.mine.meso += n;
+    this.changed();
+  }
+  /** Put some of a bag item on the table. False when the table is full. */
+  addItem(p: Player, item: Item, quantity: number) {
+    const table = this.table(p);
+    if (!table || table.theirs.confirmed) return true;
+    const { items } = table.mine;
+    const at = Array.from({ length: places }, (_, i) => i + 1).find((n) => !items.has(n));
+    if (!at) return false;
+    if (item.cash || item.slot <= 0 || quantity < 1 || quantity > item.quantity) return true;
+    if ([...items.values()].some((i) => i.uid === item.uid)) return true;
+    items.set(at, { ...item, quantity });
+    this.changed();
+    return true;
   }
   private finish(a: Offer, b: Offer) {
     const first = plan(a, b),
       second = plan(b, a);
-    if (!first || !second) return this.close();
-    a.player.commitTrade(first.c, second.c);
-    for (const [player, result] of [
-      [a.player, first],
-      [b.player, second],
-    ] as const) {
-      Object.assign(player.c, result.c);
-      for (const w of result.packets) player.send(w);
+    if (first && second) {
+      a.player.commitTrade(first, second);
+      Object.assign(a.player.c, first);
+      Object.assign(b.player.c, second);
+      a.player.stats();
+      b.player.stats();
     }
-    this.close(true);
+    this.close();
   }
-  handle(p: Player, code: number, r: Reader) {
-    if (code === action.exit || code === action.decline) return this.close();
-    if (!this.visitor) {
-      if (code === action.invite && p === this.owner.player) this.invite(r.i32());
-      return;
-    }
-    if (!this.active) {
-      if (p === this.visitor.player && code === action.visit) this.visit(p);
-      return;
-    }
-    const [a, b] = p === this.owner.player ? [this.owner, this.visitor] : [this.visitor, this.owner];
-    if (code === action.chat) {
-      const w = packet(code)
-        .u8(8)
-        .bool(a === this.visitor)
-        .string(p.c.name + ' : ' + r.string(150));
-      p.send(w);
-      b.player.send(w);
-      return;
-    }
-    if (a.confirmed) return;
-    if (code === action.confirm) {
-      a.confirmed = true;
-      b.player.send(packet(code));
-      if (b.confirmed) this.finish(a, b);
-      return;
-    }
-    if (b.confirmed) return;
-    if (code === action.meso) {
-      const n = r.i32();
-      if (n <= 0 || a.meso + n > p.c.meso) return;
-      a.meso += n;
-      p.send(packet(code).u8(0).i32(a.meso));
-      b.player.send(packet(code).u8(1).i32(a.meso));
-    } else if (code === action.item) {
-      const type = r.u8(),
-        slot = r.i16(),
-        quantity = r.i16(),
-        target = r.u8();
-      const item = find(p.c, type, slot);
-      if (
-        !item ||
-        item.cash ||
-        slot <= 0 ||
-        quantity < 1 ||
-        quantity > item.quantity ||
-        target < 1 ||
-        target > 9 ||
-        a.items.has(target)
-      )
-        return;
-      if ([...a.items.values()].some((i) => i.uid === item.uid)) return;
-      const offered = { ...item, quantity };
-      a.items.set(target, offered);
-      p.send(itemData(packet(code).u8(0).u8(target), offered, p.data));
-      b.player.send(itemData(packet(code).u8(1).u8(target), offered, p.data));
-    }
-  }
-}
-export function interact(p: Player, r: Reader) {
-  const code = r.u8();
-  if (p.trade) return p.trade.handle(p, code, r);
-  if (p.merchant) return p.merchant.handle(p, code, r);
-  if (code === action.create && !p.busy) {
-    const type = r.u8();
-    if (type === 3) {
-      new Trade(p);
-      return;
-    }
-    if (type === 4) {
-      const title = r.string(80).trim();
-      const refusal = stallRefusal(p) ?? (title ? undefined : 'Give your stall a title.');
-      if (refusal) return p.notice(refusal);
-      new Merchant(p, title);
-      return;
-    }
-  }
-  if (code === action.visit && !p.busy) {
-    const stall = p.field.stalls.get(r.i32());
-    if (stall) return stall.visit(p);
-  }
-  p.send(packet(action.exit).u8(0).u8(2));
 }

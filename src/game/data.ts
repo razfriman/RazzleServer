@@ -4,6 +4,10 @@ import type { Catalogue } from '../wz/commodity.ts';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+export interface Point {
+  x: number;
+  y: number;
+}
 export { permits, specials } from '../client/cashitems.ts';
 interface Coordinates {
   X?: number;

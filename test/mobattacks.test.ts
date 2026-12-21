@@ -200,9 +200,9 @@ test('Mana Reflection returns magic blows only, and Power Guard physical ones', 
   const mana = p.buffs.value(Effect.manaReflection);
   assert(mana);
   // Every roll is 0, so the reflection always happens.
-  hurt(p, m, 50, 0, 0, false, false);
+  hurt(p, m, 50, false, false);
   assert.equal(m.hp, m.info.MaxHealth);
-  hurt(p, m, 50, 0, 0, false, true);
+  hurt(p, m, 50, false, true);
   assert.equal(m.info.MaxHealth - m.hp, Math.floor((50 * mana) / 100));
 });
 

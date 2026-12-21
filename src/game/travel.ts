@@ -1,6 +1,4 @@
 import { confirm, choose, say, type Script } from '../scripts/dialogue.ts';
-import { Writer } from '../protocol/packet.ts';
-import { Out } from '../protocol/opcodes.ts';
 import { Kerning } from './instance.ts';
 import type { Player } from './player.ts';
 
@@ -11,10 +9,6 @@ const routes = new Map<number, [number, number, number]>([
   [220000110, [220000111, 200090110, 200000100]],
 ]);
 const interval = 600000;
-export function boatStatus(p: Player) {
-  if (p.field.info.HasShip)
-    p.send(new Writer(Out.Boat).u8(p.channel.now() % interval < 300000 ? 2 : 6).u8(1));
-}
 export function tickTravel(p: Player, now: number) {
   const trip = p.inTransit;
   if (!trip) return;
@@ -23,8 +17,7 @@ export function tickTravel(p: Player, now: number) {
     p.warp(trip.destination);
   } else if (now >= trip.departure && p.c.map !== trip.ship) {
     p.warp(trip.ship);
-    p.send(new Writer(Out.Boat).i16(6));
-    p.send(new Writer(Out.MapClock).u8(2).i32(Math.ceil((trip.arrival - now) / 1000)));
+    p.send({ type: 'clock', seconds: Math.ceil((trip.arrival - now) / 1000) });
   }
 }
 export function recoverTrip(map: number) {
@@ -89,7 +82,7 @@ export function specialNpc(p: Player, key: string): Script | undefined {
         if (p.warp(waiting)) {
           p.c.flags.ticket = 0;
           p.inTransit = { departure, arrival: departure + 300000, ship, destination };
-          p.send(new Writer(Out.MapClock).u8(2).i32(Math.ceil((departure - now) / 1000)));
+          p.send({ type: 'clock', seconds: Math.ceil((departure - now) / 1000) });
         }
       };
     case 'goOutWaitingRoom':

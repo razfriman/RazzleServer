@@ -17,8 +17,6 @@ import { held } from '../scripts/exchange.ts';
 import { PartyQuest, type QuestSpec } from './partyquest.ts';
 import { Effect } from './buffs.ts';
 import { horntail } from './combat.ts';
-import { Writer } from '../protocol/packet.ts';
-import { Out } from '../protocol/opcodes.ts';
 import type { Field } from './field.ts';
 import type { Portal } from './data.ts';
 import type { Player } from './player.ts';
@@ -256,7 +254,7 @@ function crystal(p: Player): Script {
 
 /** Change a field's music for everyone in it. */
 function music(field: Field, name: string) {
-  field.broadcast(new Writer(Out.MapEffect).u8(6).string(name));
+  field.broadcast({ type: 'music', name });
 }
 
 /** NPC scripts for both bosses, by NPC id. */

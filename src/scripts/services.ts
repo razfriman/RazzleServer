@@ -68,17 +68,14 @@ function refine(p: Player): Script {
       yield say('Bring ten ores in one stack and 500 mesos.');
       return;
     }
-    const taken = remove(copy, ore, 10);
-    const added = grant(copy, p.data, id + 1000, 1);
-    if (!added) {
+    remove(copy, ore, 10);
+    if (!grant(copy, p.data, id + 1000, 1)) {
       yield say('Make room in your inventory.');
       return;
     }
     copy.meso -= 500;
     p.store.save(copy);
     Object.assign(p.c, copy);
-    p.send(taken);
-    for (const w of added) p.send(w);
     p.stats('meso');
     yield say('The plate is ready.');
   };

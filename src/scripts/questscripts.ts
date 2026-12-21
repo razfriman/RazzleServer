@@ -167,9 +167,9 @@ function evolve(p: Player, pet: Item, into: number) {
   // A pet still called by its kind's name takes its new kind's name.
   if (pet.pet && pet.pet.name === (p.data.names.Items[before] ?? '').slice(0, 13))
     pet.pet.name = (p.data.names.Items[into] ?? pet.pet.name).slice(0, 13);
-  for (const w of transform(p.data, pet, into)) p.send(w);
-  if (pet.uid === p.companions.petUid) p.companions.redrawPet();
+  transform(pet, into);
   p.dirty = true;
+  p.stats();
 }
 function dragons(again: boolean): (p: Player, q: QuestData) => Script {
   return (p, q) =>

@@ -1,14 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { In } from '../src/protocol/opcodes.ts';
-import { Writer } from '../src/protocol/packet.ts';
 import { held } from '../src/scripts/exchange.ts';
 import { EYES, Items, TEETH, Zakum } from '../src/scripts/zakum.ts';
-import { handle, party, talk, world, yes } from './world.ts';
+import { party, talk, world, yes, answer } from './world.ts';
 import type { Player } from '../src/game/player.ts';
 
-const pick = (p: Player, i: number) => handle(p, new Writer(In.NpcChat).u8(4).u8(1).i32(i));
-const next = (p: Player) => handle(p, new Writer(In.NpcChat).u8(0).u8(1));
+const pick = (p: Player, i: number) => answer(p, i);
+const next = (p: Player) => answer(p, 1);
 
 test('the three Zakum missions lead from the Door to Zakum to the altar', async (t) => {
   const { add } = await world(t);

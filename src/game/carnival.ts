@@ -5,8 +5,6 @@
 // guardians that strengthen a party's monsters until broken. Each field's own
 // data sets its monsters, curses, guardians, costs and times. Rules follow the
 // game of the v55 client's day; the code is our own.
-import { Writer } from '../protocol/packet.ts';
-import { Out } from '../protocol/opcodes.ts';
 import { Field, type Mob } from './field.ts';
 import { ail, boost } from './mobai.ts';
 import type { CarnivalField, Portal, Spawn } from './data.ts';
@@ -192,7 +190,7 @@ export class Carnival implements Instance {
   }
   private place(q: Player, map: number, portal: string) {
     q.warp(map, portal, false, this.field(map));
-    q.send(new Writer(Out.MapClock).u8(2).i32(this.seconds));
+    q.send({ type: 'clock', seconds: this.seconds });
   }
   notice(text: string) {
     for (const q of this.players) q.notice(text);
@@ -365,7 +363,7 @@ export class Carnival implements Instance {
     if (red.total === blue.total && this.teams[0].length && this.teams[1].length) {
       const extra = this.rules.Extra ?? 120;
       this.deadline = now + extra * 1000;
-      for (const q of this.players) q.send(new Writer(Out.MapClock).u8(2).i32(extra));
+      for (const q of this.players) q.send({ type: 'clock', seconds: extra });
       this.notice(`It's a draw! The match goes on for ${Math.round(extra / 60)} more minutes.`);
       return;
     }
@@ -377,10 +375,12 @@ export class Carnival implements Instance {
       const won = t === this.winner;
       for (const q of members) {
         q.ailments.clear();
-        q.send(
-          new Writer(Out.MapEffect).u8(3).string(won ? 'quest/carnival/win' : 'quest/carnival/lose'),
-        );
-        q.send(new Writer(Out.MapEffect).u8(4).string(won ? 'MobCarnival/Win' : 'MobCarnival/Lose'));
+        q.send({
+          type: 'stage',
+          ok: won,
+          text: won ? 'Victory! Your team wins.' : 'Your team lost this round.',
+        });
+        q.send({ type: 'sound', name: won ? 'Field/MobCarnival/Win' : 'Field/MobCarnival/Lose' });
       }
     }
     this.notice(`${teamNames[this.winner]} wins, ${red.total} CP to ${blue.total}!`);

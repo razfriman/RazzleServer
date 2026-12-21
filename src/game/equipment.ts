@@ -1,9 +1,6 @@
-import { Writer, type Reader } from '../protocol/packet.ts';
-import { Out } from '../protocol/opcodes.ts';
-import { itemData, appearance } from '../protocol/character.ts';
 import { newUid, tab, type Item } from './character.ts';
 import type { Bonus, Data } from './data.ts';
-import { find, remove } from './inventory.ts';
+import { remove } from './inventory.ts';
 import type { Player } from './player.ts';
 
 export function rollEquipment(p: Player, id: number): Item | undefined {
@@ -62,18 +59,16 @@ export function scrollRule(data: Data, id: number) {
   )[grade]!;
   return { kind: 100 + kind, stat, chance, increase, cursed };
 }
-export function scroll(p: Player, r: Reader) {
-  const paper = find(p.c, 2, r.i16()),
-    gear = find(p.c, 1, r.i16());
-  const rule = paper && scrollRule(p.data, paper.id);
-  if (!gear || !paper || !rule || Math.floor(gear.id / 10000) !== rule.kind || gear.cash)
-    return p.stats();
+/** Try an upgrade scroll on a piece of equipment, worn or in the bag. */
+export function scroll(p: Player, paper: Item, gear: Item) {
+  const rule = scrollRule(p.data, paper.id);
+  if (!rule || Math.floor(gear.id / 10000) !== rule.kind || gear.cash) return p.stats();
   const slots = gear.slots ?? p.data.items.get(gear.id)?.UpgradesAvailable ?? 0;
   if (!slots) return p.stats();
   const success = p.channel.random() * 100 < rule.chance;
   const destroyed = !success && rule.cursed && p.channel.random() < 0.5;
-  const changes = [remove(p.c, paper, 1)];
-  if (destroyed) changes.push(remove(p.c, gear, 1));
+  remove(p.c, paper, 1);
+  if (destroyed) remove(p.c, gear, 1);
   else {
     gear.slots = slots - 1;
     if (success) {
@@ -81,18 +76,9 @@ export function scroll(p: Player, r: Reader) {
       gear.successes = (gear.successes ?? 0) + 1;
       bonus[rule.stat] = (bonus[rule.stat] ?? 0) + rule.increase;
     }
-    changes.push(
-      itemData(new Writer(Out.InventoryOperation).u8(1).u8(1).u8(0).u8(1).i16(gear.slot), gear, p.data),
-    );
   }
   p.dirty = true;
-  for (const packet of changes) p.send(packet);
-  if (gear.slot < 0)
-    p.field.broadcast(
-      appearance(new Writer(Out.RemotePlayerChangeEquips).i32(p.c.id).bool(true), p.c).zeros(3),
-      p,
-    );
-  p.send(new Writer(Out.Message).u8(6).u8(2));
+  p.stats();
   p.notice(
     destroyed ? 'The curse destroyed the item.' : success ? 'Upgrade successful!' : 'The scroll failed.',
   );
@@ -102,14 +88,13 @@ const bags = new Map<number, number[]>([
   [2100001, [210100, 1110100]],
   [2100002, [1210100, 1210101]],
 ]);
-export function sack(p: Player, r: Reader) {
-  const item = find(p.c, 2, r.i16()),
-    id = r.i32(),
-    mobs = bags.get(id);
-  if (!item || item.id !== id || !mobs || p.field.info.IsTown || p.instance || !p.ready('sack', 5000))
-    return p.stats();
+/** Open a summoning sack: its monsters appear where the player stands. */
+export function sack(p: Player, item: Item) {
+  const mobs = bags.get(item.id);
+  if (!mobs || p.field.info.IsTown || p.instance || !p.ready('sack', 5000)) return p.stats();
   if (!p.field.summon(mobs[0]!, p.body.position, p.body.foothold)) return p.stats();
-  p.send(remove(p.c, item, 1));
+  remove(p.c, item, 1);
   p.dirty = true;
+  p.stats();
   for (const mob of mobs.slice(1)) p.field.summon(mob, p.body.position, p.body.foothold);
 }

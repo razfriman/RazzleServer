@@ -6,8 +6,6 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { z } from 'zod';
 import { nxPrice, rate, ticker, type Config, type World } from '../config.ts';
 import type { Channel } from '../game/field.ts';
-import { Writer } from '../protocol/packet.ts';
-import { Out } from '../protocol/opcodes.ts';
 
 export const worldKeys = [
   'ExperienceRate',
@@ -146,8 +144,7 @@ export class LiveSettings {
   }
   private announce(world: World, key: SettingKey, text: string) {
     if (key === 'TickerMessage')
-      for (const p of this.players(world))
-        p.send(new Writer(Out.Notice).u8(4).bool(true).string(world.TickerMessage));
+      for (const p of this.players(world)) p.send({ type: 'ticker', text: world.TickerMessage });
     if (!/Rate$/.test(key)) return false;
     for (const p of this.players(world)) p.notice(text);
     return true;

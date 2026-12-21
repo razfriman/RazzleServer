@@ -3,10 +3,9 @@
 // writes the notice, designs the emblem and buys room for more members. The
 // guild has its own chat and a bulletin board. One directory per world, kept in
 // memory and written through to the database.
-import { Writer } from '../protocol/packet.ts';
-import { Out } from '../protocol/opcodes.ts';
 import type { GuildRow, Store } from '../server/store.ts';
 import type { Player } from './player.ts';
+import type { Signal } from './signals.ts';
 
 export const guildRules = {
   /** Mesos to found a guild, and the founder's minimum level. */
@@ -375,8 +374,8 @@ export class Guilds {
   chat(p: Player, text: string): Result {
     const g = this.of(p);
     if (!g) return fail('You are not in a guild.');
-    const w = new Writer(Out.GroupMessage).u8(2).string(p.c.name).string(text.slice(0, 200));
-    for (const q of this.present(g)) q.send(w);
+    const signal: Signal = { type: 'chat', channel: 'guild', name: p.c.name, text: text.slice(0, 200) };
+    for (const q of this.present(g)) q.send(signal);
     return done();
   }
   /** Guild points, earned together, for the guild ranking. */

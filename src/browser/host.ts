@@ -6,7 +6,6 @@ import type { AddressInfo } from 'node:net';
 import { WebSocketServer, WebSocket, type RawData } from 'ws';
 import type { Runtime } from '../server/runtime.ts';
 import type { Account } from '../server/store.ts';
-import { Reader, Writer } from '../protocol/packet.ts';
 import { createCharacter } from '../game/character.ts';
 import { Player } from '../game/player.ts';
 import { Adventure, appearance, lookKey } from './adventure.ts';
@@ -255,19 +254,19 @@ class BrowserSession {
     const { store, data, config, channels } = this.runtime;
     const account = this.account;
     if (msg.type === 'create' && this.world.EnableCharacterCreation) {
-      const w = new Writer().string(msg.name);
+      const look = {} as Record<(typeof creationKeys)[number], number>;
       for (const [i, key] of creationKeys.entries()) {
         const options = data.creation[`${account.gender ? 'Female' : 'Male'}${key}`];
         const pick = msg.choice?.[i] ?? (key === 'Hairs' || key === 'Tops' ? msg.style : 0);
         const id = options[pick];
         if (id === undefined) return this.error('That look is unavailable.');
-        w.i32(id);
+        look[key] = id;
       }
       const [str, dex, int, luk] = msg.stats ?? [7, 6, 6, 6];
       if (![str, dex, int, luk].every((n) => n >= 4 && n <= 13))
         return this.error('Those stats are unavailable.');
       const c = createCharacter(
-        new Reader(w.u8(str).u8(dex).u8(int).u8(luk).build()),
+        { name: msg.name, look, str, dex, int, luk },
         data,
         account.id,
         account.gender,
@@ -295,9 +294,9 @@ class BrowserSession {
         // With no connection to close, stop waiting for one.
         if (this.until) this.until = 1;
       },
-      send: (packet) => this.game?.receive(packet),
-      announce: (packet) => {
-        for (const ch of worldChannels) for (const other of ch.online.values()) other.send(packet);
+      send: (signal) => this.game?.receive(signal),
+      announce: (signal) => {
+        for (const ch of worldChannels) for (const other of ch.online.values()) other.send(signal);
       },
       lookup: (name) => {
         for (const ch of worldChannels) {

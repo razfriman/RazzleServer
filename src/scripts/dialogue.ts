@@ -1,6 +1,3 @@
-import { Out } from '../protocol/opcodes.ts';
-import { Reader, Writer } from '../protocol/packet.ts';
-
 export interface Context {
   readonly prefix: string;
   readonly name: string;
@@ -19,7 +16,8 @@ export interface Context {
   /** Whether a quest is finished. */
   done(quest: number): boolean;
 }
-type Prompt =
+/** One page of a conversation: 0 words, 1 yes or no, 3 a number, 4 a menu. */
+export type Prompt =
   | { type: 0; text: string; next: boolean }
   | { type: 1; text: string }
   | { type: 4; text: string; options: readonly string[] }
@@ -37,32 +35,27 @@ export const numberInput = (text: string, min: number, max: number): Prompt => (
 
 export class Dialogue {
   private readonly generator: ReturnType<Script>;
-  private readonly npc: number;
+  /** Who is talking. */
+  readonly npc: number;
   private prompt?: Prompt;
   constructor(ctx: Context, script: Script) {
-    this.generator = script(ctx);
     this.npc = ctx.npc;
+    this.generator = script(ctx);
   }
-  reply(r: Reader) {
-    const prompt = this.prompt;
-    if (!prompt || r.u8() !== prompt.type) return;
-    const action = r.u8();
-    if (action > 1 || (!action && prompt.type !== 1)) return;
-    const answer = prompt.type === 3 || prompt.type === 4 ? r.i32() : action;
-    if (prompt.type === 4 && (answer < 0 || answer >= prompt.options.length)) return;
+  /**
+   * Answer the page being shown: the option or number chosen, 1 for Yes or OK,
+   * and below zero to walk away. Nothing when that ends the conversation.
+   */
+  reply(answer: number) {
+    const { prompt } = this;
+    if (!prompt || answer < 0) return;
+    if (prompt.type === 4 && answer >= prompt.options.length) return;
     if (prompt.type === 3 && (answer < prompt.min || answer > prompt.max)) return;
-    return this.step(answer);
+    return this.step(prompt.type === 0 ? 1 : prompt.type === 1 ? +(answer === 1) : answer);
   }
+  /** The next page, or nothing when the script has finished. */
   step(answer = 0) {
     const result = this.generator.next(answer);
-    if (result.done) return;
-    const p = (this.prompt = result.value);
-    let text = p.text;
-    if (p.type === 4)
-      text += '\r\n#b' + p.options.map((label, i) => '#L' + i + '#' + label + '#l').join('\r\n') + '#k';
-    const w = new Writer(Out.NpcScriptChat).u8(4).i32(this.npc).u8(p.type).string(text);
-    if (p.type === 0) w.bool(false).bool(p.next);
-    if (p.type === 3) w.i32(p.min).i32(p.min).i32(p.max).i32(0);
-    return w;
+    return result.done ? undefined : (this.prompt = result.value);
   }
 }

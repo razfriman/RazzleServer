@@ -8,7 +8,7 @@ import '../scripts/questscripts.ts';
 import { gatherings } from '../scripts/gatherings.ts';
 import { aliases, labels, LiveSettings } from '../server/settings.ts';
 import { shopCommand, expireItems } from './shop.ts';
-import { apGrowth, healthCap, skillRefusal, statCap } from './ability.ts';
+import { apGrowth, healthCap, recovery, skillRefusal, statCap } from './ability.ts';
 import { Companions } from './companions.ts';
 import { tire } from './mounts.ts';
 import { portalScripts } from './portals.ts';
@@ -16,19 +16,15 @@ import { type Instance, privateMap } from './instance.ts';
 import { specialNpc, recoverTrip, tickTravel } from './travel.ts';
 import { questScript, showQuests } from './quests.ts';
 import { autoStart, enteredMap } from './questbook.ts';
-import { dispatch } from './handlers.ts';
 import type { Config } from '../config.ts';
 import type { Store } from '../server/store.ts';
-import { Reader, Writer } from '../protocol/packet.ts';
-import { In, Out } from '../protocol/opcodes.ts';
-import { enter, permanent, statBits, update, type Body, type Stat } from '../protocol/character.ts';
-import { movement } from '../protocol/movement.ts';
+import type { Signal } from './signals.ts';
 import { Dialogue, type Context } from '../scripts/dialogue.ts';
 import { service } from '../scripts/services.ts';
 import { ownScript, resolveScript, scripts } from '../scripts/npcs.ts';
-import { maxMeso, type Character, type Item, type Storage } from './character.ts';
-import { point, type Offer } from './data.ts';
-import { near, type Channel, type Field } from './field.ts';
+import { maxMeso, type Character, type Item, type Stat, type Storage } from './character.ts';
+import { point, type Offer, type Point } from './data.ts';
+import { near, type Body, type Channel, type Field } from './field.ts';
 import { grant } from './inventory.ts';
 import { openShop, openVault } from './economy.ts';
 import type { Merchant } from './merchant.ts';
@@ -46,8 +42,10 @@ interface Dependencies {
   store: Store;
   character: Character;
   admin: boolean;
-  send: (packet: Writer) => void;
-  announce?: (packet: Writer) => void;
+  /** Tell this player's session something. */
+  send: (signal: Signal) => void;
+  /** Tell everyone in the world. */
+  announce?: (signal: Signal) => void;
   lookup: (name: string) => Player | undefined;
   /** End this player's session with a message, for administrators' kicks and bans. */
   kick?: (text: string) => void;
@@ -107,7 +105,7 @@ export class Player {
   readonly channel: Channel;
   readonly vault: Storage;
   readonly send: Dependencies['send'];
-  readonly announce: (packet: Writer) => void;
+  readonly announce: (signal: Signal) => void;
   /** Whether this account is an administrator; the admin portal can change it while they play. */
   admin: boolean;
   readonly store: Store;
@@ -123,7 +121,6 @@ export class Player {
     return this.channel.social;
   }
   private dialogue?: Dialogue;
-  sequence = 0;
   field: Field;
   body: Body = { position: { x: 0, y: 0 }, stance: 2, foothold: 0 };
   dirty = false;
@@ -150,7 +147,7 @@ export class Player {
     this.channel = d.channel;
     this.config = d.config;
     this.store = d.store;
-    this.announce = d.announce ?? ((w) => this.field.broadcast(w));
+    this.announce = d.announce ?? ((signal) => this.field.broadcast(signal));
     this.lookup = d.lookup;
     this.send = d.send;
     this.admin = d.admin;
@@ -192,7 +189,7 @@ export class Player {
     this.warp(this.c.map, this.c.portal, true);
     this.social.join(this);
     const ticker = this.channel.world.TickerMessage;
-    if (ticker) this.send(new Writer(Out.Notice).u8(4).bool(true).string(ticker));
+    if (ticker) this.send({ type: 'ticker', text: ticker });
     this.notice(
       'Welcome to ' +
         this.channel.world.Name +
@@ -242,13 +239,13 @@ export class Player {
     this.cooldown.set(key, now + ms);
     return true;
   }
+  /** Show the player their character again; naming what changed also saves it. */
   stats(...fields: Stat[]) {
     if (fields.length) this.dirty = true;
-    this.send(update(this.c, ...fields));
-    if (fields.includes('hp') || fields.includes('maxHp')) this.social.health(this);
+    this.send({ type: 'stats' });
   }
   notice(text: string) {
-    this.send(new Writer(Out.Notice).u8(5).string(text));
+    this.send({ type: 'notice', text });
   }
   money(n: number) {
     if (!Number.isSafeInteger(n) || this.c.meso + n < 0 || this.c.meso + n > maxMeso) return false;
@@ -257,10 +254,9 @@ export class Player {
     return true;
   }
   give(id: number, n: number, source?: Item) {
-    const changes = grant(this.c, this.data, id, n, source);
-    if (!changes) return false;
-    for (const change of changes) this.send(change);
+    if (!grant(this.c, this.data, id, n, source)) return false;
     this.dirty = true;
+    this.stats();
     return true;
   }
   tick(now: number) {
@@ -317,74 +313,47 @@ export class Player {
     this.c.map = map;
     this.c.portal = portal.Id ?? 0;
     this.body = { position: spot ? { ...spot } : point(portal.Position), stance: 2, foothold: 0 };
-    this.sequence = (this.sequence + 1) & 255;
-    this.send(enter(this.c, this.data, this.channel.index, this.sequence, initial));
+    this.send({ type: 'entered' });
     this.field.join(this);
     this.nextDamage = this.channel.now() + 10000;
     this.deadline = field.info.TimeLimit ? this.channel.now() + field.info.TimeLimit * 1000 : 0;
-    if (this.deadline) this.send(new Writer(Out.MapClock).u8(2).i32(field.info.TimeLimit!));
-    if (!initial) this.social.refresh(this);
+    if (this.deadline) this.send({ type: 'clock', seconds: field.info.TimeLimit! });
     enteredMap(this, map);
     if (initial) autoStart(this);
     this.dirty = !initial || this.dirty;
     return true;
   }
-  changeField(r: Reader) {
-    const seq = r.u8(),
-      map = r.i32(),
-      label = r.string(64);
-    if (seq === this.sequence) {
-      if (!this.c.hp && map === 0) {
-        this.c.hp = Math.min(this.c.maxHp, 50);
-        this.stats('hp');
-        if (this.instance?.revive?.(this)) return;
-        if (this.instance) return this.leaveInstance();
-        if (this.warp(this.field.info.ReturnMapId ?? 0)) return;
-      } else if (this.c.hp && map === -1) {
-        const portal = this.field.info.Portals.find(
-          (x) => x.Label === label && near(point(x.Position), this.body.position, 300),
-        );
-        if (
-          portal &&
-          portal.DestinationMapId !== 999999999 &&
-          !this.data.maps.has(portal.DestinationMapId ?? 0)
-        )
-          this.notice('That destination is unavailable in this map set.');
-        const scripted = portal?.DestinationMapId === 999999999 && portalScripts[portal.Script ?? ''];
-        // A game master event's gates and towers decide first.
-        const evented =
-          portal && !this.instance && !this.inTransit
-            ? this.channel.events.portal(this, portal)
-            : undefined;
-        if (evented !== undefined) {
-          if (evented) return;
-        } else if (portal && this.instance?.portal) {
-          if (!this.inTransit && this.instance.portal(this, portal)) return;
-        } else if (scripted && !this.inTransit) {
-          if (scripted(this)) return;
-        } else if (
-          portal &&
-          !privateMap(portal.DestinationMapId ?? 0) &&
-          !this.inTransit &&
-          this.warp(portal.DestinationMapId ?? 0, portal.DestinationLabel)
-        )
-          return;
-      } else if (this.admin && this.c.hp && this.warp(map)) return;
-    }
-    this.send(new Writer(Out.TransferFieldReqIgnored).u8(1));
+  /** Wake up after falling: at the last town, or wherever a party quest says. */
+  revive() {
+    if (this.c.hp) return;
+    this.c.hp = Math.min(this.c.maxHp, 50);
+    this.stats('hp');
+    if (this.instance?.revive?.(this)) return;
+    if (this.instance) return this.leaveInstance();
+    if (!this.warp(this.field.info.ReturnMapId ?? 0)) this.send({ type: 'closed' });
   }
-  innerPortal(r: Reader) {
-    if (r.u8() !== this.sequence) return;
-    const name = r.string(64),
-      to = r.point(),
-      from = r.point();
-    const source = this.field.info.Portals.find(
-      (x) => x.Label === name && near(point(x.Position), from, 5),
+  /** Go through a portal the player stands beside. */
+  enterPortal(label: string) {
+    if (!this.c.hp || !this.through(label)) this.send({ type: 'closed' });
+  }
+  private through(label: string) {
+    const portal = this.field.info.Portals.find(
+      (x) => x.Label === label && near(point(x.Position), this.body.position, 300),
     );
-    const target = this.field.info.Portals.find(
-      (x) => x.Label === source?.DestinationLabel && near(point(x.Position), to, 5),
-    );
-    if (target && near(from, this.body.position, 250)) this.body.position = to;
+    if (!portal) return false;
+    const destination = portal.DestinationMapId ?? 0,
+      nowhere = destination === 999999999;
+    if (!nowhere && !this.data.maps.has(destination))
+      this.notice('That destination is unavailable in this map set.');
+    // A game master event's gates and towers decide first.
+    const evented =
+      this.instance || this.inTransit ? undefined : this.channel.events.portal(this, portal);
+    if (evented !== undefined) return evented;
+    if (this.instance?.portal) return !this.inTransit && this.instance.portal(this, portal);
+    const script = nowhere && portalScripts[portal.Script ?? ''];
+    if (this.inTransit) return false;
+    if (script) return script(this);
+    return !privateMap(destination) && this.warp(destination, portal.DestinationLabel);
   }
   /** End what the player is in the middle of; a stall or game room can be kept. */
   closeInteraction(keepRoom = false) {
@@ -441,11 +410,12 @@ export class Player {
     this.dialogue = new Dialogue(ctx, script);
     this.advanceDialogue();
   }
-  advanceDialogue(r?: Reader) {
-    const dialog = this.dialogue;
-    if (!dialog) return;
-    const response = r ? dialog.reply(r) : dialog.step();
-    if (response) this.send(response);
+  /** Show the conversation's next page, after the player's answer to the last. */
+  advanceDialogue(answer?: number) {
+    const { dialogue } = this;
+    if (!dialogue) return;
+    const prompt = answer === undefined ? dialogue.step() : dialogue.reply(answer);
+    if (prompt) this.send({ type: 'dialogue', npc: dialogue.npc, prompt });
     else this.dialogue = undefined;
   }
   private settingsCommand(cmd: string, args: string[]) {
@@ -481,10 +451,7 @@ export class Player {
     if (!text.startsWith(prefix)) {
       const left = this.mutedUntil - Date.now();
       if (left > 0) return this.notice(`You are muted for ${Math.ceil(left / 60000)} more minutes.`);
-      this.field.broadcast(
-        new Writer(Out.RemotePlayerChat).i32(this.c.id).bool(this.admin).string(text).bool(true),
-      );
-      return;
+      return this.field.broadcast({ type: 'say', id: this.c.id, text });
     }
     const [cmd, arg, count] = text.slice(1).split(/\s+/);
     if (
@@ -504,8 +471,7 @@ export class Player {
       return this.notice(eventCommand(this.channel.events, 'coconut'));
     if (cmd === 'reset' && this.admin) return this.notice(eventCommand(this.channel.events, 'stop'));
     if (cmd === 'leave' && this.instance) return this.leaveInstance();
-    if (cmd === 'party' && arg === 'leave')
-      return this.social.operate(this, new Reader(Buffer.from([2])));
+    if (cmd === 'party' && arg === 'leave') return this.social.leaveParty(this);
     if (cmd === 'town' && this.c.hp && !this.instance && !this.inTransit)
       this.warp(this.field.info.ReturnMapId ?? 0);
     else if (cmd === 'where')
@@ -542,40 +508,33 @@ export class Player {
       );
     }
   }
-  whisper(r: Reader) {
-    const mode = r.u8(),
-      name = r.string(12),
-      other = this.lookup(name);
-    const w = new Writer(Out.Whisper);
-    if (mode === 5 && other) {
-      const local = other.channel === this.channel;
-      this.send(
-        w
-          .u8(9)
-          .string(name)
-          .u8(local ? 1 : 3)
-          .i32(local ? other.c.map : other.channel.index)
-          .zeros(8),
-      );
-    } else {
-      if (mode === 6 && other)
-        other.send(
-          new Writer(Out.Whisper)
-            .u8(18)
-            .string(this.c.name)
-            .u8(this.channel.index)
-            .u8(0)
-            .string(r.string(200)),
-        );
-      this.send(w.u8(10).string(name).bool(!!other));
-    }
+  whisper(name: string, text: string) {
+    const other = this.lookup(name);
+    other?.send({ type: 'whisper', from: this.c.name, text });
+    this.send({ type: 'whispered', name, text, found: !!other });
   }
-  ability(bit: number) {
-    const key = (['str', 'dex', 'int', 'luk', 'maxHp', 'maxMp'] as const).find(
-      (key) => statBits[key] === bit,
-    );
+  /** Where the player's session has moved them. */
+  move(position: Point, stance: number, foothold: number) {
+    Object.assign(this.body, { position, stance, foothold });
+  }
+  /** Get back some HP and MP from standing still. */
+  rest() {
+    const { c, buffs } = this;
+    const { hp, mp } = recovery(c, this.data);
+    const before = [c.hp, c.mp];
+    if (hp > 0 && this.ready('hp', 2000)) c.hp = Math.min(buffs.maxHp, c.hp + hp);
+    if (mp > 0 && this.ready('mp', 2000)) c.mp = Math.min(buffs.maxMp, c.mp + mp);
+    if (before[0] !== c.hp || before[1] !== c.mp) this.stats('hp', 'mp');
+  }
+  /** Call off a buff or summon. */
+  stopSkill(id: number) {
+    this.companions.cancel(id);
+    this.buffs.cancel(id);
+  }
+  /** Spend an ability point. */
+  ability(key: 'str' | 'dex' | 'int' | 'luk' | 'maxHp' | 'maxMp') {
     const { c } = this;
-    if (!key || c.ap < 1) return this.stats();
+    if (c.ap < 1) return this.stats();
     if (key === 'maxHp' || key === 'maxMp') {
       if (c[key] >= healthCap) return this.stats();
       c[key] = Math.min(healthCap, c[key] + apGrowth(c, this.data, key, this.channel.random));
@@ -586,74 +545,29 @@ export class Player {
     c.ap--;
     this.stats(key, 'ap');
   }
-  skill(id: number) {
-    const levels = this.data.skills.get(id),
-      next = (this.c.skills[id] ?? 0) + 1;
+  /** Spend a skill point. */
+  learn(id: number) {
+    const next = (this.c.skills[id] ?? 0) + 1;
     const refusal = skillRefusal(this.c, this.data, id, (x) => canLearn(this.c, x));
-    if (refusal || !levels) {
+    if (refusal || !this.data.skills.has(id)) {
       if (refusal) this.notice(refusal);
       return this.stats();
     }
     this.c.skills[id] = next;
     this.c.sp--;
     this.stats('sp');
-    this.send(
-      new Writer(Out.SkillsAddPoint)
-        .u8(1)
-        .i16(1)
-        .i32(id)
-        .i32(next)
-        .i32(Object.keys(levels).length)
-        .i64(permanent)
-        .u8(4),
-    );
   }
-  moveMob(r: Reader) {
-    const m = this.field.mobs.get(r.i32());
-    if (!m || (m.frozenUntil ?? 0) > this.channel.now() || this.field.controller !== this) return;
-    const action = r.i16();
-    r.u8();
-    const skill = r.u8();
-    r.skip(4);
-    const path = movement(r, m);
-    this.send(
-      new Writer(Out.MobControlResponse)
-        .i32(m.oid)
-        .i16(action)
-        .bool(false)
-        .i16(Math.min(32767, m.info.Mana ?? 0))
-        .i16(0),
-    );
-    if (this.field.players.size > 1)
-      this.field.broadcast(
-        new Writer(Out.MobMove).i32(m.oid).bool(false).i32(skill).u8(0).bytes(path),
-        this,
-      );
-  }
-  handle(op: number, r: Reader) {
-    if (
-      !this.c.hp &&
-      op !== In.ChangeField &&
-      op !== In.MobMovement &&
-      op !== In.PlayerChat &&
-      op !== In.CommandWhisperFind
-    )
-      return this.stats();
-    if (
-      (this.trade || this.merchant) &&
-      ![
-        In.PlayerInteraction,
-        In.PlayerMovement,
-        In.TakeDamage,
-        In.PlayerChat,
-        In.ChangeField,
-        In.CommandWhisperFind,
-        In.MobMovement,
-        // The messenger is its own window, usable while trading or minding a stall.
-        In.CuiMessenger,
-      ].some((value) => value === op)
-    )
-      return this.stats();
-    if (!dispatch(this, op, r)) this.stats();
+  /**
+   * Carry out one thing the player asked for, if they can now. The dead can
+   * only talk and leave ('nothing' needed); someone trading or minding a stall
+   * can also move and chat ('life'), but their bag stays shut, so the goods on
+   * the table stay theirs to give ('hands', which is most things).
+   */
+  act(work: () => void, needs: 'nothing' | 'life' | 'hands' = 'hands') {
+    const able =
+      needs === 'nothing' || (this.c.hp > 0 && (needs === 'life' || !(this.trade || this.merchant)));
+    if (able) work();
+    else this.stats();
+    this.flush();
   }
 }

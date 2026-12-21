@@ -4,10 +4,8 @@ import { EventHost } from './gmevents.ts';
 import { Social } from './social.ts';
 import type { Instance } from './instance.ts';
 import type { Item } from './character.ts';
-import { Writer, type Point } from '../protocol/packet.ts';
-import { Out } from '../protocol/opcodes.ts';
-import { permanent, remote, type Body } from '../protocol/character.ts';
-import { point, type Data, type Spawn, type MapInfo, type MobInfo } from './data.ts';
+import { point, type Data, type Spawn, type MapInfo, type MobInfo, type Point } from './data.ts';
+import type { Signal } from './signals.ts';
 import type { Merchant } from './merchant.ts';
 import type { MiniGame } from './minigame.ts';
 import type { Player } from './player.ts';
@@ -17,6 +15,12 @@ import { Reactors, type ReactorKind, type ReactorSpawn } from './reactors.ts';
 import type { Busy, MobShow } from './mobai.ts';
 
 export const near = (a: Point, b: Point, radius: number) => Math.hypot(a.x - b.x, a.y - b.y) <= radius;
+/** Where something stands and how it is posed. */
+export interface Body {
+  position: Point;
+  stance: number;
+  foothold: number;
+}
 export interface Mob extends Body {
   oid: number;
   spawn: Spawn;
@@ -88,47 +92,6 @@ export interface Drop {
   instance?: Item;
   /** Thrown down by a player: pets leave it unless they wear Magic Scales. */
   thrown?: boolean;
-}
-
-function mobPacket(m: Mob, control = false, fresh = false) {
-  const w = new Writer(control ? Out.MobControlRequest : Out.MobEnterField);
-  if (control) w.u8(1);
-  return w
-    .i32(m.oid)
-    .i32(m.spawn.MapleId)
-    .point(m.position)
-    .u8(m.stance)
-    .i16(m.foothold)
-    .i16(m.spawn.Foothold ?? m.foothold)
-    .u8(fresh ? 254 : 255)
-    .zeros(17);
-}
-function npcPacket(oid: number, n: Spawn, control = false) {
-  const w = new Writer(control ? Out.NpcControlRequest : Out.NpcEnterField);
-  if (control) w.u8(1);
-  return w
-    .i32(oid)
-    .i32(n.MapleId)
-    .point(point(n.Position))
-    .bool(!n.FacesLeft)
-    .i16(n.Foothold ?? 0)
-    .i16(n.MinimumClickX ?? 0)
-    .i16(n.MaximumClickX ?? 0);
-}
-function dropPacket(d: Drop, existing = false) {
-  const w = new Writer(Out.DropEnterField)
-    .u8(existing ? 2 : 1)
-    .i32(d.oid)
-    .bool(!d.item)
-    .i32(d.item || d.amount)
-    .i32(d.owner)
-    .u8(d.owner ? 0 : 2)
-    .point(d.position)
-    .i32(d.source);
-  // The client flies a new drop in an arc from its origin to its resting place.
-  if (!existing) w.point(d.origin).i16(0);
-  if (d.item) w.i64(permanent);
-  return w.u8(0);
 }
 
 export class Channel {
@@ -205,9 +168,8 @@ export class Channel {
 // All mutations of a live field run synchronously on its owning channel.
 export class Field {
   readonly players = new Map<number, Player>();
-  readonly doors = new Map<number, Writer>();
   /** Where each open Mystic Door stands, by its caster, and whether this is the town end. */
-  readonly doorSpots = new Map<number, { x: number; y: number; town: boolean }>();
+  readonly doors = new Map<number, { x: number; y: number; town: boolean }>();
   /** Shadowers' smokescreens, by caster: inside one, the caster's party takes no damage. */
   readonly mists = new Map<number, Mist>();
   readonly stalls = new Map<number, Merchant>();
@@ -253,36 +215,18 @@ export class Field {
     for (const s of info.SpawnPoints) this.spawn(s);
     this.reactors = new Reactors(this, id >= 0 ? (channel.reactors?.(id) ?? []) : [], () => this.next++);
   }
-  broadcast(w: Writer, except?: Player) {
-    // Packets are read, never changed, so every player can share one.
-    for (const player of this.players.values()) if (player !== except) player.send(w);
+  broadcast(signal: Signal, except?: Player) {
+    for (const player of this.players.values()) if (player !== except) player.send(signal);
   }
   join(p: Player) {
-    for (const other of this.players.values()) {
-      p.send(remote(other.c, other.body));
-      other.companions.show(p);
-    }
-    this.broadcast(remote(p.c, p.body));
     this.players.set(p.c.id, p);
-    p.companions.show();
-    for (const door of this.doors.values()) p.send(door);
-    for (const shop of this.stalls.values()) p.send(shop.announce());
-    for (const m of this.mobs.values()) p.send(mobPacket(m));
-    for (const [oid, n] of this.npcs) p.send(npcPacket(oid, n));
-    for (const d of this.drops.values()) p.send(dropPacket(d, true));
-    if (!this.controller) this.assign(p);
-  }
-  private assign(p?: Player) {
-    this.controller = p;
-    if (!p) return;
-    for (const m of this.mobs.values()) p.send(mobPacket(m, true));
-    for (const [oid, n] of this.npcs) p.send(npcPacket(oid, n, true));
+    p.companions.arrive();
+    this.controller ??= p;
   }
   leave(p: Player) {
     if (!this.players.delete(p.c.id)) return;
     for (const mob of this.mobs.values()) mob.damage.delete(p.c.id);
-    this.broadcast(new Writer(Out.RemotePlayerLeaveField).i32(p.c.id));
-    if (this.controller === p) this.assign(this.players.values().next().value);
+    if (this.controller === p) this.controller = this.players.values().next().value;
     if (!this.players.size) this.emptySince = this.channel.now();
   }
   /** Bring a monster here, unless the field is full; the monster, if it came. */
@@ -314,14 +258,11 @@ export class Field {
       foothold: spawn.Foothold ?? 0,
     };
     this.mobs.set(mob.oid, mob);
-    if (this.players.size) this.broadcast(mobPacket(mob, false, true));
-    this.controller?.send(mobPacket(mob, true));
     return mob;
   }
   kill(m: Mob) {
     this.mobs.delete(m.oid);
     for (const id of m.info.DeathSummons ?? []) this.summon(id, m.position, m.foothold);
-    this.broadcast(new Writer(Out.MobLeaveField).i32(m.oid).u8(1).zeros(16));
     if (this.respawn && this.info.SpawnPoints.includes(m.spawn))
       this.waiting.set(m.spawn, this.channel.now());
   }
@@ -331,7 +272,6 @@ export class Field {
       if (!test(m)) continue;
       this.mobs.delete(m.oid);
       this.waiting.delete(m.spawn);
-      this.broadcast(new Writer(Out.MobLeaveField).i32(m.oid).u8(0).zeros(16));
     }
   }
   /** Bring back every allowed spawn point's monster that is not on the map now. */
@@ -380,7 +320,6 @@ export class Field {
       ...(thrown && { thrown }),
     };
     this.drops.set(d.oid, d);
-    this.broadcast(dropPacket(d));
     // An item a player drops onto an altar is taken by it.
     const dropper = this.players.get(source);
     if (
@@ -404,30 +343,24 @@ export class Field {
     };
     const oid = this.next++;
     this.npcs.set(oid, n);
-    this.broadcast(npcPacket(oid, n));
+    this.broadcast({ type: 'npcs' });
     return oid;
   }
   removeDrop(oid: number, picker = 0) {
     this.drops.delete(oid);
-    this.broadcast(
-      new Writer(Out.DropLeaveField)
-        .u8(picker ? 2 : 0)
-        .i32(oid)
-        .i32(picker),
-    );
+    if (picker) this.broadcast({ type: 'pickup', id: oid, by: picker });
   }
   tick(now: number) {
     this.reactors.tick(now);
     if (this.players.size)
-      for (const m of this.mobs.values())
-        if (m.poisonUntil || m.info.ManaRecovery) tickMonster(this, m, now);
+      for (const m of this.mobs.values()) if (m.poisonUntil || m.info.ManaRecovery) tickMonster(m, now);
     if (this.musicUntil && this.musicUntil <= now) {
       this.musicUntil = 0;
-      this.broadcast(new Writer(Out.JukeboxEffect).i32(0));
+      this.broadcast({ type: 'jukebox', item: 0, name: '' });
     }
     if (this.weatherUntil && this.weatherUntil <= now) {
       this.weatherUntil = 0;
-      this.broadcast(new Writer(Out.WeatherEffect).bool(false).i32(0));
+      this.broadcast({ type: 'weather', item: 0, text: '' });
     }
     // A copy: a player warped during their tick may come straight back to this map.
     for (const p of [...this.players.values()]) {

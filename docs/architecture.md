@@ -16,7 +16,7 @@ Every stack of items has a `uid` that it keeps wherever it goes. Commands name i
 
 ## From commands to game logic
 
-The game logic is written as handlers for the original v40b request layouts, and its results are v40b response layouts. That keeps the [handler table](../src/game/handlers.ts) and its tests unchanged and gives every feature one implementation. [Adventure](../src/browser/adventure.ts) sits between the browser and the game: it turns each command into a request for the player's handler, and reads each response the game sends that player into a browser event, such as a chat line, an NPC dialogue or a stat change. These messages never leave the process; they are not encrypted and no socket carries them.
+The game speaks to a player's session in [signals](../src/game/signals.ts): small typed values that say what happened, such as `{ type: 'say', id, text }` or `{ type: 'stats' }`, never how it looks. [Adventure](../src/browser/adventure.ts) sits between the browser and the game. It turns each validated command into a call to an ordinary game function, such as `sell(player, item, n)`, and each signal into the event the page draws, reading anything larger from the live game. Every call goes through `Player.act`, which keeps one set of rules for who may do what: the dead can only talk and leave, and someone trading or minding a stall can move and chat but not open their bag. It then saves what changed. To add an action, write the game function, call it from `Adventure`, and add a signal only if the existing ones can't say what happened.
 
 The server simulates the player's movement against the map's footholds 30 times a second and sends each player what changed nearby with each tick: rows for whoever moved, names and looks when they first come into view or change, and the ids of what left. The browser keeps the rest and draws other players and monsters slightly behind the newest snapshot, moving them smoothly between snapshots: 50 ms on a steady connection, up to 220 ms on one whose messages arrive unevenly. The first player on a map drives its monsters with the [herd](../src/browser/mobs.ts), which uses each monster's own speed and the original client's stand, walk and turn timing.
 
@@ -66,7 +66,7 @@ The importer reads text, filters unknown monsters and unsupported items, and pre
 
 ## Game routing and instance isolation
 
-The web server owns sign-in and character selection. The [game handler table](../src/game/handlers.ts) covers every other declared request; the original client's sign-in, channel and Cash Shop requests are listed there with no route. Validate state, permissions, field membership, range and quantities before changing live state. Each handler receives a reader for one request and the signed-in player.
+The web server owns sign-in and character selection. Game functions take live objects (the player, an item in their bag, a monster on their map) that `Adventure` looks up from the identities a command names, so a stale or invented identity finds nothing. Each function still validates state, permissions, field membership, range and quantities before changing live state.
 
 Channels within a world share a [social directory](../src/game/social.ts). Parties use character IDs and resolve online players on demand. Leaving the game removes a member. If the leader leaves, the party disbands.
 

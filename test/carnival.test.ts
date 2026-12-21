@@ -1,7 +1,5 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Writer } from '../src/protocol/packet.ts';
-import { In } from '../src/protocol/opcodes.ts';
 import { point } from '../src/game/data.ts';
 import {
   Carnival,
@@ -18,7 +16,7 @@ import { takeDrop } from '../src/game/economy.ts';
 import { held } from '../src/scripts/exchange.ts';
 import type { Player } from '../src/game/player.ts';
 import type { ReactorKind } from '../src/game/reactors.ts';
-import { converse, data, handle, party, talk, world } from './world.ts';
+import { converse, data, party, talk, world } from './world.ts';
 
 /** A guardian that breaks on its second hit. */
 const artifact: ReactorKind = {
@@ -164,12 +162,12 @@ test('Falling costs 10 CP, and the resurrection room leads back to the team’s 
   advance(100);
   assert.equal(run.score(r0).cp, 15);
   // Asking to revive takes them to the resurrection room, in the match.
-  handle(r0, new Writer(In.ChangeField).u8(r0.sequence).i32(0).string(''));
+  r0.act(() => r0.revive(), 'nothing');
   assert.equal(r0.c.map, battleMap(1) + 1);
   assert.equal(r0.instance, run);
   const portal = r0.field.info.Portals.find((p) => p.Script === 'MCrevive1')!;
   r0.body.position = point(portal.Position);
-  handle(r0, new Writer(In.ChangeField).u8(r0.sequence).i32(-1).string(portal.Label));
+  r0.act(() => r0.enterPortal(portal.Label), 'nothing');
   assert.equal(r0.c.map, battleMap(1));
   const side = r0.field.info.Portals.find((p) => p.Label === 'red_revive')!;
   assert.deepEqual(r0.body.position, point(side.Position));

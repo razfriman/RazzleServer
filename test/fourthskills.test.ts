@@ -1,12 +1,11 @@
+import { attack, touched } from '../src/game/combat.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { attackLimit, attackRefusal, cast, damageBonus, onHit, snipe } from '../src/game/skills.ts';
 import { Effect } from '../src/game/buffs.ts';
-import { In } from '../src/protocol/opcodes.ts';
-import { Writer } from '../src/protocol/packet.ts';
 import type { Player } from '../src/game/player.ts';
 import type { Mob } from '../src/game/field.ts';
-import { handle, world } from './world.ts';
+import { world } from './world.ts';
 
 /** A world on a clock the test moves, where every roll comes up 0. */
 async function hero(t: Parameters<typeof world>[0], name: string, job: number) {
@@ -30,19 +29,8 @@ async function hero(t: Parameters<typeof world>[0], name: string, job: number) {
     clock.now += 1000;
     const m = mob();
     p.body.position = { ...m.position };
-    handle(
-      p,
-      new Writer(In.AttackMelee)
-        .u8(17)
-        .i32(id)
-        .u8(2)
-        .u8(1)
-        .u8(0)
-        .i32(m.oid)
-        .zeros(14)
-        .u32(damage)
-        .point(m.position),
-    );
+    const hits = [{ damage, critical: false }];
+    p.act(() => attack(p, { skill: id, style: 'melee', left: false, targets: [{ mob: m, hits }] }));
     return m;
   };
   /** Take a touch from the first monster. */
@@ -50,17 +38,7 @@ async function hero(t: Parameters<typeof world>[0], name: string, job: number) {
     clock.now += 1000;
     const m = mob();
     p.body.position = { ...m.position };
-    handle(
-      p,
-      new Writer(In.TakeDamage)
-        .u8(255)
-        .i32(amount)
-        .bool(false)
-        .i32(m.oid)
-        .i32(m.spawn.MapleId)
-        .u8(1)
-        .bool(false),
-    );
+    p.act(() => touched(p, m, amount), 'life');
     return m;
   };
   const use = (id: number, level: number) => {

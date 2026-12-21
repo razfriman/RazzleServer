@@ -8,7 +8,6 @@ import type { Listing } from '../server/store.ts';
 import { maxMeso, split, tab, type Item } from './character.ts';
 import { canTrade, grant, remove } from './inventory.ts';
 import type { Player } from './player.ts';
-import { update } from '../protocol/character.ts';
 
 export const market = {
   /** Kept from each sale, as a meso sink. */
@@ -72,7 +71,7 @@ export function sell(p: Player, item: Item | undefined, quantity: number, price:
   const copy = structuredClone(c);
   const own = copy.items.find((i) => i.uid === item.uid)!;
   const sold = split(own, n);
-  const change = remove(copy, own, n);
+  remove(copy, own, n);
   store.listForSale(
     copy,
     sold,
@@ -82,7 +81,7 @@ export function sell(p: Player, item: Item | undefined, quantity: number, price:
     market.days,
   );
   Object.assign(c, copy);
-  p.send(change);
+  p.stats();
 }
 
 /** Buy a listing. Returns why not, or nothing. */
@@ -94,14 +93,13 @@ export function buy(p: Player, id: number) {
   if (l.seller === c.id) return 'That is your own listing. Take it back from My listings.';
   if (c.meso < l.price) return "You don't have enough mesos.";
   const copy = structuredClone(c);
-  const changes = grant(copy, data, l.item.id, l.item.quantity, l.item);
-  if (!changes) return 'Make room in your inventory first.';
+  if (!grant(copy, data, l.item.id, l.item.quantity, l.item))
+    return 'Make room in your inventory first.';
   copy.meso -= l.price;
   const proceeds = l.price - Math.floor(l.price * market.commission);
   if (!store.buyListing(id, copy, proceeds, now(p))) return 'That item has already sold.';
   Object.assign(c, copy);
-  for (const w of changes) p.send(w);
-  p.send(update(c, 'meso'));
+  p.stats();
   p.social.online
     .get(l.seller)
     ?.notice(
@@ -120,12 +118,12 @@ export function settle(p: Player, id: number) {
     copy.meso += l.proceeds;
     if (!store.settleListing(id, copy, ['sold'], now(p))) return 'Nothing to collect there.';
     Object.assign(c, copy);
-    p.send(update(c, 'meso'));
+    p.stats();
     return;
   }
-  const changes = grant(copy, data, l.item.id, l.item.quantity, l.item);
-  if (!changes) return 'Make room in your inventory first.';
+  if (!grant(copy, data, l.item.id, l.item.quantity, l.item))
+    return 'Make room in your inventory first.';
   if (!store.settleListing(id, copy, ['open', 'returned'], now(p))) return 'That item has already sold.';
   Object.assign(c, copy);
-  for (const w of changes) p.send(w);
+  p.stats();
 }

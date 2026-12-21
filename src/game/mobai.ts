@@ -367,7 +367,7 @@ function land(f: Field, m: Mob, b: Busy, now: number, look: Look) {
 function blow(f: Field, m: Mob, q: Player, a: MobAttack, now: number) {
   const magic = !!a.Magic;
   const base = a.PaDamage ?? (magic ? m.info.MagicAttack : m.info.WeaponAttack) ?? 1;
-  const taken = hurt(q, m, mobDamage(q, m, base, magic), a.Id - 1, 0, !!a.IsKnockback || !magic, magic);
+  const taken = hurt(q, m, mobDamage(q, m, base, magic), !!a.IsKnockback || !magic, magic);
   if (taken < 0 || !q.c.hp) return taken;
   if (a.IsDeadly) {
     q.c.hp = 1;

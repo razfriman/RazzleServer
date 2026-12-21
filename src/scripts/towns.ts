@@ -63,10 +63,10 @@ function eosRock(p: Player, floors: number[]): Script {
       yield say('You need an Eos Rock Scroll. They are sold on the tower floors.');
       return;
     }
-    const taken = remove(copy, scroll, 1);
+    remove(copy, scroll, 1);
     p.store.save(copy);
     Object.assign(p.c, copy);
-    p.send(taken);
+    p.stats();
     p.warp(map);
   };
 }

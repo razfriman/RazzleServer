@@ -6,9 +6,7 @@ import type { Player } from '../game/player.ts';
 import { canLearn, jobList } from '../game/jobs.ts';
 import { damageMob } from '../game/combat.ts';
 import { zakumParts } from '../game/reactorscripts.ts';
-import { Out } from '../protocol/opcodes.ts';
-import { Writer } from '../protocol/packet.ts';
-import { permanent, type Stat } from '../protocol/character.ts';
+import type { Stat } from '../game/character.ts';
 import { bagSize, newUid } from '../game/character.ts';
 import { find } from '../game/inventory.ts';
 import { bestAmmo, bestGear, bodySlot, perfect } from '../game/gear.ts';
@@ -139,7 +137,7 @@ export class AdminTools {
           levels = data.skills.get(id);
         if (!levels) return this.notice('No such skill.');
         const max = Object.keys(levels).length;
-        return this.setSkill(id, Math.max(0, Math.min(max, value)), max);
+        return this.setSkill(id, Math.max(0, Math.min(max, value)));
       }
       case 'maxSkills': {
         const n = this.masterSkills();
@@ -202,7 +200,7 @@ export class AdminTools {
       if (canLearn(c, id)) {
         const max = Object.keys(levels).length;
         if ((c.skills[id] ?? 0) < max) {
-          this.setSkill(id, max, max);
+          this.setSkill(id, max);
           n++;
         }
       }
@@ -291,16 +289,14 @@ export class AdminTools {
                       .join(' ');
     store.audit(c.name, msg.op, detail);
   }
-  private setSkill(id: number, level: number, max: number) {
+  private setSkill(id: number, level: number) {
     const { c } = this.p;
     if (level) c.skills[id] = level;
     else delete c.skills[id];
     // An administrator's skill needs no mastery book.
     if (this.p.data.skillMasters.has(id)) (c.masters ??= {})[id] = Math.max(c.masters[id] ?? 0, level);
     this.p.dirty = true;
-    this.p.send(
-      new Writer(Out.SkillsAddPoint).u8(1).i16(1).i32(id).i32(level).i32(max).i64(permanent).u8(4),
-    );
+    this.p.stats();
   }
   /** Up to 40 matches by id prefix or name, names that start with the query first. */
   search(kind: Kind, query: string) {

@@ -1,9 +1,7 @@
 import { levelGrowth } from './ability.ts';
-import { Reader, Writer } from '../protocol/packet.ts';
-import { In, Out } from '../protocol/opcodes.ts';
-import { gainExp } from './character.ts';
+import { gainExp, type Item } from './character.ts';
 import { near, type Field, type Mob } from './field.ts';
-import { find, remove, quantityChange } from './inventory.ts';
+import { find, remove } from './inventory.ts';
 import {
   afterAttack,
   attackLimit,
@@ -25,16 +23,13 @@ import { autoStart, wantsItem } from './questbook.ts';
 import type { Player } from './player.ts';
 
 export function award(p: Player, amount: number) {
-  const { c, field } = p;
+  const { c } = p;
   const level = c.level;
   gainExp(c, amount, p.config.EnableMultiLeveling, (x) => levelGrowth(x, p.data, p.channel.random));
   if (c.level !== level) {
     p.stats('level', 'hp', 'maxHp', 'mp', 'maxMp', 'exp', 'ap', 'sp');
-    field.broadcast(new Writer(Out.RemotePlayerEffect).i32(c.id).u8(0), p);
-    p.send(new Writer(Out.Effect).u8(0));
     autoStart(p);
   } else p.stats('exp');
-  p.send(new Writer(Out.Message).u8(3).bool(true).i32(amount).bool(false).zeros(12));
 }
 function defeat(finalHit: Player, m: Mob) {
   const { field, channel } = finalHit;
@@ -101,24 +96,31 @@ function defeat(finalHit: Player, m: Mob) {
   }
 }
 
-export function attack(p: Player, r: Reader, op: number) {
+/** One swing, shot or spell, with the damage rolled for each monster it reaches. */
+export interface Swing {
+  /** The skill used, or 0 for a plain attack. */
+  skill: number;
+  style: 'melee' | 'ranged' | 'magic';
+  left: boolean;
+  /** The arrows or stars a ranged attack uses. */
+  ammo?: Item;
+  targets: { mob: Mob; hits: { damage: number; critical: boolean }[] }[];
+}
+/**
+ * Carry out an attack: check that the player may make it and pay for it, hold
+ * its damage to what they could really do, then land it on each monster.
+ */
+export function attack(p: Player, swing: Swing) {
   const { field, c, data } = p;
-  const packed = r.u8(),
-    targets = packed >> 4,
-    hits = packed & 15,
-    id = r.i32();
-  r.u8();
-  const display = r.u8(),
-    animation = r.u8();
-  const ranged = op === In.AttackRanged,
-    magic = op === In.AttackMagic;
-  const slot = ranged ? r.i16() : 0;
+  const { skill: id, targets, left } = swing;
+  const hits = targets[0]?.hits.length ?? 0;
+  const ranged = swing.style === 'ranged',
+    magic = swing.style === 'magic';
   const weapon = find(c, 1, -11);
   if (!weapon) return p.stats();
   const kind = Math.trunc(weapon.id / 10000);
   const soul = (kind === 145 && p.buffs.active(3101004)) || (kind === 146 && p.buffs.active(3201004));
-  const ammo = ranged && !soul ? find(c, 2, slot) : undefined;
-  if (ranged) r.u8();
+  const ammo = ranged && !soul ? swing.ammo : undefined;
   const level = c.skills[id] ?? 0,
     skill = data.skills.get(id)?.[level];
   if (
@@ -136,9 +138,9 @@ export function attack(p: Player, r: Reader, op: number) {
     return p.stats();
   if (
     magic !== !!skill?.MagicAttack ||
-    targets > (skill?.MobCount ?? 1) ||
+    targets.length > (skill?.MobCount ?? 1) ||
     hits > (skill?.HitCount ?? skill?.CostBullet ?? 1) * (p.buffs.active(4111002) ? 2 : 1) ||
-    (!hits && targets)
+    targets.some((t) => !t.hits.length || t.hits.length !== hits)
   )
     return p.stats();
   const speed = (data.items.get(weapon.id)?.AttackSpeed ?? 5) + p.buffs.speedBonus(kind);
@@ -158,58 +160,37 @@ export function attack(p: Player, r: Reader, op: number) {
   }
   const infinite = p.buffs.value(Effect.infinity) > 0;
   if ((!infinite && c.mp < (skill?.CostMp ?? 0)) || c.hp <= (skill?.CostHp ?? 0)) return p.stats();
-  const w = new Writer(
-    magic
-      ? Out.RemotePlayerMagicAttack
-      : ranged
-        ? Out.RemotePlayerRangedAttack
-        : Out.RemotePlayerMeleeAttack,
-  );
-  w.i32(c.id).u8(packed).u8(level);
-  if (id) w.i32(id);
-  w.u8(display)
-    .u8(animation)
-    .u8(0)
-    .i32(ammo?.id ?? 0);
   const shadow = p.buffs.value(0x4000000);
   const shadowPercent = id ? shadow & 255 : shadow >> 8;
   const damage = new Map<Mob, number>();
-  for (let i = 0; i < targets; i++) {
-    const oid = r.i32(),
-      m = field.mobs.get(oid);
+  for (const { mob: m, hits: rolls } of targets) {
     if (
-      !m ||
+      !field.mobs.has(m.oid) ||
       m.friendly ||
       damage.has(m) ||
       !near(p.body.position, m.position, magic || ranged ? 900 : 450)
     )
       return;
-    r.skip(14);
-    w.i32(oid).u8(6);
     const cap = attackLimit(p, weapon, id, skill, m, false);
     let total = 0;
-    for (let j = 0; j < hits; j++) {
-      const raw = r.u32(),
-        critical = raw > 0x7fffffff;
-      const bound = critical && cap ? attackLimit(p, weapon, id, skill, m, true) : cap;
+    for (const [j, roll] of rolls.entries()) {
+      const bound = roll.critical && cap ? attackLimit(p, weapon, id, skill, m, true) : cap;
+      // The second half of the hits are Shadow Partner's, weaker than the thief's own.
       const limit =
         j >= Math.ceil(hits / 2) && shadowPercent ? Math.ceil((bound * shadowPercent) / 100) : bound;
-      const hit = Math.min(limit, raw & 0x7fffffff);
-      w.i32(critical && bound > cap ? hit | 0x80000000 : hit);
-      total += hit;
+      total += Math.min(limit, roll.damage);
     }
     damage.set(m, total);
   }
-  r.skip(4);
   p.buffs.cancel(4001003);
   // Shadow Claw throws stars of shadow, leaving the real ones in the bag.
   if (ammo && !p.buffs.value(Effect.shadowClaw)) {
     const cost = skill?.CostBullet ?? 1;
-    if (data.items.get(ammo.id)?.IsRechargeable) {
-      ammo.quantity -= cost;
-      p.send(quantityChange(ammo));
-    } else p.send(remove(c, ammo, cost));
+    // An empty set of stars stays in the bag, to be recharged.
+    if (data.items.get(ammo.id)?.IsRechargeable) ammo.quantity -= cost;
+    else remove(c, ammo, cost);
     p.dirty = true;
+    p.stats();
   }
   if (skill) {
     startCooldown(p, id, skill);
@@ -217,7 +198,16 @@ export function attack(p: Player, r: Reader, op: number) {
     c.hp -= skill.CostHp ?? 0;
     p.stats('mp', 'hp');
   }
-  field.broadcast(w.zeros(24), p);
+  field.broadcast(
+    {
+      type: 'strike',
+      id: c.id,
+      left,
+      ...(id && { skill: id }),
+      targets: Array.from(damage, ([m, total]) => ({ at: { ...m.position }, damage: total })),
+    },
+    p,
+  );
   const landed = [...damage.values()].some(Boolean);
   for (const [mob, total] of damage) {
     if (total) {
@@ -265,40 +255,23 @@ export function damageMob(p: Player, mob: Mob, total: number) {
     defeat(p, body);
   }
 }
-export function takeDamage(p: Player, r: Reader) {
-  const type = r.u8(),
-    amount = r.i32();
-  // v40 encodes contact damage as signed -1. Values below -1 are mob skills.
-  if ((type >= 0x80 && type !== 0xff) || amount <= 0) return;
-  if (r.u8()) r.i32();
-  const oid = r.i32(),
-    id = r.i32(),
-    stance = r.u8();
-  const m = p.field.mobs.get(oid);
+/** A monster the player is touching hurts them, twice a second at most. */
+export function touched(p: Player, m: Mob, amount: number) {
   if (
-    !m ||
-    m.friendly ||
-    m.spawn.MapleId !== id ||
-    !near(p.body.position, m.position, 900) ||
-    !p.ready('damage', 500)
+    amount > 0 &&
+    !m.friendly &&
+    p.field.mobs.has(m.oid) &&
+    near(p.body.position, m.position, 900) &&
+    p.ready('damage', 500)
   )
-    return;
-  hurt(p, m, Math.min(amount, Math.max(10, (m.info.WeaponAttack ?? 100) * 3)), type, stance);
+    hurt(p, m, Math.min(amount, Math.max(10, (m.info.WeaponAttack ?? 100) * 3)));
 }
 /**
  * A monster's blow or touch lands on the player: everything that dodges,
  * blocks, returns or softens it, then the damage and a knockback. The damage
  * taken, or -1 when the blow missed or was blocked.
  */
-export function hurt(
-  p: Player,
-  m: Mob,
-  amount: number,
-  type = 255,
-  stance = 0,
-  knock = true,
-  magic = false,
-) {
+export function hurt(p: Player, m: Mob, amount: number, knock = true, magic = false) {
   if (p.buffs.value(0x400) || !p.c.hp || p.invulnerable) return -1;
   const now = p.channel.now();
   if (inSmoke(p, now)) return -1;
@@ -346,18 +319,6 @@ export function hurt(
   const damage = Math.floor((incoming - bounced - absorbed) * (1 - p.buffs.active(2301003) / 100));
   p.c.hp = Math.max(0, p.c.hp - damage);
   p.stats('hp');
-  p.field.broadcast(
-    new Writer(Out.RemotePlayerGetDamage)
-      .i32(p.c.id)
-      .u8(type)
-      .i32(damage)
-      .i32(m.oid)
-      .i32(m.spawn.MapleId)
-      .u8(stance)
-      .bool(false)
-      .i32(damage),
-    p,
-  );
   if (!p.c.hp) {
     p.closeInteraction();
     p.buffs.clear();

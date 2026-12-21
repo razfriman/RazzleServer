@@ -12,8 +12,6 @@ import { settingKeys, labels, type SettingKey } from './settings.ts';
 import { Limiter } from './visitors.ts';
 import { jobList } from '../game/jobs.ts';
 import { span } from '../game/moderation.ts';
-import { Writer } from '../protocol/packet.ts';
-import { Out } from '../protocol/opcodes.ts';
 
 /** Sessions end after this long without a request. */
 const IDLE = 2 * 60 * 60 * 1000;
@@ -168,7 +166,7 @@ export class Portal {
         const target = this.runtime.config.Worlds.find((w) => w.Id === world);
         if (!target) throw new Problem(404, 'No such world.');
         const players = this.players().filter((p) => p.c.world === world);
-        for (const p of players) p.send(new Writer(Out.Notice).u8(0).string(text));
+        for (const p of players) p.send({ type: 'broadcast', text });
         store.audit(actor, 'broadcast', `${target.Name}: ${text}`);
         return {
           ok: true,
@@ -411,7 +409,7 @@ export class Portal {
         store.setAdmin(id, true);
         for (const p of playing) {
           p.admin = true;
-          p.send(new Writer(Out.StatsChanged).u8(0).i32(0));
+          p.stats();
           p.notice('You are now an administrator.');
         }
         store.audit(actor, 'promote', who);
@@ -422,7 +420,7 @@ export class Portal {
         store.setAdmin(id, false);
         for (const p of playing) {
           p.admin = false;
-          p.send(new Writer(Out.StatsChanged).u8(0).i32(0));
+          p.stats();
           p.notice('You are no longer an administrator.');
         }
         store.audit(actor, 'demote', who);

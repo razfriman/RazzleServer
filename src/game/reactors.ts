@@ -1,7 +1,7 @@
 // Reactors: boxes, stones and altars that change state when struck or when the
 // right item is dropped on them, then drop loot, summon monsters or warp the
 // player. Behaviour comes from the client's Reactor.img (see wz/reactors.ts).
-import type { Point } from '../protocol/packet.ts';
+import type { Point } from './data.ts';
 import type { Field } from './field.ts';
 import type { Player } from './player.ts';
 

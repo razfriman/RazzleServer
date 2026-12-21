@@ -17,10 +17,8 @@ import type { ReactorSpawn } from '../src/game/reactors.ts';
 import type { Player } from '../src/game/player.ts';
 import { Trials, trialGrounds } from '../src/game/trialgrounds.ts';
 import { exchange, held } from '../src/scripts/exchange.ts';
-import { takeDrop } from '../src/game/economy.ts';
-import { Writer } from '../src/protocol/packet.ts';
-import { In } from '../src/protocol/opcodes.ts';
-import { converse, data, handle, party, talk, world } from './world.ts';
+import { takeDrop, dropItem } from '../src/game/economy.ts';
+import { converse, data, party, talk, world } from './world.ts';
 
 async function hero(t: Parameters<typeof world>[0], name: string) {
   const clock = { now: 1_000_000 };
@@ -296,9 +294,9 @@ test("Horntail's trial grounds: five Crystal Keys, the lamp's choice, and the Re
     assert.equal(trialGrounds.route!(pq, lead, door(lead)), false);
     const key = Trials.crystalKeys[room]!;
     assert(lead.give(key, 1));
-    const slot = lead.c.items.find((i) => i.id === key)!.slot;
+    const crystal = lead.c.items.find((i) => i.id === key)!;
     lead.body.position = { x: 1714, y: -267 };
-    handle(lead, new Writer(In.InventoryChangeSlot).u8(4).i16(slot).i16(0).i16(1));
+    lead.act(() => dropItem(lead, crystal, 1));
     assert(pq.cleared.has(room));
     pick(keeper, key);
     for (const q of [lead, ...rest]) assert.equal(trialGrounds.route!(pq, q, door(q)), true);

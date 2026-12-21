@@ -1,12 +1,10 @@
+import type { Player } from '../src/game/player.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { apGrowth, apRange, levelGrowth, requirements, skillRefusal } from '../src/game/ability.ts';
 import { gainExp } from '../src/game/character.ts';
 import { canLearn } from '../src/game/jobs.ts';
-import { statBits } from '../src/protocol/character.ts';
-import { In } from '../src/protocol/opcodes.ts';
-import { Writer } from '../src/protocol/packet.ts';
-import { character, data, handle, world } from './world.ts';
+import { character, data, world } from './world.ts';
 
 test('levels grow HP, MP, AP and SP by the job', () => {
   const low = () => 0,
@@ -71,12 +69,12 @@ test('skills open in the order the client lists', () => {
   assert.equal(skillRefusal(c, data, 4201004, known), 'You have no skill points.');
 });
 
-test('players spend AP and SP through the game packets', async (t) => {
+test('players spend AP and SP one at a time, within the rules', async (t) => {
   const { add } = await world(t, ':memory:', Date.now, () => 0);
   const p = await add('Spender');
   const { c } = p;
   Object.assign(c, { job: 200, ap: 3, sp: 2, maxMp: 100, str: 998 });
-  const ap = (key: keyof typeof statBits) => handle(p, new Writer(In.DistributeAp).i32(statBits[key]));
+  const ap = (key: Parameters<Player['ability']>[0]) => p.act(() => p.ability(key));
   ap('maxMp');
   assert.equal(c.maxMp, 118, 'a magician gains 18 to 20 MP');
   ap('str');
@@ -89,7 +87,7 @@ test('players spend AP and SP through the game packets', async (t) => {
   assert.equal(c.int, int + 1, 'nothing is spent without AP');
   assert.equal(c.ap, 0);
 
-  const sp = (id: number) => handle(p, new Writer(In.DistributeSp).i32(id));
+  const sp = (id: number) => p.act(() => p.learn(id));
   sp(2001005); // Magic Claw needs Energy Bolt first.
   assert.equal(c.skills[2001005], undefined);
   assert.equal(c.sp, 2);
