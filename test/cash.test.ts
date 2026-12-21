@@ -63,7 +63,7 @@ test(
     assert.equal((await friend.read('cash')).locker[0]?.name, 'Megaphone');
 
     // Claiming moves a locker item into the inventory.
-    me.send({ type: 'cash', op: 'claim', n: 1 });
+    me.send({ type: 'cash', op: 'claim', uid: bought.locker[0]!.uid });
     assert.equal((await me.read('cash')).locker.length, 0);
     await me.read('stats', (s) => s.items.some((i) => i.id === 5071000 && i.slot > 0));
 

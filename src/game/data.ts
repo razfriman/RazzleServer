@@ -4,6 +4,10 @@ import type { Catalogue } from '../wz/commodity.ts';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+export interface Point {
+  x: number;
+  y: number;
+}
 export { permits, specials } from '../client/cashitems.ts';
 interface Coordinates {
   X?: number;
@@ -48,7 +52,10 @@ export interface MapInfo {
   Portals: Portal[];
   Npcs: Spawn[];
   SpawnPoints: Spawn[];
-  Seats: unknown[];
+  /** Seats built into the map, such as benches. */
+  Seats: { Position?: Coordinates }[];
+  /** How many times more HP resting here gives back, as in a sauna. */
+  RecoveryHp?: number;
   Footholds: { Id: number; Line: { Start: Coordinates; End: Coordinates }; DragForce?: number }[];
   /** The map's music, as Bgm00/FloralLife. */
   Bgm?: string;
@@ -58,6 +65,41 @@ export interface MapInfo {
   Zones?: Record<string, { X1: number; Y1: number; X2: number; Y2: number }>;
   /** A Monster Carnival battle field's rules. */
   Carnival?: CarnivalField;
+  /**
+   * Coconut Harvest's rules: hits to knock a coconut down, how many of the
+   * coconuts fall, burst or stay stuck, the round's seconds and its extra time
+   * on a draw, and every coconut by its object name.
+   */
+  /**
+   * The Snowball event's rules from the map's snowBall node, as the map has
+   * them: the two lanes (their y and start portal), the snowmen's x, the
+   * balls' starting x and step range, and the damage, health and section numbers.
+   */
+  Snowball?: {
+    Lanes: { Y: number; Portal: string }[];
+    X: number;
+    X0: number;
+    XMin: number;
+    XMax: number;
+    Dx: number;
+    Speed: number;
+    DamageBall: number;
+    DamageMan: number;
+    DamageManCritical: number;
+    Recovery: number;
+    ManHp: number;
+    ManWait: number;
+    Sections: number[];
+  };
+  Coconut?: {
+    Hits: number;
+    Falling: number;
+    Bombing: number;
+    Stopped: number;
+    Seconds: number;
+    Extra: number;
+    Nuts: { Name: string; X: number; Y: number }[];
+  };
 }
 export interface Offer {
   MapleId: number;
@@ -167,12 +209,30 @@ export const bonuses = [
   'Jump',
 ] as const;
 export type Bonus = (typeof bonuses)[number];
+/** Something a pet can be told to do, for pets from one level to another. */
+export interface PetCommand {
+  Words: string[];
+  From: number;
+  To: number;
+  /** The % chance it obeys, and the closeness that earns. */
+  Chance: number;
+  Inc: number;
+  Done: { Act: string; Says: string[] }[];
+  Refused: { Act: string; Says: string[] }[];
+}
 export type ItemInfo = Partial<Record<(typeof bonuses)[number], number>> & {
   MapleId: number;
   Meso?: number;
-  /** For weather items, the art under Map/MapHelper.img/weather and how it drifts. */
   /** Pets: fullness lost a minute while out. */
   PetHunger?: number;
+  /** Pets: what they can be told to do. */
+  PetCommands?: PetCommand[];
+  /** Upgrade scrolls: the % chance they work, the % chance a failure destroys the gear, and what they add. */
+  Scroll?: { Success: number; Cursed?: number; Gains: Partial<Record<Bonus, number>> };
+  /** Chairs: the HP and MP ten seconds on one gives back. */
+  Chair?: { Hp?: number; Mp?: number };
+  /** Summoning sacks: each monster, and the % chance it comes. */
+  Summons?: { MobId: number; Chance: number }[];
   /** Skill and mastery books: the skills served, master level granted, level needed and % chance. */
   Book?: { Skills: number[]; Master: number; Required: number; Success: number };
   /** Pet hats: the pets they fit. */
@@ -198,6 +258,7 @@ export type ItemInfo = Partial<Record<(typeof bonuses)[number], number>> & {
   /** It works on the whole party. */
   Party?: boolean;
   PetFoodFor?: number[];
+  /** For weather items, the art under Map/MapHelper.img/weather and how it drifts. */
   Weather?: string;
   WeatherFloat?: number;
   SalePrice?: number;

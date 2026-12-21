@@ -7,10 +7,7 @@ import type { Player } from './player.ts';
 import { maxMeso, tab, type Character, type Item } from './character.ts';
 import { grant, remove } from './inventory.ts';
 import { award } from './combat.ts';
-import { Writer } from '../protocol/packet.ts';
-import { Out } from '../protocol/opcodes.ts';
 import type { QuestAct, QuestCheck, QuestData, QuestPrize } from './questdata.ts';
-import { permanent } from '../protocol/character.ts';
 
 /** 0 not started, 1 under way, 2 done. */
 export function questState(c: Character, id: number) {
@@ -69,7 +66,7 @@ export function unmet(p: Player, q: QuestData, phase: 0 | 1): Missing | undefine
  */
 export function questPet(p: Player, ids: readonly number[], tameness = 0) {
   const fits = (i: Item) => ids.includes(i.id) && !!i.pet && i.pet.closeness >= tameness && i.slot > 0;
-  const out = p.c.items.find((i) => i.serial && i.serial === p.companions.petSerial);
+  const out = p.c.items.find((i) => i.uid === p.companions.petUid);
   return out && fits(out) ? out : p.c.items.find(fits);
 }
 
@@ -134,9 +131,8 @@ export const canStart = (p: Player, q: QuestData) =>
 export const unplayable = (p: Player, id: number) => lookup(p).closed.has(id);
 export const canFinish = (p: Player, q: QuestData) => !unmet(p, q, 1);
 
-/** Apply a start's or finish's items in a copy of the character; undefined when the bag is full. */
+/** Apply a start's or finish's items in a copy of the character; false when the bag is full. */
 function exchange(p: Player, c: Character, act: QuestAct, choice?: number) {
-  const changes: Writer[] = [];
   const items = act.items ?? [];
   const fixed = items.filter((i) => i.prop === undefined && prizeFor(c, i));
   const picks = items.filter((i) => i.prop === -1 && prizeFor(c, i));
@@ -154,18 +150,16 @@ function exchange(p: Player, c: Character, act: QuestAct, choice?: number) {
     for (const item of [...c.items]) {
       if (item.id !== id || item.slot <= 0) continue;
       const n = Math.min(item.quantity, needed);
-      changes.push(remove(c, item, n));
+      remove(c, item, n);
       needed -= n;
       if (!needed) break;
     }
   }
   for (const { id, count } of given.filter((i) => i.count > 0)) {
     if (!p.data.items.has(id)) continue;
-    const w = grant(c, p.data, id, count);
-    if (!w) return undefined;
-    changes.push(...w);
+    if (!grant(c, p.data, id, count)) return false;
   }
-  return changes;
+  return true;
 }
 
 /** What a start or finish gives, after its items: EXP, mesos, fame, skills, other quests. */
@@ -196,28 +190,8 @@ export function teach(p: Player, id: number, level: number, master = 0) {
   p.c.skills[id] = level;
   if (master || p.data.skillMasters.has(id))
     (p.c.masters ??= {})[id] = Math.max(p.c.masters[id] ?? 0, master, level);
-  const top = Object.keys(p.data.skills.get(id) ?? {}).length;
-  p.send(
-    new Writer(Out.SkillsAddPoint)
-      .u8(1)
-      .i16(1)
-      .i32(id)
-      .i32(level)
-      .i32(master || top)
-      .i64(permanent)
-      .u8(4),
-  );
+  p.stats();
   p.dirty = true;
-}
-/** Tell the player's client a quest's record changed, which also refreshes the journal. */
-function progress(p: Player, id: number) {
-  const n = p.c.quests[id];
-  const w = new Writer(Out.Message)
-    .u8(1)
-    .bool(n !== undefined)
-    .i32(id);
-  if (n !== undefined) w.string(String(n).padStart(3, '0'));
-  p.send(w);
 }
 function setState(p: Player, id: number, state: number) {
   const c = p.c,
@@ -231,7 +205,7 @@ function setState(p: Player, id: number, state: number) {
     c.completed[id] = now;
   }
   if (state !== 1 && c.questKills) delete c.questKills[id];
-  progress(p, id);
+  p.stats();
 }
 /** Set a quest's state outright: 0 not started, 1 under way, 2 done. */
 export const setQuestState = (p: Player, id: number, state: number) => setState(p, id, state);
@@ -239,16 +213,14 @@ export const setQuestState = (p: Player, id: number, state: number) => setState(
 export const resetQuest = (p: Player, id: number) => setState(p, id, 0);
 /** Whether a quest's finish would fit the bag, without changing anything. */
 export function fits(p: Player, q: QuestData, choice?: number, act: QuestAct = q.act[1]) {
-  return !!exchange(p, structuredClone(p.c), act, choice);
+  return exchange(p, structuredClone(p.c), act, choice);
 }
 
 /** Begin a quest: its start's items and rewards, then it is under way. False when the bag is full. */
 export function startQuest(p: Player, q: QuestData) {
   const c = structuredClone(p.c);
-  const changes = exchange(p, c, q.act[0]);
-  if (!changes) return false;
+  if (!exchange(p, c, q.act[0])) return false;
   Object.assign(p.c, c);
-  for (const w of changes) p.send(w);
   setState(p, q.id, 1);
   rewards(p, q.act[0]);
   p.dirty = true;
@@ -268,10 +240,8 @@ export function finishQuest(
 ) {
   if (!canFinish(p, q)) return false;
   const c = structuredClone(p.c);
-  const changes = exchange(p, c, act, choice);
-  if (!changes || (act.meso && p.c.meso > maxMeso - act.meso)) return false;
+  if (!exchange(p, c, act, choice) || (act.meso && p.c.meso > maxMeso - act.meso)) return false;
   Object.assign(p.c, c);
-  for (const w of changes) p.send(w);
   setState(p, q.id, 2);
   p.notice(`Quest complete: ${q.name}.`);
   rewards(p, act);
@@ -293,7 +263,7 @@ export function questKill(p: Player, mob: number) {
     const book = (p.c.questKills ??= {});
     (book[q.id] ??= {})[mob] = have + 1;
     p.dirty = true;
-    progress(p, q.id);
+    p.stats();
     if (have + 1 === need)
       p.notice(`${q.name}: ${p.data.names.Mobs[mob] ?? 'monsters'} ${need}/${need}.`);
   }

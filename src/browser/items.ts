@@ -65,6 +65,8 @@ export interface ItemDetail {
   upgrades?: number;
   speed?: string;
   effects: string[];
+  /** The words a pet knows, with the pet levels that know them. */
+  commands?: { word: string; from: number; to: number }[];
   price?: number;
   stack?: number;
   cash?: boolean;
@@ -102,6 +104,18 @@ export function itemDetail(
   }
   if (info?.CMoveTo)
     effects.push('Takes you to ' + (data.names.Maps[info.CMoveTo] ?? 'the nearest town'));
+  if (info?.Scroll) {
+    const { Success, Cursed, Gains } = info.Scroll;
+    effects.push(`Works ${Success}% of the time`);
+    if (Cursed) effects.push(`Destroys the item ${Cursed}% of the times it fails`);
+    for (const b of bonuses) if (Gains[b]) effects.push(`${bonusNames[b]} +${Gains[b]}`);
+  }
+  if (info?.Chair?.Hp) effects.push(`Recovers ${info.Chair.Hp} HP every 10 s`);
+  if (info?.Chair?.Mp) effects.push(`Recovers ${info.Chair.Mp} MP every 10 s`);
+  if (info?.Summons?.length) {
+    const kinds = new Set(info.Summons.map((m) => data.names.Mobs[m.MobId] ?? 'Monsters'));
+    effects.push('Summons ' + [...kinds].join(', '));
+  }
   const req = {
     ...(info?.RequiredLevel && { level: info.RequiredLevel }),
     ...(info?.RequiredStrength && { str: info.RequiredStrength }),
@@ -127,6 +141,9 @@ export function itemDetail(
     ...(tab === 1 && info?.UpgradesAvailable !== undefined && { upgrades: info.UpgradesAvailable }),
     ...(info?.AttackSpeed && { speed: speedName(info.AttackSpeed) }),
     effects,
+    ...(info?.PetCommands && {
+      commands: info.PetCommands.map((c) => ({ word: c.Words[0]!, from: c.From, to: c.To })),
+    }),
     ...(info?.SalePrice && { price: info.SalePrice }),
     ...(tab > 1 && info?.MaxPerStack && { stack: info.MaxPerStack }),
     ...(info?.IsCash && { cash: true }),

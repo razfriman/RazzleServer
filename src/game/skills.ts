@@ -179,7 +179,7 @@ export function cast(p: Player, id: number, level: number) {
     if (partyBuffs.has(id)) for (const q of targets(p)) if (q !== p) q.buffs.cast(id, level);
   }
   startCooldown(p, id, s);
-  if (reagent) p.send(remove(c, reagent, s.ItemCount ?? 1));
+  if (reagent) remove(c, reagent, s.ItemCount ?? 1);
   if (!infinite) c.mp -= s.CostMp ?? 0;
   c.hp -= s.CostHp ?? 0;
   p.stats('hp', 'mp');

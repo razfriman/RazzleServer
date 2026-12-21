@@ -2,9 +2,10 @@ import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
+import { Worker } from 'node:worker_threads';
 import type { Wallet } from '../game/shop.ts';
 import type { Character, Item, Storage } from '../game/character.ts';
-import { fromV40 } from '../client/cashitems.ts';
+import { prepare } from './schema.ts';
 
 export interface Account {
   id: number;
@@ -13,6 +14,8 @@ export interface Account {
   admin: number;
   /** Until when, in epoch milliseconds, the account may not chat. */
   muted: number;
+  /** Made by this very sign-in. */
+  fresh?: true;
 }
 /** Why an account may not sign in, and until when (epoch ms; Infinity for good). */
 export interface Banned {
@@ -126,123 +129,80 @@ export interface Listing {
   buyerName: string;
   proceeds: number;
 }
+/** The places an item can be, each a column of the items table. */
+type Place = 'character' | 'vault' | 'wallet' | 'listing';
+/** What one place holds now. */
+interface Holding {
+  place: Place;
+  id: number;
+  items: readonly Item[];
+}
+type ItemRow = { uid: number; item: number; slot: number; quantity: number; more: string };
+function itemOf({ uid, item, slot, quantity, more }: ItemRow): Item {
+  return { uid, id: item, slot, quantity, ...(JSON.parse(more) as object) };
+}
+const plain = new Set(['uid', 'id', 'slot', 'quantity']);
+function rowOf(item: Item): ItemRow {
+  const { uid, id, slot, quantity } = item;
+  let more = '{}';
+  // Most items are nothing more than these four, and there are thousands to look at.
+  for (const key in item)
+    if (!plain.has(key)) {
+      const { uid: _u, id: _i, slot: _s, quantity: _q, ...rest } = item;
+      more = JSON.stringify(rest);
+      break;
+    }
+  return { uid, item: id, slot, quantity, more };
+}
+const same = (a: ItemRow, b: ItemRow) =>
+  a.item === b.item && a.slot === b.slot && a.quantity === b.quantity && a.more === b.more;
+/** How many characters' items to remember as last saved, so that a save writes only what changed. */
+const remembered = 2000;
+
+/**
+ * Everything kept between sessions. What players do is saved together once a
+ * second, in one transaction, so an item that changed hands is never saved with
+ * both or with neither. Trades and purchases are saved at once.
+ */
 export class Store {
   private db: DatabaseSync;
   /** Statements already compiled, by their SQL, which is a small fixed set. */
   private statements = new Map<string, StatementSync>();
   private pending = 0;
+  /** Characters that changed since the last commit, with their storage if it did too. */
+  private readonly waiting = new Map<number, { c: Character; vault?: Storage }>();
+  /** Each character's items as last saved. */
+  private readonly bags = new Map<number, Map<number, ItemRow>>();
+  /** Told of anything that could not be saved. */
+  failed: (where: string, error: unknown) => void = (where, error) => console.error(where, error);
+  /** What was reported already, so a lasting problem isn't reported every second. */
+  private readonly told = new Set<string>();
+  private readonly path: string;
+  private checkpoints?: Worker;
   constructor(path: string) {
+    this.path = path;
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
     this.db = new DatabaseSync(path);
-    const version = Number(this.db.prepare('PRAGMA user_version').get()?.user_version);
-    if (version > 8) {
+    try {
+      prepare(this.db);
+    } catch (e) {
       this.db.close();
-      throw Error('Database schema is newer than this server');
+      throw e;
     }
-    this.db.exec(`
-    PRAGMA journal_mode=WAL;
-    PRAGMA foreign_keys=ON;
-    PRAGMA busy_timeout=2000;
-    BEGIN IMMEDIATE;
-    CREATE TABLE IF NOT EXISTS accounts(
-     id INTEGER PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE,
-     salt BLOB NOT NULL, digest BLOB NOT NULL,
-     gender INTEGER NOT NULL DEFAULT 0 CHECK(gender IN (0,1)),
-     admin INTEGER NOT NULL DEFAULT 0
-    ) STRICT;
-    CREATE TABLE IF NOT EXISTS characters(
-     id INTEGER PRIMARY KEY AUTOINCREMENT, account INTEGER NOT NULL REFERENCES accounts(id),
-     world INTEGER NOT NULL, name TEXT NOT NULL COLLATE NOCASE, state TEXT NOT NULL,
-     UNIQUE(world,name)
-    ) STRICT;
-    CREATE INDEX IF NOT EXISTS roster ON characters(account,world);
-    CREATE TABLE IF NOT EXISTS reports(
-     id INTEGER PRIMARY KEY, author INTEGER NOT NULL, target INTEGER NOT NULL,
-     type INTEGER NOT NULL, description TEXT NOT NULL, created INTEGER NOT NULL DEFAULT (unixepoch())
-    ) STRICT;
-    CREATE TABLE IF NOT EXISTS vaults(
-     account INTEGER NOT NULL REFERENCES accounts(id), world INTEGER NOT NULL, state TEXT NOT NULL,
-     PRIMARY KEY(account,world)
-    ) STRICT;
-    CREATE TABLE IF NOT EXISTS buddies(
-      sender INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
-      recipient INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
-      accepted INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(sender,recipient), CHECK(sender<>recipient)
-    ) STRICT;
-    CREATE TABLE IF NOT EXISTS fame(
-      giver INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
-      recipient INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
-      at INTEGER NOT NULL, PRIMARY KEY(giver,recipient)
-    ) STRICT;
-    CREATE TABLE IF NOT EXISTS wallets(
-     account INTEGER NOT NULL REFERENCES accounts(id), world INTEGER NOT NULL,state TEXT NOT NULL,PRIMARY KEY(account,world)
-    ) STRICT;
-    CREATE TABLE IF NOT EXISTS asset_seen(
-     path TEXT PRIMARY KEY, hits INTEGER NOT NULL, first INTEGER NOT NULL, last INTEGER NOT NULL
-    ) STRICT;
-    CREATE TABLE IF NOT EXISTS audit(
-     id INTEGER PRIMARY KEY, at INTEGER NOT NULL, actor TEXT NOT NULL,
-     action TEXT NOT NULL, detail TEXT NOT NULL
-    ) STRICT;
-    CREATE TABLE IF NOT EXISTS guilds(
-     id INTEGER PRIMARY KEY, world INTEGER NOT NULL, name TEXT NOT NULL COLLATE NOCASE,
-     leader INTEGER NOT NULL, notice TEXT NOT NULL DEFAULT '', capacity INTEGER NOT NULL DEFAULT 10,
-     points INTEGER NOT NULL DEFAULT 0, emblem TEXT NOT NULL DEFAULT '', titles TEXT NOT NULL,
-     created INTEGER NOT NULL, UNIQUE(world,name)
-    ) STRICT;
-    CREATE TABLE IF NOT EXISTS guild_members(
-     character INTEGER PRIMARY KEY REFERENCES characters(id) ON DELETE CASCADE,
-     guild INTEGER NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
-     rank INTEGER NOT NULL, joined INTEGER NOT NULL
-    ) STRICT;
-    CREATE INDEX IF NOT EXISTS guild_roster ON guild_members(guild);
-    CREATE TABLE IF NOT EXISTS guild_posts(
-     id INTEGER PRIMARY KEY, guild INTEGER NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
-     parent INTEGER REFERENCES guild_posts(id) ON DELETE CASCADE,
-     author INTEGER NOT NULL, author_name TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL,
-     notice INTEGER NOT NULL DEFAULT 0, icon INTEGER NOT NULL DEFAULT 0,
-     created INTEGER NOT NULL, edited INTEGER NOT NULL DEFAULT 0
-    ) STRICT;
-    CREATE INDEX IF NOT EXISTS guild_board ON guild_posts(guild,parent,id);
-    CREATE TABLE IF NOT EXISTS market(
-     id INTEGER PRIMARY KEY, world INTEGER NOT NULL,
-     seller INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE, seller_name TEXT NOT NULL,
-     item INTEGER NOT NULL, name TEXT NOT NULL COLLATE NOCASE, tab INTEGER NOT NULL, state TEXT NOT NULL,
-     price INTEGER NOT NULL CHECK(price > 0), created INTEGER NOT NULL, expires INTEGER NOT NULL,
-     status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','sold','returned','done')),
-     buyer_name TEXT NOT NULL DEFAULT '', proceeds INTEGER NOT NULL DEFAULT 0, closed INTEGER NOT NULL DEFAULT 0
-    ) STRICT;
-    CREATE INDEX IF NOT EXISTS market_open ON market(world,status,tab,id);
-    CREATE INDEX IF NOT EXISTS market_seller ON market(seller,status);
-    COMMIT;
-    `);
-    // Version 3 adds bans, mutes and resolved reports to older databases.
-    const has = (table: string, column: string) =>
-      (this.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).some(
-        (c) => c.name === column,
-      );
-    for (const [table, column, type] of [
-      ['accounts', 'banned', 'INTEGER NOT NULL DEFAULT 0'],
-      ['accounts', 'ban_reason', "TEXT NOT NULL DEFAULT ''"],
-      ['accounts', 'muted', 'INTEGER NOT NULL DEFAULT 0'],
-      ['reports', 'resolved', 'INTEGER NOT NULL DEFAULT 0'],
-      // Version 4: when an account was made and last signed in, for the admin portal.
-      ['accounts', 'created', 'INTEGER NOT NULL DEFAULT 0'],
-      ['accounts', 'seen', 'INTEGER NOT NULL DEFAULT 0'],
-    ] as const)
-      if (!has(table, column)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
-    // Version 6: the game data moved from the v40 client to v55, which keeps
-    // megaphones, the Teleport Rock, store permits and the like in the cash tab.
-    if (version < 6) this.fromV40();
-    // Version 7: the game's own quests gave way to v55's, which reuse some of their IDs.
-    if (version < 7) this.dropOldQuests();
-    // Version 8: Cash Shop points became NX at v55's own prices, ten to the old point.
-    if (version < 8) this.pointsToNx();
-    this.db.exec('PRAGMA user_version=8');
-    // A save goes to the write-ahead log without waiting for the disk, which
-    // would hold up the whole game. A crash of the server loses nothing; a power
-    // cut can lose the last moments, but never leaves the database damaged.
-    this.db.exec('PRAGMA synchronous=NORMAL');
+  }
+  /** Leave the waiting for the disk to another thread. */
+  start() {
+    if (this.path === ':memory:') return;
+    const mine = (on: boolean) => this.db.exec(`PRAGMA wal_autocheckpoint=${on ? 1000 : 0}`);
+    // Built, both files end in .js.
+    const file = import.meta.url.endsWith('.ts') ? './checkpoint.ts' : './checkpoint.js';
+    const worker = new Worker(new URL(file, import.meta.url), { workerData: this.path });
+    this.checkpoints = worker;
+    worker.unref();
+    worker.once('online', () => this.checkpoints && mine(false));
+    // Without it, SQLite goes back to doing this work here now and then.
+    worker.once('error', (e) => this.failed('The checkpoint thread stopped', e));
+    worker.once('exit', () => this.checkpoints && mine(true));
   }
   /** A compiled statement, kept: the game asks the same few things over and over. */
   private prepare(sql: string) {
@@ -250,77 +210,140 @@ export class Store {
     if (!s) this.statements.set(sql, (s = this.db.prepare(sql)));
     return s;
   }
-  private pointsToNx() {
-    const put = this.db.prepare('UPDATE wallets SET state=? WHERE account=? AND world=?');
-    for (const row of this.db.prepare('SELECT account, world, state FROM wallets').all()) {
-      const state = JSON.parse(String(row.state)) as { points?: number };
-      if (!state.points) continue;
-      state.points = Math.min(2147483647, state.points * 10);
-      put.run(JSON.stringify(state), row.account as number, row.world as number);
+  /** Do all of this or, if it throws, none of it. */
+  private together<T>(work: () => T): T {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = work();
+      this.db.exec('COMMIT');
+      return result;
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      this.bags.clear();
+      throw e;
     }
   }
-  /** Forget progress on the hand-written quests that came before v55's, and their kill counts. */
-  private dropOldQuests() {
-    const old = [
-      ...range(1001, 1006),
-      ...range(1101, 1110),
-      ...range(1201, 1210),
-      ...range(1301, 1311),
-      ...range(1401, 1435),
-    ];
-    const put = this.db.prepare('UPDATE characters SET state=? WHERE id=?');
-    for (const row of this.db.prepare('SELECT id, state FROM characters').all()) {
-      const state = JSON.parse(String(row.state)) as {
-        quests?: Record<number, number>;
-        completed?: Record<number, number>;
-      };
-      let changed = false;
-      for (const id of old)
-        for (const book of [state.quests, state.completed])
-          if (book && id in book) {
-            delete book[id];
-            changed = true;
-          }
-      if (changed) put.run(JSON.stringify(state), row.id as number);
-    }
+  /** The same for something to save at once, with whatever was waiting saved before it. */
+  private now<T>(work: () => T): T {
+    this.commit();
+    return this.together(work);
   }
-  /** Move items saved under their v40 IDs to v55's, each into a free slot of its new tab. */
-  private fromV40() {
-    const move = (items: Item[] | undefined) => {
-      let changed = false;
-      for (const item of items ?? []) {
-        const id = fromV40.get(item.id);
-        if (!id) continue;
-        const tab = Math.floor(id / 1000000);
-        if (item.slot > 0 && tab !== Math.floor(item.id / 1000000)) {
-          const used = new Set(
-            items!.filter((i) => Math.floor(i.id / 1000000) === tab).map((i) => i.slot),
+  private report(key: string, error: Error) {
+    if (this.told.has(key)) return;
+    this.told.add(key);
+    this.failed('Saving failed', error);
+  }
+
+  // ---- Items ----
+  private items(place: Place, id: number): ItemRow[] {
+    return this.prepare(
+      `SELECT uid,item,slot,quantity,more FROM items WHERE ${place}=? ORDER BY id`,
+    ).all(id) as unknown as ItemRow[];
+  }
+  /**
+   * Save what these places hold, writing only what changed. Items leave their
+   * old places before any arrives in a new one, so one that is still elsewhere
+   * is a copy: it is refused and reported. False if there was one.
+   */
+  private keep(holdings: Holding[], report = true) {
+    let clean = true;
+    const plans = holdings.map(({ place, id, items }) => {
+      const old =
+        (place === 'character' && this.bags.get(id)) ||
+        new Map(this.items(place, id).map((row) => [row.uid, row]));
+      const now = new Map(items.map((item) => [item.uid, rowOf(item)]));
+      if (now.size !== items.length) {
+        clean = false;
+        this.report(`twice ${place} ${id}`, Error(`An item is twice in ${place} ${id}`));
+      }
+      return { place, id, old, now };
+    });
+    for (const { old, now } of plans)
+      for (const uid of old.keys())
+        if (!now.has(uid)) this.prepare('DELETE FROM items WHERE uid=?').run(uid);
+    for (const { place, id, old, now } of plans) {
+      for (const [uid, row] of now) {
+        const before = old.get(uid);
+        const { item, slot, quantity, more } = row;
+        if (!before) {
+          const added = this.prepare(
+            `INSERT INTO items(uid,${place},item,slot,quantity,more) VALUES(?,?,?,?,?,?) ON CONFLICT(uid) DO NOTHING`,
+          ).run(uid, id, item, slot, quantity, more).changes;
+          if (added) continue;
+          clean = false;
+          now.delete(uid);
+          if (report)
+            this.report(`copy ${uid}`, Error(`Item ${uid} in ${place} ${id} is already somewhere else`));
+        } else if (!same(before, row))
+          this.prepare('UPDATE items SET item=?,slot=?,quantity=?,more=? WHERE uid=?').run(
+            item,
+            slot,
+            quantity,
+            more,
+            uid,
           );
-          let slot = 1;
-          while (used.has(slot)) slot++;
-          item.slot = slot;
-        }
-        item.id = id;
-        changed = true;
       }
-      return changed;
-    };
-    for (const table of ['characters', 'vaults', 'wallets']) {
-      const key = table === 'characters' ? 'id' : 'rowid';
-      const rows = this.db.prepare(`SELECT ${key} AS k, state FROM ${table}`).all();
-      const put = this.db.prepare(`UPDATE ${table} SET state=? WHERE ${key}=?`);
-      for (const row of rows) {
-        const state = JSON.parse(String(row.state)) as { items?: Item[] };
-        if (move(state.items)) put.run(JSON.stringify(state), row.k as number);
+      if (place !== 'character') continue;
+      this.bags.delete(id);
+      this.bags.set(id, now);
+      if (this.bags.size > remembered) this.bags.delete(this.bags.keys().next().value!);
+    }
+    return clean;
+  }
+  /** Write a character's own row; what they hold is for keep. */
+  private write(c: Character): Holding {
+    const { id, account, world, name: _, level, job, items, ...state } = c;
+    const { changes } = this.prepare(
+      'UPDATE characters SET level=?,job=?,state=? WHERE id=? AND account=? AND world=?',
+    ).run(level, job, JSON.stringify(state), id, account, world);
+    if (!changes) throw Error('Missing character');
+    return { place: 'character', id, items };
+  }
+  private writeVault(c: Character, vault: Storage): Holding {
+    const { id } = this.prepare(
+      `INSERT INTO vaults(account,world,meso) VALUES(?,?,?)
+         ON CONFLICT(account,world) DO UPDATE SET meso=excluded.meso RETURNING id`,
+    ).get(c.account, c.world, vault.meso) as { id: number };
+    return { place: 'vault', id, items: vault.items };
+  }
+
+  // ---- Saving ----
+  /** Save this character, and their storage when given, with the next commit. */
+  later(c: Character, vault?: Storage) {
+    this.waiting.set(c.id, { c, vault: vault ?? this.waiting.get(c.id)?.vault });
+  }
+  /** Save everything that is waiting, together. */
+  commit() {
+    if (!this.waiting.size) return;
+    const put = ({ c, vault }: { c: Character; vault?: Storage }) => [
+      this.write(c),
+      ...(vault ? [this.writeVault(c, vault)] : []),
+    ];
+    const all = [...this.waiting.values()];
+    try {
+      this.together(() => this.keep(all.flatMap(put)));
+      this.waiting.clear();
+      return;
+    } catch (e) {
+      this.report('batch', e as Error);
+    }
+    // One bad character must not keep the others from being saved. Those that
+    // fail, or wait for another to let go of an item, are tried again next time.
+    for (const one of all)
+      try {
+        if (this.together(() => this.keep(put(one), false))) this.waiting.delete(one.c.id);
+      } catch (e) {
+        this.report(`character ${one.c.id}`, e as Error);
       }
-    }
-    for (const row of this.db.prepare('SELECT id, state FROM market').all()) {
-      const item = JSON.parse(String(row.state)) as Item;
-      if (move([item]))
-        this.db
-          .prepare('UPDATE market SET item=?, tab=?, state=? WHERE id=?')
-          .run(item.id, Math.floor(item.id / 1000000), JSON.stringify(item), row.id as number);
-    }
+    if (!this.waiting.size) this.told.delete('batch');
+  }
+  /** Save a character at once, and their storage when given. */
+  save(c: Character, vault?: Storage) {
+    this.now(() => this.keep([this.write(c), ...(vault ? [this.writeVault(c, vault)] : [])]));
+  }
+  /** Save both sides of a trade at once. */
+  saveTrade(a: Character, b: Character) {
+    this.now(() => this.keep([this.write(a), this.write(b)]));
   }
   /** Record an administrator's action. */
   audit(actor: string, action: string, detail: string) {
@@ -399,20 +422,15 @@ export class Store {
   }
   /** Every character on an account, in every world. */
   characters(account: number): CharacterRow[] {
-    return this.prepare('SELECT id,world,name,state FROM characters WHERE account=? ORDER BY world,id')
+    this.commit();
+    return this.prepare(
+      'SELECT id,world,name,level,job,state FROM characters WHERE account=? ORDER BY world,id',
+    )
       .all(account)
       .map((row) => {
-        const c = JSON.parse(String(row.state)) as Character;
-        return {
-          id: Number(row.id),
-          world: Number(row.world),
-          name: String(row.name),
-          level: c.level,
-          job: c.job,
-          map: c.map,
-          meso: c.meso,
-          fame: c.fame,
-        };
+        const { map, meso, fame } = JSON.parse(String(row.state)) as Character;
+        const { id, world, name, level, job } = row as unknown as CharacterRow;
+        return { id, world, name, level, job, map, meso, fame };
       });
   }
   /** How many accounts and characters there are, and how many accounts are administrators. */
@@ -441,14 +459,9 @@ export class Store {
     const add = this.prepare(
       'INSERT INTO asset_seen(path,hits,first,last) VALUES(?,?,?,?) ON CONFLICT(path) DO UPDATE SET hits=hits+excluded.hits,last=excluded.last',
     );
-    this.db.exec('BEGIN');
-    try {
+    this.together(() => {
       for (const [path, hits] of batch) add.run(path, hits, now, now);
-      this.db.exec('COMMIT');
-    } catch (e) {
-      this.db.exec('ROLLBACK');
-      throw e;
-    }
+    });
   }
   setAdmin(account: number, admin: boolean) {
     return !!this.prepare('UPDATE accounts SET admin=? WHERE id=?').run(+admin, account).changes;
@@ -494,26 +507,33 @@ export class Store {
     return !!this.prepare('UPDATE reports SET resolved=1 WHERE id=?').run(report).changes;
   }
   wallet(world: number, account: number): Wallet {
-    const row = this.prepare('SELECT state FROM wallets WHERE account=? AND world=?').get(
+    const row = this.prepare('SELECT id,points,wishlist FROM wallets WHERE account=? AND world=?').get(
       account,
       world,
-    );
-    return row ? JSON.parse(String(row.state)) : { points: 0, items: [], wishlist: [] };
+    ) as { id: number; points: number; wishlist: string } | undefined;
+    if (!row) return { points: 0, items: [], wishlist: [] };
+    return {
+      points: row.points,
+      items: this.items('wallet', row.id).map(itemOf),
+      wishlist: JSON.parse(row.wishlist) as number[],
+    };
   }
+  private writeWallet(account: number, world: number, wallet: Wallet): Holding {
+    const { id } = this.prepare(
+      `INSERT INTO wallets(account,world,points,wishlist) VALUES(?,?,?,?)
+         ON CONFLICT(account,world) DO UPDATE SET points=excluded.points,wishlist=excluded.wishlist RETURNING id`,
+    ).get(account, world, wallet.points, JSON.stringify(wallet.wishlist)) as { id: number };
+    return { place: 'wallet', id, items: wallet.items };
+  }
+  /** Save a Cash Shop purchase at once: the character, their wallet, and that of whoever gets a gift. */
   saveWallet(c: Character, wallet: Wallet, gift?: { account: number; wallet: Wallet }) {
-    this.db.exec('BEGIN IMMEDIATE');
-    try {
-      this.save(c);
-      const put = this.prepare(
-        'INSERT INTO wallets VALUES(?,?,?) ON CONFLICT(account,world) DO UPDATE SET state=excluded.state',
-      );
-      put.run(c.account, c.world, JSON.stringify(wallet));
-      if (gift) put.run(gift.account, c.world, JSON.stringify(gift.wallet));
-      this.db.exec('COMMIT');
-    } catch (e) {
-      this.db.exec('ROLLBACK');
-      throw e;
-    }
+    this.now(() =>
+      this.keep([
+        this.write(c),
+        this.writeWallet(c.account, c.world, wallet),
+        ...(gift ? [this.writeWallet(gift.account, c.world, gift.wallet)] : []),
+      ]),
+    );
   }
   identity(world: number, name: string) {
     return this.prepare('SELECT id,name,account FROM characters WHERE world=? AND name=?').get(
@@ -525,7 +545,7 @@ export class Store {
     return this.prepare(
       `SELECT c.name,c.id,b.accepted,b.sender FROM buddies b JOIN characters c
       ON c.id=CASE WHEN b.sender=? THEN b.recipient ELSE b.sender END
-      WHERE b.sender=? OR b.recipient=?`,
+      WHERE b.sender=? OR b.recipient=? ORDER BY b.rowid`,
     ).all(id, id, id) as { name: string; id: number; accepted: number; sender: number }[];
   }
   buddy(id: number, other: number, action: number) {
@@ -559,17 +579,12 @@ export class Store {
     )
       return 4;
     const next = Math.min(30000, Math.max(-30000, c.fame + delta));
-    this.db.exec('BEGIN IMMEDIATE');
-    try {
+    this.now(() => {
       this.prepare('INSERT OR REPLACE INTO fame VALUES (?,?,?)').run(giver, c.id, now);
-      this.save({ ...c, fame: next });
-      this.db.exec('COMMIT');
-      c.fame = next;
-      return 0;
-    } catch (e) {
-      this.db.exec('ROLLBACK');
-      throw e;
-    }
+      this.keep([this.write({ ...c, fame: next })]);
+    });
+    c.fame = next;
+    return 0;
   }
   async login(name: string, password: string, register: boolean): Promise<Account | 3 | 4 | 5 | 7> {
     if (!/^[a-z0-9_]{3,16}$/i.test(name) || !password) return 5;
@@ -593,7 +608,7 @@ export class Store {
         'INSERT INTO accounts(name,salt,digest,created,seen) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING',
       ).run(name, salt, digest, now, now);
       if (!result.changes) return 7;
-      return { id: Number(result.lastInsertRowid), name, gender: 0, admin: 0, muted: 0 };
+      return { id: Number(result.lastInsertRowid), name, gender: 0, admin: 0, muted: 0, fresh: true };
     } finally {
       this.pending--;
     }
@@ -602,15 +617,17 @@ export class Store {
     return !!this.prepare('SELECT 1 FROM characters WHERE name=? AND world=?').get(name, world);
   }
   list(account: number, world: number): Character[] {
-    return this.prepare('SELECT id,state FROM characters WHERE account=? AND world=? ORDER BY id')
+    this.commit();
+    return this.prepare(
+      'SELECT id,name,level,job,state FROM characters WHERE account=? AND world=? ORDER BY id',
+    )
       .all(account, world)
       .map((row) => {
-        const c: Character = {
-          quests: {},
-          completed: {},
-          rocks: [],
-          ...JSON.parse(String(row.state)),
-          id: Number(row.id),
+        const { id, name, level, job, state } = row as unknown as Character & { state: string };
+        const c = {
+          ...(JSON.parse(state) as Omit<Character, 'id'>),
+          ...{ id, account, world, name, level, job },
+          items: this.items('character', id).map(itemOf),
         };
         // A snapshot may have been taken while a temporary maximum was in effect.
         c.hp = Math.min(c.hp, c.maxHp);
@@ -618,17 +635,30 @@ export class Store {
         return c;
       });
   }
+  /** Add a new character and set its id; false when the name is taken or the roster is full. */
   create(c: Character) {
-    const result = this.prepare(
-      `INSERT INTO characters(account,world,name,state)
-    SELECT ?,?,?,? WHERE (SELECT count(*) FROM characters WHERE account=? AND world=?)<3
-    ON CONFLICT DO NOTHING`,
-    ).run(c.account, c.world, c.name, JSON.stringify(c), c.account, c.world);
-    if (!result.changes) return false;
-    c.id = Number(result.lastInsertRowid);
-    return true;
+    return this.together(() => {
+      const made = this.prepare(
+        `INSERT INTO characters(account,world,name,level,job,state)
+           SELECT ?,?,?,?,?,'{}' WHERE (SELECT count(*) FROM characters WHERE account=? AND world=?)<3
+           ON CONFLICT DO NOTHING`,
+      ).run(c.account, c.world, c.name, c.level, c.job, c.account, c.world);
+      if (!made.changes) return false;
+      c.id = Number(made.lastInsertRowid);
+      this.keep([this.write(c)]);
+      return true;
+    });
+  }
+  /** Delete a character for good, with everything they carry and have for sale. */
+  /** Whether this character still has something at the Trading Post. */
+  trading(id: number) {
+    return !!this.prepare(
+      "SELECT 1 FROM market WHERE seller=? AND status IN ('open','sold','returned') LIMIT 1",
+    ).get(id);
   }
   delete(account: number, world: number, id: number) {
+    this.commit();
+    this.bags.delete(id);
     return !!this.prepare('DELETE FROM characters WHERE account=? AND world=? AND id=?').run(
       account,
       world,
@@ -638,12 +668,12 @@ export class Store {
   // ---- Guilds ----
   /** Every guild of a world with its members' names, levels and jobs. */
   guilds(world: number): GuildRow[] {
+    this.commit();
     const guilds = this.prepare(
       'SELECT id,name,leader,notice,capacity,points,emblem,titles,created FROM guilds WHERE world=?',
     ).all(world) as unknown as Omit<GuildRow, 'members'>[];
     const members = this.prepare(
-      `SELECT m.guild,m.character AS id,m.rank,m.joined,c.name,
-          json_extract(c.state,'$.level') AS level,json_extract(c.state,'$.job') AS job
+      `SELECT m.guild,m.character AS id,m.rank,m.joined,c.name,c.level,c.job
          FROM guild_members m JOIN characters c ON c.id=m.character JOIN guilds g ON g.id=m.guild
          WHERE g.world=? ORDER BY m.rank,m.joined`,
     ).all(world) as unknown as (GuildMemberRow & { guild: number })[];
@@ -655,31 +685,20 @@ export class Store {
   /** Found a guild with its master; 0 when the name is taken or the master is in one. */
   createGuild(world: number, name: string, leader: number, titles: string[]) {
     const now = Date.now();
-    this.db.exec('BEGIN IMMEDIATE');
-    try {
-      if (this.prepare('SELECT 1 FROM guild_members WHERE character=?').get(leader)) {
-        this.db.exec('ROLLBACK');
-        return 0;
-      }
+    return this.together(() => {
+      if (this.prepare('SELECT 1 FROM guild_members WHERE character=?').get(leader)) return 0;
       const made = this.prepare(
         'INSERT INTO guilds(world,name,leader,titles,created) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING',
       ).run(world, name, leader, JSON.stringify(titles), now);
-      if (!made.changes) {
-        this.db.exec('ROLLBACK');
-        return 0;
-      }
+      if (!made.changes) return 0;
       const id = Number(made.lastInsertRowid);
       this.prepare('INSERT INTO guild_members(character,guild,rank,joined) VALUES(?,?,1,?)').run(
         leader,
         id,
         now,
       );
-      this.db.exec('COMMIT');
       return id;
-    } catch (e) {
-      this.db.exec('ROLLBACK');
-      throw e;
-    }
+    });
   }
   saveGuild(
     g: Pick<GuildRow, 'id' | 'leader' | 'notice' | 'capacity' | 'points' | 'emblem' | 'titles'>,
@@ -766,12 +785,16 @@ export class Store {
   guildNotice(guild: number, id: number) {
     this.prepare('UPDATE guild_posts SET notice=(id=?) WHERE guild=? AND parent IS NULL').run(id, guild);
   }
+  /** The storage a player's characters share. */
   vault(c: Character): Storage {
-    const row = this.prepare('SELECT state FROM vaults WHERE account=? AND world=?').get(
+    this.commit();
+    const row = this.prepare('SELECT id,meso FROM vaults WHERE account=? AND world=?').get(
       c.account,
       c.world,
-    );
-    return row ? JSON.parse(String(row.state)) : { meso: 0, items: [] };
+    ) as { id: number; meso: number } | undefined;
+    return row
+      ? { meso: row.meso, items: this.items('vault', row.id).map(itemOf) }
+      : { meso: 0, items: [] };
   }
   // ---- The Trading Post: world-wide listings that outlast their seller's session. ----
   private marketRow = (r: Record<string, unknown>): Listing => ({
@@ -789,29 +812,26 @@ export class Store {
   });
   /** Put an item up for sale: the seller's character, already without it, is saved with the listing. */
   listForSale(c: Character, item: Item, name: string, price: number, now: number, days: number) {
-    this.db.exec('BEGIN IMMEDIATE');
-    try {
-      this.save(c);
-      const id = this.prepare(
-        'INSERT INTO market(world,seller,seller_name,item,name,tab,state,price,created,expires) VALUES(?,?,?,?,?,?,?,?,?,?)',
-      ).run(
-        c.world,
-        c.id,
-        c.name,
-        item.id,
-        name,
-        Math.floor(item.id / 1000000),
-        JSON.stringify(item),
-        price,
-        now,
-        now + days * 86400000,
-      ).lastInsertRowid;
-      this.db.exec('COMMIT');
-      return Number(id);
-    } catch (e) {
-      this.db.exec('ROLLBACK');
-      throw e;
-    }
+    return this.now(() => {
+      const id = Number(
+        this.prepare(
+          'INSERT INTO market(world,seller,seller_name,item,name,tab,state,price,created,expires) VALUES(?,?,?,?,?,?,?,?,?,?)',
+        ).run(
+          c.world,
+          c.id,
+          c.name,
+          item.id,
+          name,
+          Math.floor(item.id / 1000000),
+          JSON.stringify(item),
+          price,
+          now,
+          now + days * 86400000,
+        ).lastInsertRowid,
+      );
+      this.keep([this.write(c), { place: 'listing', id, items: [item] }]);
+      return id;
+    });
   }
   /** Open listings in a world, newest first, by inventory tab and name. */
   marketSearch(world: number, now: number, tab: number, query: string, page: number, size: number) {
@@ -846,72 +866,25 @@ export class Store {
    * buyer's character, which already holds the item and has paid.
    */
   buyListing(id: number, buyer: Character, proceeds: number, now: number) {
-    this.db.exec('BEGIN IMMEDIATE');
-    try {
+    return this.now(() => {
       const done = this.prepare(
         "UPDATE market SET status='sold', buyer_name=?, proceeds=?, closed=? WHERE id=? AND status='open' AND expires>?",
       ).run(buyer.name, proceeds, now, id, now).changes;
-      if (!done) {
-        this.db.exec('ROLLBACK');
-        return false;
-      }
-      this.save(buyer);
-      this.db.exec('COMMIT');
-      return true;
-    } catch (e) {
-      this.db.exec('ROLLBACK');
-      throw e;
-    }
+      if (done) this.keep([this.write(buyer), { place: 'listing', id, items: [] }]);
+      return !!done;
+    });
   }
   /** Close a listing the seller takes back or collects, with the seller's updated character. */
   settleListing(id: number, seller: Character, from: Listing['status'][], now: number) {
-    this.db.exec('BEGIN IMMEDIATE');
-    try {
+    return this.now(() => {
       const done = this.prepare(
         `UPDATE market SET status='done', closed=? WHERE id=? AND seller=? AND status IN (${from.map(() => '?').join(',')})`,
       ).run(now, id, seller.id, ...from).changes;
-      if (!done) {
-        this.db.exec('ROLLBACK');
-        return false;
-      }
-      this.save(seller);
-      this.db.exec('COMMIT');
-      return true;
-    } catch (e) {
-      this.db.exec('ROLLBACK');
-      throw e;
-    }
+      if (done) this.keep([this.write(seller), { place: 'listing', id, items: [] }]);
+      return !!done;
+    });
   }
-  saveTrade(a: Character, b: Character) {
-    this.db.exec('BEGIN IMMEDIATE');
-    try {
-      this.save(a);
-      this.save(b);
-      this.db.exec('COMMIT');
-    } catch (e) {
-      this.db.exec('ROLLBACK');
-      throw e;
-    }
-  }
-  save(c: Character, storage?: Storage) {
-    if (storage) this.db.exec('BEGIN IMMEDIATE');
-    try {
-      const updated = this.prepare(
-        'UPDATE characters SET state=? WHERE account=? AND world=? AND id=?',
-      ).run(JSON.stringify(c), c.account, c.world, c.id);
-      if (!updated.changes) throw Error('Missing character');
-      if (storage) {
-        this.prepare(
-          'INSERT INTO vaults VALUES(?,?,?) ON CONFLICT(account,world) DO UPDATE SET state=excluded.state',
-        ).run(c.account, c.world, JSON.stringify(storage));
-        this.db.exec('COMMIT');
-      }
-    } catch (e) {
-      if (storage) this.db.exec('ROLLBACK');
-      throw e;
-    }
-  }
-  report(author: number, target: number, type: number, description: string) {
+  addReport(author: number, target: number, type: number, description: string) {
     this.prepare('INSERT INTO reports(author,target,type,description) VALUES(?,?,?,?)').run(
       author,
       target,
@@ -924,10 +897,10 @@ export class Store {
       .changes;
   }
   close() {
+    const { checkpoints } = this;
+    this.checkpoints = undefined;
+    void checkpoints?.terminate();
+    this.commit();
     this.db.close();
   }
-}
-
-function range(from: number, to: number) {
-  return Array.from({ length: to - from + 1 }, (_, i) => from + i);
 }

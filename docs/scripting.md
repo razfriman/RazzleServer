@@ -44,7 +44,7 @@ For shared behavior, register a script name such as `scripts.set('levelUP2', sup
 | `ctx.warp(map)` | Moves the character and closes the interaction. End the script after a successful warp. |
 | `ctx.advance(job)` | Applies the level and job path checks and grants the starter kit if it fits. |
 
-The context also includes the name, level, job, map, NPC ID, script key, command prefix and kill count at conversation start. Use plain Latin-1 text and v40 client markup.
+The context also includes the name, level, job, map, NPC ID, script key, command prefix and kill count at conversation start. Text can be in any language, with the client's `#` markup.
 
 A cancellation, invalid selection, unexpected prompt type, map change or disconnect ends the conversation. Earlier replies may already have committed changes. Perform a grant and its one-time flag update together before the next yield. Check the outcome of every inventory or balance operation. For a multi-item exchange, plan the full change on a copy before committing, as [job advancement](../src/game/jobs.ts) does.
 

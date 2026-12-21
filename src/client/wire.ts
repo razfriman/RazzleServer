@@ -1,11 +1,20 @@
-// Turns the compact frames the server sends back into full frames. Only what
-// changed arrives, and names, looks, monster templates and drop contents only
+// Turns the messages the server sends back into whole ones. Of a frame, only
+// what changed arrives, and names, looks, monster templates and drop contents only
 // once, when something first comes into view. Everything else is remembered
 // for as long as it stays there.
-import type { Companion, Frame, FrameWire } from '../browser/messages.ts';
+import type {
+  Changes,
+  Companion,
+  Event,
+  Frame,
+  FrameWire,
+  Report,
+  ReportType,
+} from '../browser/messages.ts';
+import { ByteReader } from './bytes.ts';
 
 /** Action codes in a wire frame: the index into these lists. The server encodes with them too. */
-export const playerActs = ['stand', 'jump', 'ladder', 'rope', 'prone', 'dead'] as const;
+export const playerActs = ['stand', 'jump', 'ladder', 'rope', 'prone', 'dead', 'sit'] as const;
 export const mobActs = [
   'stand',
   'move',
@@ -45,6 +54,7 @@ function player([id, x, y, act, left, orbs]: PlayerRow, info: PlayerInfo): Frame
     left: left === 1,
     ...(orbs && { orbs }),
     ...(info[4] && { ailments: info[4] }),
+    ...(info[5] && { chair: info[5] }),
   };
 }
 function mob([id, x, y, hp, act, left]: MobRow, info: MobInfo): Frame['mobs'][number] {
@@ -112,6 +122,20 @@ class Known<Row extends [number, ...unknown[]], Info, Shown> {
     this.infos.clear();
     this.shown.clear();
   }
+  /** Rows as sent: how far each number moved since the row this browser has. */
+  read(from: ByteReader, width: number): Row[] {
+    const out: Row[] = [];
+    let id = 0;
+    for (let changed = from.count(); changed; changed = from.count()) {
+      id += from.number();
+      const row = [id],
+        old = this.rows.get(id) as number[] | undefined;
+      for (let i = 0; i < width; i++)
+        row.push(((old?.[i + 1] as number) ?? 0) + ((changed - 1) & (1 << i) ? from.number() : 0));
+      out.push(row as unknown as Row);
+    }
+    return out;
+  }
   apply(rows: Row[] = [], infos: Record<number, Info> = {}, gone: number[] = []) {
     for (const id of gone) {
       this.rows.delete(id);
@@ -135,6 +159,7 @@ class Known<Row extends [number, ...unknown[]], Info, Shown> {
     return [...this.shown.values()];
   }
 }
+const text = new TextDecoder();
 export class Expander {
   private readonly players = new Known(player);
   private readonly mobs = new Known(mob);
@@ -147,6 +172,17 @@ export class Expander {
     this.drops.clear();
     this.companions.clear();
   }
+  /** A frame as sent, in numbers. Read each once, in order: the next builds on it. */
+  read(bytes: Uint8Array): FrameWire {
+    const from = new ByteReader(bytes);
+    const t = from.count();
+    const p = this.players.read(from, 5),
+      m = this.mobs.read(from, 5),
+      c = this.companions.read(from, 4);
+    const rest = from.rest();
+    const more = rest.length ? (JSON.parse(text.decode(rest)) as Partial<FrameWire>) : {};
+    return { ...more, type: 'frame', t, p, m, c };
+  }
   expand(w: FrameWire): Frame {
     for (const id of w.dx ?? []) this.drops.delete(id);
     for (const key in w.di) this.drops.set(Number(key), drop(Number(key), w.di[Number(key)]!));
@@ -158,5 +194,29 @@ export class Expander {
       drops: [...this.drops.values()],
       companions: this.companions.apply(w.c, w.ci, w.cx),
     };
+  }
+}
+
+const idOf = (thing: { uid?: number; id?: number }) => thing.uid ?? thing.id;
+/** Keeps the big reports, and turns the changes that follow into whole ones again. */
+export class Ledger {
+  private readonly last = new Map<ReportType, Report>();
+  /** An event as the page wants it: reports whole, everything else as it came. */
+  read(msg: Event): Exclude<Event, Changes> {
+    if (msg.type === 'stats' || msg.type === 'quests' || msg.type === 'community')
+      this.last.set(msg.type, msg);
+    if (msg.type !== 'changes') return msg;
+    // A new object each time: the page compares a report with the one before.
+    const now = { ...this.last.get(msg.of), ...msg.set } as Record<string, unknown>;
+    for (const key of msg.gone ?? []) delete now[key];
+    for (const [key, { set, gone }] of Object.entries(msg.lists ?? {})) {
+      const things = new Map((now[key] as typeof set).map((t) => [idOf(t), t]));
+      for (const id of gone) things.delete(id);
+      for (const t of set) things.set(idOf(t), t);
+      now[key] = [...things.values()];
+    }
+    const report = now as unknown as Report;
+    this.last.set(msg.of, report);
+    return report;
   }
 }

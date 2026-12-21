@@ -1,46 +1,39 @@
-import { randomBytes, randomUUID } from 'node:crypto';
-import { bagSize, tab, type Character, type Item } from './character.ts';
+import { faceOf } from '../client/faces.ts';
+import { bagSize, newUid, tab, type Character, type Item } from './character.ts';
 import { permits, specials, type Data, type ItemInfo } from './data.ts';
-import { Writer } from '../protocol/packet.ts';
-import { Out } from '../protocol/opcodes.ts';
-import { itemData } from '../protocol/character.ts';
 
-function operation(mode: number, item: Item) {
-  return new Writer(Out.InventoryOperation).bool(true).u8(1).u8(mode).u8(tab(item.id)).i16(item.slot);
-}
-export function quantityChange(item: Item) {
-  return operation(1, item).i16(item.quantity);
-}
 export function find(c: Character, type: number, slot: number) {
   return c.items.find((i) => tab(i.id) === type && i.slot === slot);
+}
+/** An item in the bag (never one being worn) by its identity. */
+export function held(c: Character, uid: number | undefined) {
+  return c.items.find((i) => i.uid === uid && i.slot > 0);
 }
 
 export function canTrade(info: ItemInfo | undefined): info is ItemInfo {
   return !!info && !info.IsCash && tab(info.MapleId) >= 1 && tab(info.MapleId) <= 4;
 }
 
-// Plan every stack before modifying the inventory. Full bags have no partial effects.
-export function grant(
-  c: Character,
-  data: Data,
-  id: number,
-  quantity: number,
-  source?: Item,
-): Writer[] | undefined {
+/**
+ * Put items in a bag, filling stacks first. Every stack is planned before any
+ * changes, so a bag without room for all of it is left alone, and the answer is false.
+ */
+export function grant(c: Character, data: Data, id: number, quantity: number, source?: Item) {
   const ref = data.items.get(id);
   if (
     !ref ||
     (!canTrade(ref) &&
       !specials.has(id) &&
       !permits.includes(id) &&
-      !source?.serial &&
+      faceOf(id) === undefined &&
+      !source?.cash &&
       !(id >= 5000000 && id <= 5000002)) ||
     !Number.isInteger(quantity) ||
     quantity <= 0
   )
-    return;
+    return false;
   const limit = tab(id) === 1 || ref.IsCash ? 1 : (ref.MaxPerStack ?? 1);
-  if (limit < 1 || limit > 32767) return;
+  if (limit < 1 || limit > 32767) return false;
   const changes: { item: Item; amount: number }[] = [];
   for (const item of c.items) {
     if (item.id !== id || item.slot <= 0 || item.quantity >= limit || ref.IsRechargeable || ref.IsCash)
@@ -53,18 +46,16 @@ export function grant(
   for (let slot = 1, fresh = 0; quantity && slot <= bagSize; slot++) {
     if (find(c, tab(id), slot)) continue;
     const amount = Math.min(limit, quantity);
-    // A locker entry of several cash items, one to a slot, gives each its own serial.
-    const equipment =
-      (source && fresh++ ? { ...source, serial: undefined } : source) ??
-      (tab(id) === 1 ? { uid: randomUUID(), slots: ref.UpgradesAvailable ?? 0 } : undefined);
-    changes.push({ item: { ...equipment, id, slot, quantity: 0 }, amount });
+    // What moves here keeps its identity; when it fills several slots, the rest are new items.
+    const uid = source && !fresh++ ? source.uid : newUid();
+    const made = source ?? (tab(id) === 1 ? { slots: ref.UpgradesAvailable ?? 0 } : undefined);
+    changes.push({ item: { ...made, uid, id, slot, quantity: 0 }, amount });
     quantity -= amount;
   }
-  if (quantity) return;
-  return changes.map(({ item, amount }) => {
-    const existing = c.items.includes(item);
+  if (quantity) return false;
+  for (const { item, amount } of changes) {
     item.quantity += amount;
-    if (existing) return quantityChange(item);
+    if (c.items.includes(item)) continue;
     if (tab(id) === 5)
       item.pet ??= {
         level: 1,
@@ -72,25 +63,21 @@ export function grant(
         closeness: 0,
         fullness: 100,
       };
-    if (ref.IsCash && !item.serial) item.serial = (randomBytes(8).readBigUInt64LE() >> 1n).toString();
+    if (ref.IsCash) item.cash = true;
     c.items.push(item);
-    return itemData(operation(0, item), item, data);
-  });
+  }
+  return true;
 }
 /** Turn an item into another of the same kind in place, as a pet that evolves; it keeps its slot and record. */
-export function transform(data: Data, item: Item, id: number) {
+export function transform(item: Item, id: number) {
   if (tab(id) !== tab(item.id)) throw Error('An item can only become one of its own tab');
-  const gone = operation(3, item);
   item.id = id;
-  return [gone, itemData(operation(0, item), item, data)];
 }
 export function remove(c: Character, item: Item, quantity: number) {
   if (quantity <= 0 || quantity > item.quantity || !c.items.includes(item))
     throw Error('Invalid inventory removal');
   item.quantity -= quantity;
-  if (item.quantity) return quantityChange(item);
-  c.items.splice(c.items.indexOf(item), 1);
-  return operation(3, item);
+  if (!item.quantity) c.items.splice(c.items.indexOf(item), 1);
 }
 /**
  * The body slots a piece of equipment can go in: one for most, four for rings,
@@ -142,13 +129,14 @@ function wearable(c: Character, ref: ItemInfo, slot: number) {
     c.luk >= (ref.RequiredLuck ?? 0)
   );
 }
+/** Move an item to a slot, swapping with or stacking onto what is there. False when it can't go there. */
 export function move(c: Character, data: Data, item: Item, to: number) {
   const from = item.slot;
-  if (to === 0 || to === from || to > bagSize || !from || (from < 0 && to < 0)) return;
+  if (to === 0 || to === from || to > bagSize || !from || (from < 0 && to < 0)) return false;
   const ref = data.items.get(item.id)!;
   const other = find(c, tab(item.id), to);
-  if (to < 0 && !wearable(c, ref, to)) return;
-  if (from < 0 && other && !wearable(c, data.items.get(other.id)!, from)) return;
+  if (to < 0 && !wearable(c, ref, to)) return false;
+  if (from < 0 && other && !wearable(c, data.items.get(other.id)!, from)) return false;
   if (
     other &&
     item.id === other.id &&
@@ -159,13 +147,12 @@ export function move(c: Character, data: Data, item: Item, to: number) {
     tab(item.id) !== 1
   ) {
     const n = Math.min(item.quantity, (ref.MaxPerStack ?? 1) - other.quantity);
-    if (n <= 0) return;
+    if (n <= 0) return false;
     other.quantity += n;
-    return [remove(c, item, n), quantityChange(other)];
+    remove(c, item, n);
+    return true;
   }
-  const w = operation(2, item).i16(to);
-  if (from < 0 || to < 0) w.u8(1);
   item.slot = to;
   if (other) other.slot = from;
-  return [w];
+  return true;
 }

@@ -1,5 +1,3 @@
-import { Writer, type Reader } from '../protocol/packet.ts';
-import { Out } from '../protocol/opcodes.ts';
 import type { Player } from './player.ts';
 import { Guilds } from './guilds.ts';
 
@@ -13,9 +11,15 @@ interface Invitation {
   from: number;
   until: number;
 }
-const partyPacket = (code: number) => new Writer(Out.PartyOperation).u8(code);
-const message = (code: number) => new Writer(Out.Messenger).u8(code);
-const hp = (p: Player) => new Writer(Out.PartyHp).i32(p.c.id).i32(p.c.hp).i32(p.buffs.maxHp);
+/** How long an invitation stands. */
+const patience = 30000;
+/** Why the save refused a change of fame, by its code. */
+const fameRefusals: Record<number, string> = {
+  3: "You have already changed someone's fame today.",
+  4: "You have already changed that player's fame this month.",
+};
+const partySize = 6,
+  messengerSize = 3;
 
 // One directory per world. Groups contain IDs so a channel transfer never
 // retains the previous socket or sends updates through a stale Player.
@@ -73,17 +77,14 @@ export class Social {
   nearby(p: Player) {
     return this.members(p).filter((q) => q.field === p.field && q.c.hp > 0);
   }
-  join(p: Player) {
+  join(p: Player, moved = false) {
     this.online.set(p.c.id, p);
     const guild = this.guilds.of(p);
     if (guild) {
       this.guilds.refresh(p);
       for (const q of this.guilds.present(guild))
-        if (q !== p) q.notice(`Guild member ${p.c.name} is online.`);
+        if (q !== p && !moved) q.notice(`Guild member ${p.c.name} is online.`);
     }
-    this.refresh(p);
-    this.contacts(p, true);
-    this.presence(p);
   }
   leave(p: Player, transfer: boolean) {
     const id = p.c.id;
@@ -92,222 +93,129 @@ export class Social {
     this.invites.delete(id);
     this.invitations.delete(id);
     if (!transfer) this.remove(id);
-    else this.refresh(p);
-    this.presence(p);
   }
-  private roster(w: Writer, g: Party) {
-    const ids = [...g.members];
-    for (let i = 0; i < 6; i++) w.i32(ids[i] ?? 0);
-    const members = Array.from({ length: 6 }, (_, i) => this.online.get(ids[i] ?? 0));
-    for (const m of members) w.string(m?.c.name ?? '', 13);
-    for (const m of members) w.i32(m?.c.map ?? -2);
-    w.i32(g.leader);
-    for (const m of members) w.i32(m?.channel.index ?? -2);
-    for (const m of members) w.i32(m?.c.map ?? 999999999).zeros(12);
-    return w;
-  }
-  health(p: Player) {
-    if (this.party(p))
-      for (const other of this.members(p)) if (other !== p && other.field === p.field) other.send(hp(p));
-  }
-  refresh(p: Player) {
-    const g = this.party(p);
-    if (!g) return;
-    for (const other of this.members(p)) {
-      other.send(this.roster(partyPacket(6).i32(g.id), g));
-      if (p !== other && p.field === other.field && this.online.has(p.c.id)) {
-        other.send(hp(p));
-        p.send(hp(other));
-      }
-    }
-  }
-  private remove(id: number, kick = false) {
+  private remove(id: number) {
     const g = this.groups.get(id);
     if (!g) return;
     const disband = id === g.leader;
-    const w = partyPacket(11).i32(g.id).i32(id).bool(!disband);
     const recipients = [...g.members];
-    if (!disband) {
-      g.members.delete(id);
-      w.bool(kick).string(this.online.get(id)?.c.name ?? '');
-      this.roster(w, g);
-    }
+    if (!disband) g.members.delete(id);
     for (const member of recipients) {
       if (disband || member === id) this.groups.delete(member);
       const q = this.online.get(member);
-      q?.send(w);
       if (q?.instance && (disband || member === id)) {
         if (disband) q.instance.cancel();
         else q.leaveInstance();
       }
     }
   }
-  operate(p: Player, r: Reader) {
-    const op = r.u8(),
-      id = p.c.id,
+  startParty(p: Player) {
+    const { id } = p.c;
+    if (!this.party(p)) this.groups.set(id, { id: this.next++, leader: id, members: new Set([id]) });
+  }
+  leaveParty(p: Player) {
+    this.remove(p.c.id);
+  }
+  inviteToParty(p: Player, target: Player) {
+    const { id } = p.c,
       g = this.party(p);
-    if (op === 1) {
-      if (g) return p.send(partyPacket(8));
-      const group = { id: this.next++, leader: id, members: new Set([id]) };
-      this.groups.set(id, group);
-      p.send(partyPacket(7).i32(group.id).i32(999999999).i32(999999999).i32(0));
-    } else if (op === 2) this.remove(id);
-    else if (op === 3) {
-      const invite = this.invitations.get(id),
-        requested = r.i32();
-      if (g || !invite || invite.id !== requested || invite.until <= p.channel.now())
-        return p.send(partyPacket(16));
-      const target = this.groups.get(invite.from);
-      if (
-        !target ||
-        target.id !== requested ||
-        target.members.size >= 6 ||
-        this.online.get(target.leader)?.instance
-      )
-        return p.send(partyPacket(16));
-      this.invitations.delete(id);
-      target.members.add(id);
-      this.groups.set(id, target);
-      const packet = this.roster(partyPacket(14).i32(target.id).string(p.c.name), target);
-      for (const member of this.members(p)) member.send(packet);
-      this.refresh(p);
-    } else if (g?.leader === id && op === 4 && !p.instance) {
-      const target = this.online.get(r.i32());
-      if (!target || this.party(target) || g.members.size >= 6) return p.send(partyPacket(16));
-      this.invitations.set(target.c.id, { id: g.id, from: id, until: p.channel.now() + 30000 });
-      target.send(partyPacket(4).i32(g.id).string(p.c.name));
-    } else if (g?.leader === id && op === 5) {
-      const who = r.i32();
-      if (who !== id && g.members.has(who)) this.remove(who, true);
-    }
+    if (g?.leader !== id || p.instance || this.party(target) || g.members.size >= partySize) return;
+    this.invitations.set(target.c.id, { id: g.id, from: id, until: p.channel.now() + patience });
   }
-  decline(p: Player, r: Reader) {
-    const code = r.u8(),
-      invite = this.invitations.get(p.c.id);
-    if (!invite || code < 19 || code > 21) return;
+  acceptParty(p: Player, party: number) {
+    const { id } = p.c,
+      invite = this.invitations.get(id);
+    if (this.party(p) || invite?.id !== party || invite.until <= p.channel.now()) return;
+    const target = this.groups.get(invite.from);
+    if (
+      target?.id !== party ||
+      target.members.size >= partySize ||
+      this.online.get(target.leader)?.instance
+    )
+      return;
+    this.invitations.delete(id);
+    target.members.add(id);
+    this.groups.set(id, target);
+  }
+  declineParty(p: Player) {
     this.invitations.delete(p.c.id);
-    this.online.get(invite.from)?.send(partyPacket(code).string(p.c.name));
   }
-  private presence(p: Player) {
-    for (const c of p.store.contacts(p.c.id))
-      if (c.accepted)
-        this.online.get(c.id)?.send(
-          new Writer(Out.BuddyOperation)
-            .u8(20)
-            .i32(p.c.id)
-            .u8(0)
-            .i32(this.online.has(p.c.id) ? p.channel.index : -1),
-        );
+  kickFromParty(p: Player, who: number) {
+    const g = this.party(p);
+    if (g?.leader === p.c.id && who !== p.c.id && g.members.has(who)) this.remove(who);
   }
-  private contacts(p: Player, initial = false) {
-    const contacts = p.store.contacts(p.c.id);
-    if (initial && !contacts.length) return;
-    const known = contacts.filter((c) => c.accepted || c.sender === p.c.id);
-    const w = new Writer(Out.BuddyOperation).u8(7).u8(known.length);
-    for (const c of known)
-      w.i32(c.id)
-        .string(c.name, 13)
-        .bool(!c.accepted)
-        .i32(c.accepted ? (this.online.get(c.id)?.channel.index ?? -1) : -1);
-    p.send(w.zeros(known.length * 4));
-    for (const c of contacts)
-      if (!c.accepted && c.sender !== p.c.id)
-        p.send(
-          new Writer(Out.BuddyOperation)
-            .u8(9)
-            .i32(c.id)
-            .string(c.name)
-            .i32(c.id)
-            .string(c.name, 13)
-            .u8(1)
-            .i32(0)
-            .u8(1),
-        );
+  /** Ask someone to be buddies, by name; accept who asked; or drop someone. */
+  buddy(p: Player, change: { add: string } | { accept: number } | { remove: number }) {
+    const { store, c } = p;
+    const [id, action] =
+      'add' in change
+        ? [store.identity(c.world, change.add)?.id, 1]
+        : 'accept' in change
+          ? [change.accept, 2]
+          : [change.remove, 3];
+    if (!id || !store.buddy(c.id, id, action)) p.notice('Cannot update buddy list.');
   }
-  buddy(p: Player, r: Reader) {
-    const action = r.u8(),
-      id = action === 1 ? p.store.identity(p.c.world, r.string(12))?.id : r.i32();
-    if (!id || !p.store.buddy(p.c.id, id, action)) return p.notice('Cannot update buddy list.');
-    this.contacts(p);
-    const other = this.online.get(id);
-    if (other) this.contacts(other);
-  }
-  chat(p: Player, r: Reader) {
-    const mode = r.u8(),
-      count = r.u8();
-    if (mode > 1 || count > 30 || !p.ready('multi', 300)) return;
-    const ids = new Set(Array.from({ length: count }, () => r.i32()));
-    const w = new Writer(Out.GroupMessage).u8(mode).string(p.c.name).string(r.string(200));
-    const recipients =
-      mode === 1
-        ? this.members(p)
-        : p.store
-            .contacts(p.c.id)
-            .flatMap((c) => (c.accepted && ids.has(c.id) ? (this.online.get(c.id) ?? []) : []));
-    for (const q of recipients) if (q !== p) q.send(w);
-  }
-  fame(p: Player, r: Reader) {
-    const target = p.field.players.get(r.i32()),
-      up = !!r.u8();
-    const error =
-      !target || p === target
-        ? 1
-        : p.c.level < 15
-          ? 2
-          : p.store.fame(p.c.id, target.c, up ? 1 : -1, p.channel.now());
-    if (!target || error) return p.send(new Writer(Out.Fame).i32(error));
+  /** Raise or lower another player's fame. Returns why not, or nothing. */
+  fame(p: Player, target: Player | undefined, up: boolean) {
+    if (!target || target.field !== p.field) return 'Stand on the same map to do that.';
+    if (p === target) return 'You cannot change your own fame.';
+    if (p.c.level < 15) return 'You must be level 15 to change fame.';
+    const refused = p.store.fame(p.c.id, target.c, up ? 1 : -1, p.channel.now());
+    if (refused) return fameRefusals[refused] ?? 'You cannot do that now.';
     target.stats('fame');
-    target.send(new Writer(Out.Fame).u8(5).string(p.c.name).bool(up));
-    p.send(new Writer(Out.Fame).u8(0).string(target.c.name).bool(up).i32(target.c.fame));
+    target.notice(`${p.c.name} ${up ? 'raised' : 'lowered'} your fame.`);
+  }
+  /** Everyone in a messenger room sees it again. */
+  private refresh(room: Map<number, number>) {
+    for (const id of room.keys()) this.online.get(id)?.send({ type: 'community' });
   }
   private closeMessenger(id: number) {
     const room = this.rooms.get(id);
     if (!room) return;
-    const packet = message(2).i32(room.get(id)!);
     room.delete(id);
     this.rooms.delete(id);
     const name = this.online.get(id)?.c.name;
     if (name) this.note(room, name + ' left.');
-    for (const other of room.keys()) this.online.get(other)?.send(packet);
+    this.refresh(room);
   }
-  messenger(p: Player, r: Reader) {
-    const op = r.u8(),
-      id = p.c.id;
-    let room = this.rooms.get(id);
-    if (op === 0 && !room) {
-      const requested = r.i32(),
-        invite = this.invites.get(id);
-      if (requested) {
-        if (!invite || invite.id !== requested || invite.until <= p.channel.now()) return;
-        room = this.rooms.get(invite.from);
-        if (!room || room.size >= 3 || !room.has(requested)) return;
-      } else room = new Map();
-      this.invites.delete(id);
-      const slot = [0, 1, 2].find((i) => ![...room!.values()].includes(i))!;
-      p.send(message(1).i32(slot));
-      const add = (q: Player, i: number) =>
-        message(0).i32(i).string(q.c.name).i32(q.channel.index).u8(0);
-      for (const [member, index] of room) {
-        const q = this.online.get(member)!;
-        p.send(add(q, index));
-        q.send(add(p, slot));
-      }
-      room.set(id, slot);
-      this.rooms.set(id, room);
-      if (room.size > 1) this.note(room, p.c.name + ' joined.');
-    } else if (op === 2) this.closeMessenger(id);
-    else if (op === 3 && room && room.size < 3) {
-      const contact = p.store.identity(p.c.world, r.string(12));
-      const q = contact && this.online.get(contact.id);
-      if (!q || this.rooms.has(q.c.id)) return;
-      this.invites.set(q.c.id, { id, from: id, until: p.channel.now() + 30000 });
-      q.send(message(3).string(p.c.name).u8(0).i32(id).u8(0));
-    } else if (op === 5) this.invites.delete(id);
-    else if (op === 6 && room && p.ready('messenger', 250)) {
-      const line = p.c.name + ' : ' + r.string(160);
-      this.note(room, line);
-      const packet = message(6).string(line);
-      for (const member of room.keys()) if (member !== id) this.online.get(member)?.send(packet);
-    }
+  private enter(p: Player, room: Map<number, number>) {
+    const { id } = p.c;
+    this.invites.delete(id);
+    room.set(
+      id,
+      [0, 1, 2].find((i) => ![...room.values()].includes(i))!,
+    );
+    this.rooms.set(id, room);
+    if (room.size > 1) this.note(room, p.c.name + ' joined.');
+    this.refresh(room);
+  }
+  openMessenger(p: Player) {
+    if (!this.rooms.has(p.c.id)) this.enter(p, new Map());
+  }
+  /** Take up an invitation to someone's messenger. */
+  joinMessenger(p: Player, from: number) {
+    const invite = this.invites.get(p.c.id),
+      room = this.rooms.get(from);
+    if (this.rooms.has(p.c.id) || invite?.id !== from || invite.until <= p.channel.now()) return;
+    if (room && room.size < messengerSize) this.enter(p, room);
+  }
+  leaveMessenger(p: Player) {
+    this.closeMessenger(p.c.id);
+  }
+  inviteToMessenger(p: Player, target: Player) {
+    const { id } = p.c,
+      room = this.rooms.get(id);
+    if (!room || room.size >= messengerSize || this.rooms.has(target.c.id)) return;
+    this.invites.set(target.c.id, { id, from: id, until: p.channel.now() + patience });
+    target.send({ type: 'community' });
+  }
+  declineMessenger(p: Player) {
+    this.invites.delete(p.c.id);
+  }
+  sayInMessenger(p: Player, text: string) {
+    const room = this.rooms.get(p.c.id);
+    if (!room || !p.ready('messenger', 250)) return;
+    this.note(room, p.c.name + ' : ' + text);
+    this.refresh(room);
   }
 }

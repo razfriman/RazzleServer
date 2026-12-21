@@ -1,12 +1,11 @@
+import { cast } from '../src/game/skills.ts';
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { Adventure } from '../src/browser/adventure.ts';
 import type { Event } from '../src/browser/messages.ts';
 import { recovery } from '../src/game/ability.ts';
-import { In } from '../src/protocol/opcodes.ts';
-import { Writer } from '../src/protocol/packet.ts';
 import { Player } from '../src/game/player.ts';
-import { character, config, data, handle, world } from './world.ts';
+import { character, config, data, world } from './world.ts';
 
 /** A player in the game through the browser's side of the server, as the host sets one up. */
 async function enter(t: TestContext, name: string, send: (e: Event) => void) {
@@ -21,7 +20,7 @@ async function enter(t: TestContext, name: string, send: (e: Event) => void) {
     channel,
     config,
     admin: false,
-    send: (packet) => game.receive(packet),
+    send: (signal) => game.receive(signal),
     lookup: () => undefined,
   });
   const game: Adventure = new Adventure(p, send);
@@ -48,7 +47,7 @@ test('Haste quickens the player, shows its time and can be ended early', async (
   p.c.job = 410;
   p.c.skills[haste] = 20;
   p.c.mp = p.c.maxMp = 500;
-  handle(p, new Writer(In.SkillUse).i32(haste).u8(20));
+  p.act(() => cast(p, haste, 20));
   const quick = run();
   assert(quick > plain * 1.3 && quick < plain * 1.5, `${plain} then ${quick}`);
   game.snapshot();

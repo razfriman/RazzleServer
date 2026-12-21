@@ -1,5 +1,5 @@
-// Game master events: Ola Ola, the Maple Physical Fitness Test, the OX Quiz
-// and Find the Jewel. A game master opens one on a channel, players gather in
+// Game master events: Ola Ola, the Maple Physical Fitness Test, the OX Quiz,
+// Find the Jewel, Coconut Harvest and Snowball. A game master opens one on a channel, players gather in
 // its first map through Paul, Jean, Martin or Tony, and the game master starts
 // it. Winners reach the event's prize room, where Pietro hands out the Scroll
 // of Secrets (Geanie in Ludibrium deciphers it, by v55's quest 9004).
@@ -8,8 +8,6 @@
 // rules follow the game of its day; the code, wording and quiz questions are
 // our own (v55's quiz text is Korean, so the questions are built from the
 // game's own data instead).
-import { Writer } from '../protocol/packet.ts';
-import { Out } from '../protocol/opcodes.ts';
 import { award } from './combat.ts';
 import { discard } from '../scripts/exchange.ts';
 import type { Channel, Field } from './field.ts';
@@ -17,7 +15,9 @@ import type { Portal } from './data.ts';
 import type { Reactor } from './reactors.ts';
 import type { Player } from './player.ts';
 
-export type EventKind = 'ola' | 'fitness' | 'ox' | 'jewel';
+/** Snowball's field, where the two lanes are. */
+export const SnowballField = 109060000;
+export type EventKind = 'ola' | 'fitness' | 'ox' | 'jewel' | 'coconut' | 'snowball';
 
 /** Where every event's winners and losers go. */
 export const EventGrounds = { prizes: 109050000, exit: 109050001 } as const;
@@ -67,9 +67,53 @@ export const eventSpecs: Record<EventKind, EventSpec> = {
     about:
       'Find the Jewel is a treasure hunt. Boxes are hidden all over the fields and in secret rooms; break them to find Treasure Scrolls. Whoever holds a Treasure Scroll when the 10 minutes are up wins.',
   },
+  snowball: {
+    title: 'Snowball',
+    entry: 109060001,
+    maps: [109060001, SnowballField],
+    minutes: 10,
+    about:
+      "Snowball is a race between the Maple and Story teams, one giant snowball each. Hit your team's snowball to roll it down your lane. Behind you stands a snowman: knock it down and the other team's snowball freezes for a few seconds. The team whose snowball reaches the end first, or has rolled furthest in 10 minutes, wins.",
+  },
+  coconut: {
+    title: 'Coconut Harvest',
+    entry: 109080000,
+    maps: [109080000],
+    minutes: 5,
+    about:
+      "Coconut Harvest pits the Maple team against the Story team. Hit the coconuts in the palm trees: five hits knock one down for your team, but some burst and some won't budge. The team with more coconuts after 5 minutes wins, with 2 minutes more on a draw.",
+  },
 };
 
+/** Hits that roll a snowball one step forward, and the time between a player's blows. */
+const SNOWBALL_HITS = 3,
+  SNOWBALL_COOLDOWN = 500;
+/** One team's lane in Snowball: its ball's steps and hits toward the next, and its snowman. */
+interface Lane {
+  step: number;
+  hits: number;
+  man: number;
+  /** When a fallen snowman stands up again. */
+  upAt: number;
+}
+
+/** Snowball's teams, by lane: the map's signposts put Story on the lower lane and Maple on the upper. */
+export const snowTeams = ['Story', 'Maple'] as const;
+/** The two Coconut Harvest teams. */
+export const coconutTeams = ['Maple', 'Story'] as const;
+/** One coconut: its hits so far, its fate once knocked down, and how it looks (0 idle, 1 shaken, 2 fallen, 3 burst). */
+interface Nut {
+  name: string;
+  x: number;
+  y: number;
+  hits: number;
+  fate: 'fall' | 'burst' | 'stuck';
+  state: 0 | 1 | 2 | 3;
+}
+
 export type QuizView = NonNullable<ReturnType<EventHost['quizView']>>;
+export type CoconutView = NonNullable<ReturnType<EventHost['coconutView']>>;
+export type SnowballView = NonNullable<ReturnType<EventHost['snowballView']>>;
 
 export const eventKinds = Object.keys(eventSpecs) as EventKind[];
 
@@ -79,7 +123,10 @@ export function eventCommand(host: EventHost, arg = '') {
   if (arg === 'start') return host.start();
   if (arg === 'stop') return host.stop('A game master ended the event.');
   const now = host.spec ? `${capital(host.spec.title)} is ${host.phase}. ` : 'No event is open. ';
-  return now + 'Use !event ola, fitness, ox or jewel to open one, then !event start and !event stop.';
+  return (
+    now +
+    'Use !event ola, fitness, ox, jewel, coconut or snowball to open one, then !event start and !event stop.'
+  );
 }
 
 /** One quiz question: its statement and whether it's true. */
@@ -108,6 +155,18 @@ export class EventHost {
   private answerAt = 0;
   /** Whether the question being asked has been answered: then a short pause before the next. */
   private judged = false;
+  /** Coconut Harvest: the coconuts by name, each player's team, the score, and the extra time. */
+  private readonly nuts = new Map<string, Nut>();
+  private readonly teams = new Map<number, 0 | 1>();
+  private scores: [number, number] = [0, 0];
+  private extended = false;
+  /** When the round's result is shown, and everyone moves on a little later. */
+  private wrapAt = 0;
+  /** Snowball: each team's lane. */
+  private lanes: [Lane, Lane] = [
+    { step: 0, hits: 0, man: 0, upAt: 0 },
+    { step: 0, hits: 0, man: 0, upAt: 0 },
+  ];
   private readonly channel: Channel;
   constructor(channel: Channel) {
     this.channel = channel;
@@ -131,7 +190,7 @@ export class EventHost {
   start() {
     const spec = this.spec;
     if (!spec || this.phase !== 'open')
-      return 'Open an event first, with !event ola, fitness, ox or jewel.';
+      return 'Open an event first, with !event ola, fitness, ox, jewel, coconut or snowball.';
     this.phase = 'running';
     const now = this.channel.now();
     this.endsAt = now + spec.minutes * 60000;
@@ -148,14 +207,20 @@ export class EventHost {
         ? 'The OX Quiz begins! Stand on O for true and X for false.'
         : this.kind === 'jewel'
           ? 'The hunt is on! Break the boxes and find the Treasure Scrolls.'
-          : 'The event has begun! The way is open: press up at the portal to go.',
+          : this.kind === 'coconut'
+            ? 'Coconut Harvest begins! Knock the coconuts down for your team.'
+            : this.kind === 'snowball'
+              ? 'Snowball begins! Roll your snowball to the end of your lane.'
+              : 'The event has begun! The way is open: press up at the portal to go.',
     );
+    if (this.kind === 'coconut') this.deal(now);
+    if (this.kind === 'snowball') this.lineUp();
     if (this.kind === 'ox') {
       this.questions = quiz(this.channel, QUESTIONS);
       this.asked = -1;
       this.next(now);
       this.endsAt = now + (QUESTIONS * (ANSWER_SECONDS + 3) + 30) * 1000;
-    } else for (const p of this.players()) p.send(new Writer(Out.MapClock).u8(2).i32(spec.minutes * 60));
+    } else for (const p of this.players()) p.send({ type: 'clock', seconds: spec.minutes * 60 });
     return `Started ${spec.title}.`;
   }
   /** End the event: time ran out, the quiz finished, or a game master stopped it. */
@@ -168,12 +233,18 @@ export class EventHost {
         p.notice(reason);
         p.warp(EventGrounds.exit);
       }
-      p.send(new Writer(Out.MapClock).u8(2).i32(0));
+      p.send({ type: 'clock', seconds: 0 });
       p.flush();
     }
     this.phase = 'closed';
     this.kind = undefined;
     this.ways.clear();
+    this.nuts.clear();
+    this.teams.clear();
+    for (const lane of this.lanes) Object.assign(lane, { step: 0, hits: 0, man: 0, upAt: 0 });
+    this.scores = [0, 0];
+    this.extended = false;
+    this.wrapAt = 0;
     this.questions = [];
     this.asked = -1;
     return `Ended ${title}.`;
@@ -184,6 +255,8 @@ export class EventHost {
       if (this.judged) this.next(now);
       else this.judge(now);
     }
+    if (this.kind === 'coconut' && this.phase === 'running') return this.harvestTick(now);
+    if (this.kind === 'snowball' && this.phase === 'running') return this.snowTick(now);
     if (this.phase === 'running' && now >= this.endsAt) this.stop("Time's up! Better luck next time.");
   }
   /** Everyone in the event's maps, the prize room aside. */
@@ -201,7 +274,7 @@ export class EventHost {
     discard(p, [TreasureScroll]);
     p.notice('Congratulations, you won! Talk to Pietro for your prize.');
     p.warp(EventGrounds.prizes);
-    p.send(new Writer(Out.MapClock).u8(2).i32(0));
+    p.send({ type: 'clock', seconds: 0 });
   }
   /** Pietro's check: did this player win, and not yet claim the prize? */
   claim(p: Player) {
@@ -260,6 +333,249 @@ export class EventHost {
     }
     return undefined;
   }
+  /** Coconut Harvest: split the players into teams and decide every coconut's fate. */
+  private deal(now: number) {
+    const rules = this.channel.data.maps.get(eventSpecs.coconut.entry)?.Coconut;
+    if (!rules) return;
+    const fates: Nut['fate'][] = [
+      ...Array<Nut['fate']>(rules.Falling).fill('fall'),
+      ...Array<Nut['fate']>(rules.Bombing).fill('burst'),
+    ];
+    while (fates.length < rules.Nuts.length) fates.push('stuck');
+    for (let i = fates.length - 1; i > 0; i--) {
+      const j = Math.floor(this.channel.random() * (i + 1));
+      [fates[i], fates[j]] = [fates[j]!, fates[i]!];
+    }
+    rules.Nuts.forEach((n, i) =>
+      this.nuts.set(n.Name, { name: n.Name, x: n.X, y: n.Y, hits: 0, fate: fates[i]!, state: 0 }),
+    );
+    const players = this.players().filter((p) => !p.admin);
+    players.forEach((p, i) => {
+      const team = (i % 2) as 0 | 1;
+      this.teams.set(p.c.id, team);
+      p.notice(`You're on the ${coconutTeams[team]} team!`);
+    });
+    this.endsAt = now + rules.Seconds * 1000;
+    for (const p of this.players()) p.send({ type: 'clock', seconds: rules.Seconds });
+  }
+  /** Snowball's rules, from its field. */
+  private get snow() {
+    return this.channel.data.maps.get(SnowballField)?.Snowball;
+  }
+  /** Snowball: split the waiting room into two teams, each to the start of its lane. */
+  private lineUp() {
+    const rules = this.snow;
+    if (!rules) return;
+    for (const lane of this.lanes) Object.assign(lane, { step: 0, hits: 0, man: rules.ManHp, upAt: 0 });
+    const players = this.players().filter((p) => !p.admin);
+    players.forEach((p, i) => {
+      const team = (i % 2) as 0 | 1;
+      this.teams.set(p.c.id, team);
+      p.warp(SnowballField, rules.Lanes[team]!.Portal);
+      p.notice(
+        `You're on the ${snowTeams[team]} team! Roll your snowball down the ${team ? 'upper' : 'lower'} lane.`,
+      );
+    });
+  }
+  /** Where a team's snowball stands. */
+  private ballX(team: 0 | 1) {
+    const rules = this.snow!;
+    return rules.X0 + rules.Dx * this.lanes[team].step;
+  }
+  /** Snowball: a blow at the team's snowball ahead or the snowman behind. */
+  private snowStrike(p: Player, left: boolean, reach: number) {
+    const rules = this.snow;
+    const team = this.teams.get(p.c.id);
+    if (!rules || team === undefined || p.c.map !== SnowballField) return false;
+    const at = p.body.position;
+    if (Math.abs(at.y - rules.Lanes[team]!.Y) > 70) return false;
+    const ahead = (x: number, size: number) => {
+      const dx = (x - at.x) * (left ? -1 : 1);
+      return dx > -size && dx <= reach + size;
+    };
+    const lane = this.lanes[team];
+    const other = this.lanes[(1 - team) as 0 | 1];
+    if (ahead(this.ballX(team), 81)) {
+      if (!p.ready('snowball', SNOWBALL_COOLDOWN)) return false;
+      // A fallen snowman in the other lane freezes their snowball, and theirs freezes ours.
+      if (other.man <= 0) {
+        p.notice('Your snowball is frozen until the snowman stands again!');
+        return true;
+      }
+      if (++lane.hits < SNOWBALL_HITS) return true;
+      lane.hits = 0;
+      lane.step = Math.min(rules.XMax, lane.step + 1);
+      const marker = rules.Sections.indexOf(lane.step);
+      if (marker >= 0)
+        this.tellTeam(
+          (1 - team) as 0 | 1,
+          `The ${snowTeams[team]} team's snowball has passed the ${['first', 'second', 'third'][marker]} marker!`,
+        );
+      if (lane.step >= rules.XMax) this.snowEnd(team);
+      return true;
+    }
+    if (ahead(rules.X, 65) && lane.man > 0) {
+      if (!p.ready('snowball', SNOWBALL_COOLDOWN)) return false;
+      lane.man -= this.channel.random() < 0.03 ? rules.DamageManCritical : rules.DamageMan;
+      if (lane.man <= 0) {
+        lane.man = 0;
+        lane.upAt = this.channel.now() + rules.ManWait;
+        this.tellTeam(
+          team,
+          `Your snowman is down! The ${snowTeams[1 - team]} team's snowball is frozen.`,
+        );
+        this.tellTeam(
+          (1 - team) as 0 | 1,
+          'The other team knocked their snowman down: your snowball is frozen!',
+        );
+      }
+      return true;
+    }
+    return false;
+  }
+  private tellTeam(team: 0 | 1, text: string) {
+    for (const p of this.players()) if (this.teams.get(p.c.id) === team) p.notice(text);
+  }
+  /** Snowball: snowmen stand again after their wait, and time decides the race. */
+  private snowTick(now: number) {
+    const rules = this.snow;
+    if (!rules) return;
+    this.lanes.forEach((lane, team) => {
+      if (lane.man > 0 || now < lane.upAt) return;
+      lane.man = rules.ManHp;
+      this.tellTeam(team as 0 | 1, 'Your snowman stands again.');
+      this.tellTeam((1 - team) as 0 | 1, 'Your snowball can roll again!');
+    });
+    if (now < this.endsAt) return;
+    const [a, b] = this.lanes.map((l) => l.step) as [number, number];
+    this.snowEnd(a === b ? undefined : a > b ? 0 : 1);
+  }
+  /** Snowball's end: the winning team goes to the prizes, everyone else home. */
+  private snowEnd(winner: 0 | 1 | undefined) {
+    for (const p of this.players()) {
+      const won = winner !== undefined && this.teams.get(p.c.id) === winner;
+      if (this.teams.has(p.c.id))
+        p.send({
+          type: 'stage',
+          ok: won,
+          text: won ? 'Victory! Your team wins.' : 'Your team lost this round.',
+        });
+      if (won) this.win(p);
+    }
+    this.stop(
+      winner === undefined
+        ? 'The snowballs finished level: a draw!'
+        : `The ${snowTeams[winner]} team's snowball wins the race!`,
+    );
+  }
+  /** Snowball's lanes for the browser: each ball's place and its snowman's health. */
+  snowballView(p: Player) {
+    const rules = this.snow;
+    if (this.kind !== 'snowball' || this.phase !== 'running' || p.c.map !== SnowballField || !rules)
+      return undefined;
+    const team = this.teams.get(p.c.id);
+    return {
+      ...(team !== undefined ? { team } : {}),
+      names: snowTeams,
+      max: rules.XMax,
+      lanes: this.lanes.map((l, i) => ({
+        y: rules.Lanes[i]!.Y,
+        x: this.ballX(i as 0 | 1),
+        step: l.step,
+        manX: rules.X,
+        // Only a fallen snowman reads 0.
+        man: Math.ceil((l.man / rules.ManHp) * 100),
+      })),
+    };
+  }
+  /** A player's blow in Coconut Harvest or Snowball. */
+  strike(p: Player, left: boolean, reach: number) {
+    if (this.phase !== 'running') return false;
+    if (this.kind === 'snowball') return this.snowStrike(p, left, reach);
+    return this.nutStrike(p, left, reach);
+  }
+  /** Coconut Harvest: a player's blow, aimed at the nearest coconut in front of them. */
+  private nutStrike(p: Player, left: boolean, reach: number) {
+    if (this.kind !== 'coconut' || this.wrapAt) return false;
+    const team = this.teams.get(p.c.id);
+    if (team === undefined || p.c.map !== eventSpecs.coconut.entry || !p.ready('coconut', 400))
+      return false;
+    const at = p.body.position;
+    let best: Nut | undefined;
+    for (const n of this.nuts.values()) {
+      if (n.state >= 2) continue;
+      const dx = n.x - at.x;
+      if ((left ? -dx : dx) < -30 || Math.abs(dx) > reach || Math.abs(n.y - at.y) > 120) continue;
+      if (!best || Math.abs(dx) < Math.abs(best.x - at.x)) best = n;
+    }
+    if (!best) return false;
+    const rules = this.channel.data.maps.get(eventSpecs.coconut.entry)!.Coconut!;
+    best.hits++;
+    best.state = 1;
+    if (best.hits >= rules.Hits && best.fate !== 'stuck') {
+      best.state = best.fate === 'fall' ? 2 : 3;
+      if (best.fate === 'fall') this.scores[team]++;
+    }
+    return true;
+  }
+  /** Coconut Harvest: time, extra time on a draw, then the result and the way out. */
+  private harvestTick(now: number) {
+    const field = this.channel.fields.get(eventSpecs.coconut.entry);
+    if (this.wrapAt) {
+      if (now < this.wrapAt) return;
+      const [a, b] = this.scores;
+      const winner = a === b ? undefined : a > b ? 0 : 1;
+      for (const p of this.players())
+        if (winner !== undefined && this.teams.get(p.c.id) === winner) this.win(p);
+      this.stop('Thanks for playing Coconut Harvest!');
+      return;
+    }
+    if (now < this.endsAt) return;
+    const rules = this.channel.data.maps.get(eventSpecs.coconut.entry)?.Coconut;
+    if (this.scores[0] === this.scores[1] && !this.extended && rules) {
+      this.extended = true;
+      this.endsAt = now + rules.Extra * 1000;
+      for (const p of this.players()) {
+        p.notice(`A draw! ${rules.Extra / 60} more minutes to break the tie.`);
+        p.send({ type: 'clock', seconds: rules.Extra });
+      }
+      return;
+    }
+    // Show each player the result before they go.
+    const [a, b] = this.scores;
+    const winner = a === b ? undefined : a > b ? 0 : 1;
+    for (const p of field?.players.values() ?? []) {
+      const team = this.teams.get(p.c.id);
+      const won = team !== undefined && team === winner;
+      p.send({
+        type: 'stage',
+        ok: won,
+        text: won ? 'Victory! Your team wins.' : 'Your team lost this round.',
+      });
+      p.send({ type: 'sound', name: won ? 'Field/Coconut/Victory' : 'Field/Coconut/Failed' });
+      p.notice(
+        winner === undefined
+          ? `It's a draw, ${a} to ${b}!`
+          : `The ${coconutTeams[winner]} team wins, ${Math.max(a, b)} to ${Math.min(a, b)}!`,
+      );
+      p.flush();
+    }
+    this.wrapAt = now + 4000;
+  }
+  /** Coconut Harvest's score bar and every touched coconut, for the browser. */
+  coconutView(p: Player) {
+    if (this.kind !== 'coconut' || this.phase !== 'running' || p.c.map !== eventSpecs.coconut.entry)
+      return undefined;
+    const team = this.teams.get(p.c.id);
+    return {
+      ...(team !== undefined ? { team } : {}),
+      scores: [...this.scores] as [number, number],
+      /** [name, state, hits] for each coconut touched so far. */
+      nuts: [...this.nuts.values()]
+        .filter((n) => n.state)
+        .map((n) => [n.name, n.state, n.hits] as const),
+    };
+  }
   /** Find the Jewel: a box broke. */
   reactor(field: Field, r: Reactor) {
     if (this.kind !== 'jewel' || this.phase !== 'running' || !this.spec!.maps.includes(field.id)) return;
@@ -295,7 +611,7 @@ export class EventHost {
     this.answerAt = now + ANSWER_SECONDS * 1000;
     for (const p of this.players()) {
       p.notice(`Question ${this.asked + 1} of ${this.questions.length}: ${q.text}`);
-      p.send(new Writer(Out.MapClock).u8(2).i32(ANSWER_SECONDS));
+      p.send({ type: 'clock', seconds: ANSWER_SECONDS });
     }
   }
   /** OX: time's up on a question. Wrong answers go home, right ones earn EXP. */

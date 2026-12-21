@@ -1,13 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { In } from '../src/protocol/opcodes.ts';
-import { Writer } from '../src/protocol/packet.ts';
 import { held } from '../src/scripts/exchange.ts';
 import { makeoverOptions } from '../src/scripts/towns.ts';
-import { data, handle, talk, world, yes } from './world.ts';
+import { data, talk, world, yes, answer } from './world.ts';
 import type { Player } from '../src/game/player.ts';
 
-const pick = (p: Player, i: number) => handle(p, new Writer(In.NpcChat).u8(4).u8(1).i32(i));
+const pick = (p: Player, i: number) => answer(p, i);
 function visit(p: Player, npc: number, map?: number) {
   map ??= [...data.maps].find(([, m]) => m.Npcs.some((n) => n.MapleId === npc))![0];
   if (p.c.map !== map) p.warp(map);

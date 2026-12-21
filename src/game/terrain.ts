@@ -1,8 +1,7 @@
 // The terrain of a map, read from the game data once and shared by everyone on it.
-import type { Line } from './messages.ts';
+import type { Line } from '../browser/messages.ts';
 import type { Wall } from '../client/physics.ts';
-import { point, type MapInfo } from '../game/data.ts';
-export { landing, linesAt, Motion, physics, surface, TICKS, type Wall } from '../client/physics.ts';
+import { point, type MapInfo } from './data.ts';
 
 const terrains = new WeakMap<MapInfo, Line[]>();
 /** The walkable lines of a map. */

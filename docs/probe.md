@@ -35,6 +35,7 @@ Options for `spawn`:
 | `map`      | none      | A map to warp to once in the game                                      |
 | `headful`  | false     | Open visible Chrome windows instead                                    |
 | `width`, `height` | 1280×800 | The page size                                                   |
+| `scale`    | 1         | Device pixels to a page pixel: 2 for a Retina screen, up to 4          |
 
 Accounts and characters are kept, so a client with the same name comes back as it was. Each probe account's password comes from a secret saved beside the database (`Data/DB/probe.secret`). Headless clients need Google Chrome and the `playwright-core` development dependency; set `RAZZLE_CHROME` to use another Chrome or Chromium.
 

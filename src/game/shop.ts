@@ -1,13 +1,10 @@
-import { randomBytes } from 'node:crypto';
-import { type Reader, Writer } from '../protocol/packet.ts';
-import { In, Out } from '../protocol/opcodes.ts';
-import { itemData, permanent, update } from '../protocol/character.ts';
 import type { Store } from '../server/store.ts';
-import { tab, type Item, type Character } from './character.ts';
+import { newUid, tab, type Item, type Character } from './character.ts';
 import type { Data } from './data.ts';
 import { grant, remove } from './inventory.ts';
 import { permits, specials } from './data.ts';
 import type { Player } from './player.ts';
+import { faceOf } from '../client/faces.ts';
 
 export interface Wallet {
   points: number;
@@ -38,6 +35,7 @@ const sellable = (id: number) => {
   return (
     (tab(id) === 1 && ((kind >= 100 && kind <= 110) || kind === 180 || kind === 181)) ||
     specials.has(id) ||
+    faceOf(id) !== undefined ||
     permits.includes(id) ||
     (id >= 5000000 && id < 5010000) ||
     id === 5380000 ||
@@ -65,26 +63,6 @@ export function catalogue(data: Data) {
   }
   return found;
 }
-const packet = (code: number) => new Writer(Out.CashShopOperation).u8(code);
-const failure = (code: number) => [packet(33).u8(code).i32(0)];
-const balance = (w: Wallet) => new Writer(Out.CashShopAmounts).i32(0).i32(w.points);
-function cashItem(w: Writer, c: Character, i: Item) {
-  return w
-    .i64(BigInt(i.serial!))
-    .i32(c.account)
-    .i32(0)
-    .i32(i.id)
-    .i32(i.product ?? 0)
-    .i16(i.quantity)
-    .string(i.pet?.name ?? '', 13)
-    .i64(i.expires ? BigInt(i.expires) : permanent)
-    .i32(0);
-}
-function wish(wallet: Wallet, changed = false) {
-  const w = packet(changed ? 32 : 30);
-  for (let i = 0; i < 10; i++) w.i32(wallet.wishlist[i] ?? 0);
-  return w;
-}
 function current(store: Store, c: Character, now: number) {
   const wallet = store.wallet(c.world, c.account);
   wallet.items = wallet.items.filter((i) => !i.expires || i.expires > now);
@@ -109,7 +87,8 @@ function buy(
     quantity: product.count,
     product: sn,
     slot: 0,
-    serial: (randomBytes(8).readBigUInt64LE() >> 1n).toString(),
+    uid: newUid(),
+    cash: true,
   };
   if (product.days) item.expires = now + product.days * 86400000;
   wallet.points -= product.cost;
@@ -123,58 +102,12 @@ function buy(
 }
 function withdraw(store: Store, data: Data, c: Character, wallet: Wallet, item: Item) {
   const copy = structuredClone(c);
-  const changes = grant(copy, data, item.id, item.quantity, item);
-  if (!changes) return;
+  if (!grant(copy, data, item.id, item.quantity, item)) return false;
   wallet.items.splice(wallet.items.indexOf(item), 1);
   store.saveWallet(copy, wallet);
   c.items = copy.items;
-  return changes;
+  return true;
 }
-export function shopAction(store: Store, data: Data, c: Character, op: number, r: Reader): Writer[] {
-  const now = Date.now(),
-    wallet = current(store, c, now);
-  if (op === In.ShopBalance) return [balance(wallet)];
-  if (op === In.ShopCharge || op === In.ShopCoupon) return failure(0x58);
-  if (op !== In.ShopAction) return [];
-  const code = r.u8();
-  if (code === 2) {
-    r.u8();
-    const i = buy(store, data, c, wallet, r.i32(), now);
-    return i ? [cashItem(packet(34), c, i), balance(wallet)] : failure(0x53);
-  }
-  if (code === 4) {
-    wallet.wishlist = Array.from({ length: 10 }, () => r.i32()).filter((n) => catalogue(data).has(n));
-    store.saveWallet(c, wallet);
-    return [wish(wallet, true)];
-  }
-  if (code !== 10 && code !== 11) return failure(0x60);
-  const serial = r.bytes(8).readBigInt64LE().toString(),
-    type = r.u8();
-  if (code === 10) {
-    r.i16();
-    const item = wallet.items.find((i) => i.serial === serial && tab(i.id) === type);
-    if (!item || !withdraw(store, data, c, wallet, item)) return failure(0x5d);
-    const moved = c.items.find((i) => i.serial === serial)!;
-    return [
-      itemData(
-        packet(47)
-          .i16(moved.slot)
-          .u8(moved.pet ? 5 : 2),
-        moved,
-        data,
-      ),
-    ];
-  }
-  const copy = structuredClone(c);
-  const item = copy.items.find((i) => i.serial === serial && tab(i.id) === type && i.slot > 0);
-  if (!item || wallet.items.length >= 50) return failure(0x5d);
-  copy.items.splice(copy.items.indexOf(item), 1);
-  wallet.items.push(item);
-  store.saveWallet(copy, wallet);
-  c.items = copy.items;
-  return [cashItem(packet(49), c, item)];
-}
-
 export function shopCommand(p: Player, cmd: string, arg?: string, name?: string) {
   const { c, store, data } = p,
     now = p.channel.now(),
@@ -202,15 +135,15 @@ export function shopCommand(p: Player, cmd: string, arg?: string, name?: string)
     wallet.points += n;
     store.saveWallet({ ...c, meso: c.meso - n * price }, wallet);
     c.meso -= n * price;
-    p.send(update(c, 'meso'));
+    p.stats();
     return p.notice('Balance is now ' + wallet.points.toLocaleString() + ' NX.');
   }
   if (cmd === 'claim') {
-    const item = wallet.items[n - 1];
-    const changes = item && withdraw(store, data, c, wallet, item);
-    if (!changes) return p.notice('Check locker position and inventory space.');
-    for (const w of changes) p.send(w);
-    return;
+    // The !claim command counts places from 1; the window names the item itself.
+    const item = wallet.items.find((i) => i.uid === n) ?? wallet.items[n - 1];
+    if (!item || !withdraw(store, data, c, wallet, item))
+      return p.notice('Check the locker and your inventory space.');
+    return p.stats();
   }
   const recipient = cmd === 'gift' ? store.identity(c.world, name ?? '')?.account : c.account;
   if (!recipient || !buy(store, data, c, wallet, n, now, recipient))
@@ -243,6 +176,7 @@ export function cashView(p: Player, full = false) {
       })),
     }),
     locker: wallet.items.map((i) => ({
+      uid: i.uid,
       id: i.id,
       name: data.names.Items[i.id] ?? 'Item ' + i.id,
       quantity: i.quantity,
@@ -254,8 +188,9 @@ export function expireItems(p: Player, now: number) {
   for (const i of p.c.items)
     if (i.expires && i.expires <= now) {
       p.closeInteraction();
-      p.send(remove(p.c, i, i.quantity));
+      remove(p.c, i, i.quantity);
       p.dirty = true;
+      p.stats();
       p.notice('Expired item ' + i.id + '.');
       return;
     }

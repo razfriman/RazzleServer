@@ -1,5 +1,5 @@
 // Event hosts: the entrance brothers who take players to the game master's
-// events and Coconut Season and remember where they came from, the prize giver
+// events and remember where they came from, the prize giver
 // and the exit guide who sends them home, and the helpers around the event
 // grounds. Also the Holy Stone's test of wisdom.
 import { choose, confirm, say, type Script } from './dialogue.ts';
@@ -10,7 +10,6 @@ import { eventKinds, eventSpecs, ScrollOfSecrets } from '../game/gmevents.ts';
 const capital = (s: string) => s[0]!.toUpperCase() + s.slice(1);
 
 export const Grounds = {
-  coconut: 109080000,
   exit: 109050001,
   prizes: 109050000,
   home: 100000000,
@@ -22,16 +21,12 @@ const MagicBox = 4031017,
   Necklace = 4031058;
 const jewels = [4021000, 4021001, 4021002, 4021003, 4021004, 4021005, 4021006, 4021007, 4021008];
 
-/** Paul, Jean, Martin and Tony: take players to the open event, or to Coconut Season. */
+/** Paul, Jean, Martin and Tony: take players to the open event. */
 function entrance(p: Player): Script {
   return function* () {
     const host = p.channel.events;
     const open = host.phase === 'open' ? host.spec : undefined;
-    const options = [
-      ...(open ? [`Take me to ${open.title}!`] : []),
-      'Coconut Season',
-      'Tell me about the events.',
-    ];
+    const options = [...(open ? [`Take me to ${open.title}!`] : []), 'Tell me about the events.'];
     const pick: number = yield choose(
       open
         ? `Hello! ${capital(open.title)} is about to begin on this channel. Want to join?`
@@ -42,22 +37,12 @@ function entrance(p: Player): Script {
     );
     const choice = options[pick];
     if (choice === 'Tell me about the events.') {
-      const which: number = yield choose('Which one?', [
-        ...eventKinds.map((k) => capital(eventSpecs[k].title)),
-        'Coconut Season',
-      ]);
-      const kind = eventKinds[which];
-      yield say(
-        kind
-          ? eventSpecs[kind].about
-          : 'Two teams race to knock down the most coconuts before time runs out. When a game master starts the round, hit the coconuts with your weapon. The winning team earns experience.',
+      const which: number = yield choose(
+        'Which one?',
+        eventKinds.map((k) => capital(eventSpecs[k].title)),
       );
-      return;
-    }
-    if (choice === 'Coconut Season') {
-      if (!(yield confirm('Go to Coconut Season? Pietra at the exit will bring you back here.'))) return;
-      mark(p, 'eventReturn', p.c.map);
-      p.warp(Grounds.coconut);
+      const kind = eventKinds[which];
+      if (kind) yield say(eventSpecs[kind].about);
       return;
     }
     const from = p.c.map;
@@ -100,16 +85,16 @@ function exit(p: Player): Script {
     }
   };
 }
-/** Harry: Coconut Season rules and the way out. */
+/** Harry: Coconut Harvest's rules and the way out. */
 function harry(p: Player): Script {
   return function* () {
-    const pick: number = yield choose("I'm Harry, the referee for Coconut Season.", [
+    const pick: number = yield choose("I'm Harry, the referee for Coconut Harvest.", [
       'How do I play?',
       'I want to leave.',
     ]);
     if (pick === 0)
       yield say(
-        'You join a team when the round starts. Hit the coconuts on the trees to knock them down for your team. The team with more coconuts when the clock runs out wins.',
+        "You join the Maple or Story team when the round starts. Hit a coconut in the palm trees five times to knock it down for your team, but watch out: some burst, and some won't budge. The team with more coconuts when the clock runs out wins.",
       );
     else p.warp(Grounds.exit);
   };

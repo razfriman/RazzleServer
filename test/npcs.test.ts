@@ -1,18 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { In } from '../src/protocol/opcodes.ts';
-import { Writer } from '../src/protocol/packet.ts';
 import { held } from '../src/scripts/exchange.ts';
 import { recipes } from '../src/scripts/recipes.ts';
 import { label } from '../src/scripts/crafting.ts';
 import { Grounds } from '../src/scripts/gatherings.ts';
 import { advance } from '../src/game/jobs.ts';
-import { config, converse, data, handle, talk, world, yes } from './world.ts';
+import { config, converse, data, talk, world, yes, answer } from './world.ts';
 import type { Player } from '../src/game/player.ts';
 
-const pick = (p: Player, i: number) => handle(p, new Writer(In.NpcChat).u8(4).u8(1).i32(i));
-const amount = (p: Player, n: number) => handle(p, new Writer(In.NpcChat).u8(3).u8(1).i32(n));
-const next = (p: Player) => handle(p, new Writer(In.NpcChat).u8(0).u8(1));
+const pick = (p: Player, i: number) => answer(p, i);
+const amount = (p: Player, n: number) => answer(p, n);
+const next = (p: Player) => answer(p, 1);
 /** Warp to the first map that places an NPC, then talk to it. */
 function visit(p: Player, npc: number) {
   const map = [...data.maps].find(([, m]) => m.Npcs.some((n) => n.MapleId === npc))![0];
@@ -112,14 +110,11 @@ test('crafters show grouped menus and make goods only from what the player bring
   assert.equal(held(p, 4003001), 0);
 });
 
-test('event hosts send players to Coconut Season and Pietra brings them back', async (t) => {
+test('Pietra sends event players back where they came from', async (t) => {
   const { add } = await world(t);
   const p = await add('Partygoer');
-  visit(p, 9000001);
   const from = p.c.map;
-  pick(p, 0);
-  yes(p);
-  assert.equal(p.c.map, Grounds.coconut);
+  p.c.flags.eventReturn = from;
   p.warp(Grounds.exit);
   visit(p, 9000010);
   yes(p);

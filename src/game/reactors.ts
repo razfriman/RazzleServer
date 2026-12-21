@@ -1,7 +1,7 @@
 // Reactors: boxes, stones and altars that change state when struck or when the
 // right item is dropped on them, then drop loot, summon monsters or warp the
 // player. Behaviour comes from the client's Reactor.img (see wz/reactors.ts).
-import type { Point } from '../protocol/packet.ts';
+import type { Point } from './data.ts';
 import type { Field } from './field.ts';
 import type { Player } from './player.ts';
 
@@ -145,7 +145,7 @@ export class Reactors {
     let spread = 0;
     const place = () => ({ x: x + (spread++ % 2 ? 1 : -1) * Math.ceil(spread / 2) * 25, y });
     const world = field.channel.world;
-    const lucky = (chance?: number) => !chance || Math.random() * chance < world.DropRate;
+    const lucky = (chance?: number) => !chance || field.channel.random() * chance < world.DropRate;
     for (const a of r.spawn.kind.actions) {
       if (a.state !== r.state) continue;
       if ((a.kind === 'item' || a.kind === 'meso') && !lucky(a.chance)) continue;
@@ -158,7 +158,7 @@ export class Reactors {
           place(),
           0,
           Math.ceil(
-            (a.amount + Math.floor(Math.random() * ((a.max ?? a.amount) - a.amount + 1))) *
+            (a.amount + Math.floor(field.channel.random() * ((a.max ?? a.amount) - a.amount + 1))) *
               world.MesoRate,
           ),
           undefined,
@@ -168,7 +168,7 @@ export class Reactors {
         for (let i = 0; i < a.count; i++) field.summon(a.mob, a.at ?? { x, y: y - 10 }, 0);
       else if (a.kind === 'warp') {
         const choices = (a.maps ?? [a.map]).filter((m) => field.channel.data.maps.has(m));
-        const to = choices[Math.floor(Math.random() * choices.length)];
+        const to = choices[Math.floor(field.channel.random() * choices.length)];
         if (to !== undefined) p.warp(to);
       }
     }

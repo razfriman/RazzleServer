@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Writer } from '../src/protocol/packet.ts';
-import { In } from '../src/protocol/opcodes.ts';
+import { newUid } from '../src/game/character.ts';
 import { point } from '../src/game/data.ts';
 import {
   PartyQuest,
@@ -18,7 +17,7 @@ import { damageMob } from '../src/game/combat.ts';
 import { held } from '../src/scripts/exchange.ts';
 import type { Player } from '../src/game/player.ts';
 import type { ReactorSpawn } from '../src/game/reactors.ts';
-import { handle, party, talk, world, yes } from './world.ts';
+import { party, talk, world, yes, answer } from './world.ts';
 
 /** Primrose Hill's reactors as the client places them: six footings and the moon. */
 function primroseHill(): ReactorSpawn[] {
@@ -66,15 +65,15 @@ function primroseHill(): ReactorSpawn[] {
 /** Talk to an NPC from where the player stands. */
 function select(p: Player, id: number) {
   const [oid] = [...p.field.npcs].find(([, n]) => n.MapleId === id)!;
-  handle(p, new Writer(In.NpcSelect).i32(oid));
+  p.act(() => p.selectNpc(oid));
 }
 
-const pick = (p: Player, i: number) => handle(p, new Writer(In.NpcChat).u8(4).u8(1).i32(i));
+const pick = (p: Player, i: number) => answer(p, i);
 /** Walk to a portal and step through it. */
 function portal(p: Player, label: string) {
   const at = p.field.info.Portals.find((x) => x.Label === label)!;
   p.body.position = point(at.Position);
-  handle(p, new Writer(In.ChangeField).u8(p.sequence).i32(-1).string(label));
+  p.act(() => p.enterPortal(label), 'nothing');
 }
 async function team(t: Parameters<typeof world>[0], n: number, level: number, map: number) {
   let now = 1000;
@@ -253,13 +252,13 @@ test('party quest start rules: party size, levels and one run per channel', asyn
     more.push(p);
   }
   for (const q of more) {
-    handle(a, new Writer(In.PartyCreate).u8(4).i32(q.c.id));
-    handle(q, new Writer(In.PartyCreate).u8(3).i32(a.social.party(a)!.id));
+    a.act(() => a.social.inviteToParty(a, q));
+    q.act(() => q.social.acceptParty(q, a.social.party(a)!.id));
   }
   talk(a, 2040034);
   pick(a, 0);
   assert.equal(a.c.map, 922010100);
-  handle(more[0]!, new Writer(In.PlayerChat).string(more[0]!.config.CommandIndicator + 'leave'));
+  more[0]!.act(() => more[0]!.chat(more[0]!.config.CommandIndicator + 'leave'), 'nothing');
   assert(!more[0]!.instance && more[0]!.c.map === 922010000);
   assert(![a, ...more].some((p) => p.instance));
 });
@@ -500,13 +499,13 @@ test('Guild quest: register, join in strategy time, then Sharenian stage by stag
   const bare = rest[0]!;
   for (const p of players)
     if (p !== bare)
-      p.c.items.push({ id: protectorRock, uid: 'rock' + p.c.id, quantity: 1, slot: -4, slots: 0 });
+      p.c.items.push({ id: protectorRock, uid: newUid(), quantity: 1, slot: -4, slots: 0 });
   for (const p of players) pq.enter(p, gq.door);
   advance(10000);
   assert.equal(bare.c.hp, 0, 'the air kills a member without the rock');
   assert(a.c.hp > 0);
   for (const p of players) p.c.hp = p.c.maxHp;
-  bare.c.items.push({ id: protectorRock, uid: 'rock' + bare.c.id, quantity: 1, slot: -4, slots: 0 });
+  bare.c.items.push({ id: protectorRock, uid: newUid(), quantity: 1, slot: -4, slots: 0 });
   // The castle door: three parts of the statues' pattern, each a statue longer.
   const door = a.field;
   for (let part = 1; part <= 3; part++) {
@@ -781,7 +780,7 @@ test('Amorian Challenge: both genders, the mirror, ropes, switches, gates and th
   for (const p of players) stand(p, 2);
   a.body.position = { ...a.body.position };
   const [npc] = [...hearts.npcs].find(([, n]) => n.MapleId === 9201045)!;
-  handle(a, new Writer(In.NpcSelect).i32(npc));
+  a.act(() => a.selectNpc(npc));
   assert(pq.cleared.has(5));
   assert(pq.seconds > before - 60, 'the kept time comes back');
   talk(a, 9201045);
@@ -791,9 +790,9 @@ test('Amorian Challenge: both genders, the mirror, ropes, switches, gates and th
   assert(a.give(apqItems.fang, 1));
   a.body.position = { x: 224, y: -9 };
   const [amos] = [...a.field.npcs].find(([, n]) => n.MapleId === 9201045)!;
-  handle(a, new Writer(In.NpcSelect).i32(amos));
+  a.act(() => a.selectNpc(amos));
   assert(pq.cleared.has(6) && pq.finished);
-  handle(a, new Writer(In.NpcSelect).i32(amos));
+  a.act(() => a.selectNpc(amos));
   assert(players.every((p) => p.c.map === apq.vault));
   assert.equal(pq.seconds, 60);
   advance(61000);

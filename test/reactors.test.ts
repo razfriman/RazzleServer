@@ -108,7 +108,8 @@ test('an Eye of Fire dropped on the altar raises Zakum, whose body is shielded b
 });
 
 test('a shell drops mesos in its range and its items by chance, at the world drop rate', async (t) => {
-  const { add, channel } = await world(t);
+  let rolled = 0;
+  const { add, channel } = await world(t, ':memory:', Date.now, () => rolled);
   const shell: ReactorKind = {
     path: 'Reactor/2302000.img',
     states: [
@@ -124,7 +125,7 @@ test('a shell drops mesos in its range and its items by chance, at the world dro
     map === 230010400 ? [{ kind: shell, x: 0, y: 0, flip: false, layer: 0 }] : [];
   const p = await add('Diver');
   const open = (roll: number) => {
-    t.mock.method(Math, 'random', () => roll);
+    rolled = roll;
     if (p.field.id !== 230010400) p.warp(230010400);
     // Each try opens a fresh shell on an empty floor.
     const [r] = p.field.reactors.list.values();
@@ -132,7 +133,6 @@ test('a shell drops mesos in its range and its items by chance, at the world dro
     p.field.drops.clear();
     p.body.position = { x: -40, y: 0 };
     p.field.reactors.strike(p, false, 130);
-    t.mock.restoreAll();
     return [...p.field.drops.values()];
   };
   channel.world.DropRate = 1;

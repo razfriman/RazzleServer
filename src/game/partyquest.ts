@@ -3,15 +3,13 @@
 // all; each quest adds its own rules for reactors, kills, portals and time.
 // Rules follow the game of the v55 client's day; the code is our own.
 import { Field, near, type Mob } from './field.ts';
-import { Writer } from '../protocol/packet.ts';
-import { Out } from '../protocol/opcodes.ts';
 import { award } from './combat.ts';
 import { discard, held } from '../scripts/exchange.ts';
 import { guildRules, Rank } from './guilds.ts';
 import type { Instance } from './instance.ts';
 import type { Player } from './player.ts';
 import type { Portal } from './data.ts';
-import type { Point } from '../protocol/packet.ts';
+import type { Point } from './data.ts';
 import type { Reactor } from './reactors.ts';
 
 export interface QuestSpec {
@@ -236,7 +234,7 @@ export class PartyQuest implements Instance {
   enter(p: Player, map: number, portal?: number | string) {
     if (!this.spec.maps.includes(map)) return false;
     p.warp(map, portal, false, this.field(map));
-    p.send(new Writer(Out.MapClock).u8(2).i32(this.seconds));
+    p.send({ type: 'clock', seconds: this.seconds });
     this.spec.entered?.(this, p, map);
     return true;
   }
@@ -249,7 +247,7 @@ export class PartyQuest implements Instance {
   /** Restart the clock, as when a bonus stage begins. */
   setTime(seconds: number) {
     this.deadline = this.channel.now() + seconds * 1000;
-    for (const q of this.players) q.send(new Writer(Out.MapClock).u8(2).i32(seconds));
+    for (const q of this.players) q.send({ type: 'clock', seconds });
   }
   notice(text: string) {
     for (const q of this.players) q.notice(text);
@@ -259,15 +257,15 @@ export class PartyQuest implements Instance {
     return this.players.every((q) => q.c.map === map);
   }
   wrong(field: Field) {
-    field.broadcast(new Writer(Out.MapEffect).u8(3).string('quest/party/wrong_kor'));
-    field.broadcast(new Writer(Out.MapEffect).u8(4).string('Party1/Failed'));
+    field.broadcast({ type: 'stage', ok: false });
+    field.broadcast({ type: 'sound', name: 'Field/Party1/Failed' });
   }
   /** Mark a stage clear: the clear effect, its EXP for everyone, and its portal opens. */
   clear(stage: number, field: Field) {
     if (this.cleared.has(stage)) return;
     this.cleared.add(stage);
-    field.broadcast(new Writer(Out.MapEffect).u8(3).string('quest/party/clear'));
-    field.broadcast(new Writer(Out.MapEffect).u8(4).string('Party1/Clear'));
+    field.broadcast({ type: 'stage', ok: true });
+    field.broadcast({ type: 'sound', name: 'Field/Party1/Clear' });
     const exp = this.spec.stageExp?.[stage - 1];
     if (exp)
       for (const q of this.players) {

@@ -25,7 +25,7 @@ test(
     assert(runtime.store.configureAccount('Adalyn', 0, true));
     const ada = await player(host.port, 'Adalyn', false, 60000);
     const me = () => runtime.channels[0]!.online.get('adalyn')!;
-    const at = (id: number) => me().c.items.findIndex((i) => i.id === id && i.slot > 0);
+    const at = (id: number) => me().c.items.find((i) => i.id === id && i.slot > 0)?.uid ?? 0;
     const count = (id: number) =>
       me()
         .c.items.filter((i) => i.id === id && i.slot > 0)
@@ -56,14 +56,14 @@ test(
     });
 
     // Called out, the puppy joins the snapshot beside its owner.
-    ada.send({ type: 'item', index: at(5000001) });
+    ada.send({ type: 'item', uid: at(5000001) });
     const seen = await ada.read('frame', (f) => f.companions.some((c) => c.kind === 'pet'));
     const pet = seen.companions.find((c) => c.kind === 'pet')!;
     assert.equal(pet.name, 'Brown Puppy');
     assert.equal(pet.template, 5000001);
     const owner = me().body.position;
     assert(Math.abs(pet.x - owner.x) < 120 && Math.abs(pet.y - owner.y) < 120);
-    assert.equal(me().companions.petSerial, me().c.items.find((i) => i.id === 5000001)!.serial);
+    assert.equal(me().companions.petUid, me().c.items.find((i) => i.id === 5000001)!.uid);
 
     // Walking away, the puppy trots after and catches up when its owner stops.
     ada.send({ type: 'walk', dir: 1 });
@@ -89,8 +89,8 @@ test(
     assert.equal(count(2000000), potions);
     const wear = async (id: number, slot: number) => {
       await admin('item', id);
-      await until(() => at(id) >= 0);
-      ada.send({ type: 'item', index: at(id) });
+      await until(() => at(id) > 0);
+      ada.send({ type: 'item', uid: at(id) });
       await until(() => me().c.items.some((i) => i.id === id && i.slot === slot));
     };
     await wear(1812001, -22);
@@ -122,21 +122,21 @@ test(
     item().pet!.fullness = 7;
     companions.tick(me().channel.now() + 122_000);
     await ada.read('notice', (n) => n.text.includes('is starving'));
-    assert.equal(companions.petSerial, undefined);
+    assert.equal(companions.petUid, undefined);
     assert.equal(item().pet!.fullness, 15);
 
     // Pet Food fills it up, and sometimes brings it closer.
-    ada.send({ type: 'item', index: at(5000001) });
-    await until(() => companions.petSerial !== undefined);
+    ada.send({ type: 'item', uid: at(5000001) });
+    await until(() => companions.petUid !== undefined);
     await admin('item', 2120000, 2);
-    ada.send({ type: 'item', index: at(2120000) });
+    ada.send({ type: 'item', uid: at(2120000) });
     await ada.read('notice', (n) => n.text === 'Brown Puppy enjoyed the food.');
     assert.equal(item().pet!.fullness, 45);
     assert.equal(count(2120000), 1);
 
     // Called again, it goes back to the bag.
-    ada.send({ type: 'item', index: at(5000001) });
-    await until(() => companions.petSerial === undefined);
+    ada.send({ type: 'item', uid: at(5000001) });
+    await until(() => companions.petUid === undefined);
 
     // A Silver Hawk hovers near its owner and strikes nearby monsters.
     await admin('spawn', 100100, 3);

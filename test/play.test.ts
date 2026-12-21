@@ -106,9 +106,9 @@ test(
     assert.equal(red.stack, 100);
     send({ type: 'buy', index: red.index, quantity: 10 });
     const bought = await read('stats', (s) => count(s, 2000000) === 14);
-    const stack = bought.items.findIndex((i) => i.id === 2000000 && i.slot > 0);
-    assert.equal(bought.items[stack]!.price, 25);
-    send({ type: 'sell', index: stack, quantity: 5 });
+    const stack = bought.items.find((i) => i.id === 2000000 && i.slot > 0)!;
+    assert.equal(stack.price, 25);
+    send({ type: 'sell', uid: stack.uid, quantity: 5 });
     const sold = await read('stats', (s) => count(s, 2000000) === 9);
     assert.equal(sold.meso, bought.meso + 125);
     send({ type: 'action', key: 'cancel' });
@@ -119,18 +119,17 @@ test(
     send({ type: 'npc', id: kerning.npcs.find((n) => n.name === 'Mr. Hong')!.id });
     const vault = await read('storage');
     assert.deepEqual([vault.items.length, vault.slots], [0, 16]);
-    const now = await read('stats');
     send({
       type: 'vault',
       op: 'put',
-      index: now.items.findIndex((i) => i.id === 2000000 && i.slot > 0),
+      uid: sold.items.find((i) => i.id === 2000000 && i.slot > 0)!.uid,
       quantity: 3,
     });
     const kept = await read('storage', (v) => v.items.length === 1);
     assert.deepEqual([kept.items[0]!.id, kept.items[0]!.quantity], [2000000, 3]);
     send({ type: 'vault', op: 'meso', amount: -500 });
     await read('storage', (v) => v.meso === 500);
-    send({ type: 'vault', op: 'take', index: 0 });
+    send({ type: 'vault', op: 'take', uid: kept.items[0]!.uid });
     await read('storage', (v) => v.items.length === 0);
     await read('stats', (s) => count(s, 2000000) === 9);
   },

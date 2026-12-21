@@ -1,9 +1,7 @@
 import { guildRules } from './guilds.ts';
 import { Field } from './field.ts';
-import { Writer } from '../protocol/packet.ts';
-import { Out } from '../protocol/opcodes.ts';
 import type { Player } from './player.ts';
-import type { Point } from '../protocol/packet.ts';
+import type { Point } from './data.ts';
 import type { Portal } from './data.ts';
 import type { Reactor } from './reactors.ts';
 import { award } from './combat.ts';
@@ -110,11 +108,10 @@ export class Kerning implements Instance {
     for (const p of this.players) {
       p.instance = this;
       p.warp(map, undefined, false, this.field);
-      p.send(
-        new Writer(Out.MapClock)
-          .u8(2)
-          .i32(Math.max(0, Math.ceil((this.deadline - channel.now()) / 1000))),
-      );
+      p.send({
+        type: 'clock',
+        seconds: Math.max(0, Math.ceil((this.deadline - channel.now()) / 1000)),
+      });
       p.notice(
         this.stage === 0
           ? 'Talk to Cloto. Each member except the leader needs three Ligator coupons.'
@@ -152,7 +149,7 @@ export class Kerning implements Instance {
         .filter((q) => q !== p)
         .map((q) => position(this.stage, q.body.position));
       if (!this.solution.every((i) => slots.includes(i))) {
-        this.field.broadcast(new Writer(Out.MapEffect).u8(3).string('quest/party/wrong_kor'));
+        this.field.broadcast({ type: 'stage', ok: false });
         return (
           'Have your three teammates try another combination on the ' +
           ['', 'ropes', 'cat platforms', 'barrels'][this.stage] +
@@ -160,8 +157,8 @@ export class Kerning implements Instance {
         );
       }
     }
-    this.field.broadcast(new Writer(Out.MapEffect).u8(3).string('quest/party/clear'));
-    this.field.broadcast(new Writer(Out.MapEffect).u8(4).string('Party1/Clear'));
+    this.field.broadcast({ type: 'stage', ok: true });
+    this.field.broadcast({ type: 'sound', name: 'Field/Party1/Clear' });
     for (const q of this.players) {
       award(q, [100, 200, 400, 800, 1500][this.stage]!);
       if (this.stage === 4) {
@@ -217,7 +214,7 @@ export class Trial implements Instance {
     p.instance = this;
     p.channel.instances.add(this);
     p.warp(map, undefined, false, this.field);
-    p.send(new Writer(Out.MapClock).u8(2).i32(900));
+    p.send({ type: 'clock', seconds: 900 });
     p.notice('Defeat ' + this.target + ' enemies and return to the instructor.');
   }
   kill(p: Player) {

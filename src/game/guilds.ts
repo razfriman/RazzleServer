@@ -3,10 +3,9 @@
 // writes the notice, designs the emblem and buys room for more members. The
 // guild has its own chat and a bulletin board. One directory per world, kept in
 // memory and written through to the database.
-import { Writer } from '../protocol/packet.ts';
-import { Out } from '../protocol/opcodes.ts';
 import type { GuildRow, Store } from '../server/store.ts';
 import type { Player } from './player.ts';
+import type { Signal } from './signals.ts';
 
 export const guildRules = {
   /** Mesos to found a guild, and the founder's minimum level. */
@@ -172,7 +171,7 @@ export class Guilds {
   /** The invitation waiting for this player, if it is still good. */
   invitation(p: Player) {
     const i = this.invites.get(p.c.id);
-    if (!i || i.until <= Date.now()) return;
+    if (!i || i.until <= p.channel.now()) return;
     const g = this.byId.get(i.guild);
     if (!g) return;
     return { guild: g.name, from: this.online.get(i.from)?.c.name ?? g.name };
@@ -215,14 +214,18 @@ export class Guilds {
     if (g.members.size >= g.capacity)
       return fail('Your guild is full. The master can make room for more.');
     if (this.invitation(q)) return fail(q.c.name + ' is considering another invitation.');
-    this.invites.set(q.c.id, { guild: g.id, from: p.c.id, until: Date.now() + guildRules.inviteFor });
+    this.invites.set(q.c.id, {
+      guild: g.id,
+      from: p.c.id,
+      until: p.channel.now() + guildRules.inviteFor,
+    });
     this.version++;
     return done(`Invited ${q.c.name} to ${g.name}.`);
   }
   accept(p: Player): Result {
     const i = this.invites.get(p.c.id);
     this.invites.delete(p.c.id);
-    const g = i && i.until > Date.now() ? this.byId.get(i.guild) : undefined;
+    const g = i && i.until > p.channel.now() ? this.byId.get(i.guild) : undefined;
     if (!g) return fail('That invitation has expired.');
     if (this.of(p)) return fail('You are already in a guild.');
     if (g.members.size >= g.capacity) return fail(g.name + ' is full.');
@@ -231,7 +234,7 @@ export class Guilds {
       id: p.c.id,
       name: p.c.name,
       rank: Rank.member,
-      joined: Date.now(),
+      joined: p.channel.now(),
       level: p.c.level,
       job: p.c.job,
     });
@@ -252,6 +255,25 @@ export class Guilds {
     g.members.delete(id);
     this.byMember.delete(id);
     this.version++;
+  }
+  /** Take a character about to be deleted out of their guild, or say why they can't go yet. */
+  release(store: Store, world: number, id: number): Result {
+    this.load(store, world);
+    const g = this.byMember.get(id);
+    if (!g) return done();
+    if (g.leader !== id) {
+      const name = g.members.get(id)?.name;
+      this.drop(store, g, id);
+      this.tell(g, `${name} left the guild.`);
+    } else if (g.members.size > 1)
+      return fail(`Hand ${g.name} to another member, or disband it, before deleting its master.`);
+    else {
+      store.deleteGuild(g.id);
+      this.byId.delete(g.id);
+      this.byMember.delete(id);
+      this.version++;
+    }
+    return done();
   }
   leave(p: Player): Result {
     const g = this.of(p);
@@ -375,8 +397,8 @@ export class Guilds {
   chat(p: Player, text: string): Result {
     const g = this.of(p);
     if (!g) return fail('You are not in a guild.');
-    const w = new Writer(Out.GroupMessage).u8(2).string(p.c.name).string(text.slice(0, 200));
-    for (const q of this.present(g)) q.send(w);
+    const signal: Signal = { type: 'chat', channel: 'guild', name: p.c.name, text: text.slice(0, 200) };
+    for (const q of this.present(g)) q.send(signal);
     return done();
   }
   /** Guild points, earned together, for the guild ranking. */

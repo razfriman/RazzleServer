@@ -1,11 +1,17 @@
+import { randomBytes } from 'node:crypto';
 import { levelGrowth } from './ability.ts';
 import type { Data } from './data.ts';
-import type { Reader } from '../protocol/packet.ts';
 import { experience } from './experience.ts';
 
 export interface Item {
-  serial?: string;
-  uid?: string;
+  /**
+   * This stack's own identity, for as long as it exists. It moves with the
+   * item between bags, floors, storage and listings, and no two things in the
+   * game ever share one: requests name items by it, never by position.
+   */
+  uid: number;
+  /** From the Cash Shop: it can't be dropped, stored, traded or upgraded. */
+  cash?: true;
   slots?: number;
   successes?: number;
   bonus?: Partial<Record<import('./data.ts').Bonus, number>>;
@@ -58,52 +64,67 @@ export interface Character {
   questKills?: Record<number, Record<number, number>>;
   kills: number;
 }
+/** The parts of a character that rise and fall. */
+export type Stat =
+  | 'level'
+  | 'job'
+  | 'str'
+  | 'dex'
+  | 'int'
+  | 'luk'
+  | 'hp'
+  | 'maxHp'
+  | 'mp'
+  | 'maxMp'
+  | 'ap'
+  | 'sp'
+  | 'exp'
+  | 'fame'
+  | 'meso';
+/** A fresh item identity: 53 random bits, so it stays exact as a JavaScript number. */
+export const newUid = () => Number(randomBytes(8).readBigUInt64LE() >> 11n) || 1;
+/** Some of a stack, to move elsewhere: all of it keeps its identity, a part becomes a new item. */
+export const split = (item: Item, quantity: number): Item => ({
+  ...structuredClone(item),
+  uid: quantity === item.quantity ? item.uid : newUid(),
+  quantity,
+});
 export const bagSize = 24;
 export const maxMeso = 2147483647;
 export const tab = (id: number) => Math.floor(id / 1000000);
 export function validName(name: string, data: Data) {
   return /^[a-zA-Z0-9]{4,12}$/.test(name) && !data.forbidden.has(name.toLowerCase());
 }
+/** The parts of a new character's look, as the creation data lists the choices for each. */
+type LookPart = 'Faces' | 'Hairs' | 'HairColors' | 'Skins' | 'Tops' | 'Bottoms' | 'Shoes' | 'Weapons';
+/** A new character as its player asks for it: a name, a look and four dice. */
+export interface Birth {
+  name: string;
+  look: Record<LookPart, number>;
+  str: number;
+  dex: number;
+  int: number;
+  luk: number;
+}
+/** Make the character, or nothing when the name, look or dice aren't ones the game allows. */
 export function createCharacter(
-  r: Reader,
+  birth: Birth,
   data: Data,
   account: number,
   gender: number,
   world: number,
   map: number,
 ): Character | undefined {
-  const name = r.string(32);
-  const face = r.i32(),
-    hair = r.i32(),
-    color = r.i32(),
-    skin = r.i32();
-  const top = r.i32(),
-    bottom = r.i32(),
-    shoes = r.i32(),
-    weapon = r.i32();
-  const str = r.u8(),
-    dex = r.u8(),
-    int = r.u8(),
-    luk = r.u8();
-  const options = {
-    Faces: face,
-    Hairs: hair,
-    HairColors: color,
-    Skins: skin,
-    Tops: top,
-    Bottoms: bottom,
-    Shoes: shoes,
-    Weapons: weapon,
-  };
+  const { name, look, str, dex, int, luk } = birth;
+  const sex = gender ? 'Female' : 'Male';
   if (
     !validName(name, data) ||
-    (Object.keys(options) as (keyof typeof options)[]).some(
-      (key) => !data.creation[`${gender ? 'Female' : 'Male'}${key}`]?.includes(options[key]),
-    )
+    Object.entries(look).some(([part, id]) => !data.creation[`${sex}${part as LookPart}`]?.includes(id))
   )
     return;
   if (str + dex + int + luk !== 25 || Math.min(str, dex, int, luk) < 4) return;
-  const items = [top, bottom, shoes, weapon].map((id, i) => ({
+  const items = [look.Tops, look.Bottoms, look.Shoes, look.Weapons].map((id, i) => ({
+    uid: newUid(),
     id,
     slot: [-5, -6, -7, -11][i]!,
     quantity: 1,
@@ -115,9 +136,9 @@ export function createCharacter(
     world,
     name,
     gender,
-    skin,
-    face,
-    hair: hair + color,
+    skin: look.Skins,
+    face: look.Faces,
+    hair: look.Hairs + look.HairColors,
     level: 1,
     job: 0,
     str,

@@ -6,15 +6,12 @@ import type { Player } from '../game/player.ts';
 import { canLearn, jobList } from '../game/jobs.ts';
 import { damageMob } from '../game/combat.ts';
 import { zakumParts } from '../game/reactorscripts.ts';
-import { Out } from '../protocol/opcodes.ts';
-import { Writer } from '../protocol/packet.ts';
-import { permanent, type Stat } from '../protocol/character.ts';
-import { bagSize } from '../game/character.ts';
+import type { Stat } from '../game/character.ts';
+import { bagSize, newUid } from '../game/character.ts';
 import { find } from '../game/inventory.ts';
 import { bestAmmo, bestGear, bodySlot, perfect } from '../game/gear.ts';
 import { PartyQuest } from '../game/partyquest.ts';
 import { setQuestState } from '../game/questbook.ts';
-import { randomBytes } from 'node:crypto';
 import type { AdminFlags, Command, Event } from './messages.ts';
 
 type AdminCommand = Extract<Command, { type: 'admin' }>;
@@ -67,12 +64,11 @@ export class AdminTools {
         const id = msg.id ?? 0,
           count = Math.max(1, Math.min(1000, value || 1));
         if (!data.items.has(id)) return this.notice('No such item.');
-        // Cash Shop items come one at a time, each with its own serial, as from the locker.
+        // Cash Shop items come one at a time, as from the locker.
         if (data.items.get(id)?.IsCash) {
           let made = 0;
           for (let i = 0; i < Math.min(count, 10); i++) {
-            const serial = (randomBytes(8).readBigUInt64LE() >> 1n).toString();
-            if (p.give(id, 1, { id, slot: 0, quantity: 0, serial })) made++;
+            if (p.give(id, 1, { uid: newUid(), id, slot: 0, quantity: 1, cash: true })) made++;
           }
           return this.notice(
             made ? `Gave ${made} × ${data.names.Items[id] ?? id}.` : 'No room in that inventory tab.',
@@ -141,7 +137,7 @@ export class AdminTools {
           levels = data.skills.get(id);
         if (!levels) return this.notice('No such skill.');
         const max = Object.keys(levels).length;
-        return this.setSkill(id, Math.max(0, Math.min(max, value)), max);
+        return this.setSkill(id, Math.max(0, Math.min(max, value)));
       }
       case 'maxSkills': {
         const n = this.masterSkills();
@@ -204,7 +200,7 @@ export class AdminTools {
       if (canLearn(c, id)) {
         const max = Object.keys(levels).length;
         if ((c.skills[id] ?? 0) < max) {
-          this.setSkill(id, max, max);
+          this.setSkill(id, max);
           n++;
         }
       }
@@ -293,16 +289,14 @@ export class AdminTools {
                       .join(' ');
     store.audit(c.name, msg.op, detail);
   }
-  private setSkill(id: number, level: number, max: number) {
+  private setSkill(id: number, level: number) {
     const { c } = this.p;
     if (level) c.skills[id] = level;
     else delete c.skills[id];
     // An administrator's skill needs no mastery book.
     if (this.p.data.skillMasters.has(id)) (c.masters ??= {})[id] = Math.max(c.masters[id] ?? 0, level);
     this.p.dirty = true;
-    this.p.send(
-      new Writer(Out.SkillsAddPoint).u8(1).i16(1).i32(id).i32(level).i32(max).i64(permanent).u8(4),
-    );
+    this.p.stats();
   }
   /** Up to 40 matches by id prefix or name, names that start with the query first. */
   search(kind: Kind, query: string) {

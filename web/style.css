@@ -17,12 +17,16 @@
   --panel: #132940ee;
   --rim: #593221;
 }
+html {
+  overscroll-behavior: none;
+}
 body {
   margin: 0;
   background: #65bbdd;
   overflow: hidden;
   user-select: none;
-  touch-action: manipulation;
+  /* Lists scroll, but nothing pinches or double-taps to zoom. */
+  touch-action: pan-x pan-y;
   /* No long-press callout on touch screens either. */
   -webkit-touch-callout: none;
 }
@@ -55,7 +59,7 @@ button {
   transition:
     filter 0.13s,
     transform 0.13s;
-  touch-action: manipulation;
+  touch-action: pan-x pan-y;
 }
 button:hover {
   filter: brightness(1.14);
@@ -94,7 +98,8 @@ svg {
 }
 #home,
 #game,
-#world {
+#world,
+#words {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -113,19 +118,12 @@ svg {
     0 1px 5px #142433,
     0 0 9px #142433;
 }
-nav,
 #status,
 #where {
   position: absolute;
   display: flex;
   align-items: center;
 }
-nav {
-  right: 24px;
-  top: 22px;
-  gap: 9px;
-}
-nav button,
 #status,
 #where {
   background: #122840dc;
@@ -133,25 +131,6 @@ nav button,
   box-shadow:
     0 2px 4px #152c4544,
     inset 0 2px #ffffff17;
-}
-nav button {
-  padding: 0;
-  width: 45px;
-  height: 45px;
-  border-radius: 50%;
-  font-size: 25px;
-}
-nav svg {
-  height: 22px;
-  fill: none;
-  stroke: white;
-  stroke-width: 2.4;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-[aria-pressed='false'] .playing,
-[aria-pressed='true'] .muted {
-  display: none;
 }
 #status {
   left: 24px;
@@ -304,6 +283,10 @@ dialog .error {
 #world {
   touch-action: none;
 }
+/* Names, balloons, numbers and bars, always at the screen's full resolution. */
+#words {
+  pointer-events: none;
+}
 #where {
   left: 20px;
   top: 20px;
@@ -420,16 +403,6 @@ kbd {
     top: 8px;
     padding: 5px 10px;
     font-size: 12px;
-  }
-  nav {
-    top: 10px;
-    right: 10px;
-    gap: 5px;
-  }
-  nav button {
-    width: 36px;
-    height: 36px;
-    font-size: 21px;
   }
   #status {
     left: 10px;
@@ -1018,7 +991,8 @@ kbd {
   height: 30px;
   padding: 0 14px;
 }
-#home[data-step='title'] #corner,
+#home[data-step='title'] #bt-start,
+#home[data-step='title'] #bt-wselect,
 #home[data-step='world'] #bt-wselect {
   display: none;
 }
@@ -1423,8 +1397,7 @@ kbd {
   font-size: 12px;
 }
 /* HUD chips over the field share the status bar's dark panels. */
-.client #where,
-.client nav button {
+.client #where {
   border: 1px solid #0b0d11;
   background: linear-gradient(#454b56f0, #1f2228f0);
   box-shadow:
@@ -1443,25 +1416,6 @@ kbd {
 }
 .client #where span {
   font-size: calc(11px * var(--ui, 1));
-}
-.client nav {
-  top: 10px;
-  right: 10px;
-  gap: 8px;
-}
-.client nav button {
-  width: calc(38px * var(--ui, 1));
-  height: calc(38px * var(--ui, 1));
-  border-radius: 10px;
-  font-size: calc(19px * var(--ui, 1));
-  transition: filter 0.12s;
-}
-.client nav button:hover {
-  filter: brightness(1.25);
-  transform: none;
-}
-.client nav svg {
-  height: 55%;
 }
 .slot,
 .slot * {
@@ -2850,10 +2804,10 @@ body.binding .cap:not(.fixed) {
   justify-content: center;
   gap: 5px;
 }
-.w-keys .board .row:nth-child(2) {
+.w-keys .board .row:nth-child(3) {
   padding-left: 18px;
 }
-.w-keys .board .row:nth-child(3) {
+.w-keys .board .row:nth-child(4) {
   padding-left: 30px;
 }
 .w-keys .cap,
@@ -4218,6 +4172,63 @@ body.binding .cap:not(.fixed) {
   min-width: 96px;
 }
 
+/* What else to do about the clicked player. */
+.pmenu .row {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+.pmenu .row .cb {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+.w.w-profile {
+  width: 330px;
+}
+.w-profile .cols {
+  display: grid;
+  grid-template-columns: 120px 1fr;
+  gap: 12px;
+  align-items: center;
+}
+.w-profile .portrait {
+  width: 120px;
+  height: 150px;
+  border: 1px solid #c3cfdf;
+  border-radius: 9px;
+  background: linear-gradient(#dff1ff, #f7fbff);
+}
+.w-profile dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 10px;
+  margin: 0;
+  color: #22304a;
+  font-size: 13px;
+}
+.w-profile dt {
+  color: #59647a;
+  font-weight: 700;
+}
+.w-profile dd {
+  margin: 0;
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+.w-profile footer {
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+}
+.w-profile footer .cb {
+  flex: 1;
+  min-width: 0;
+  padding: 0 8px;
+}
+
 /* Trade: each side's nine slots and mesos above your own items. */
 .w.w-swap {
   width: 460px;
@@ -4832,7 +4843,9 @@ body.binding .cap:not(.fixed) {
   display: flex;
   gap: 8px;
 }
-.amount-row input.amount {
+.amount-row input.amount,
+.win-amount #content > input,
+.win-amount #content > select {
   flex: 1;
   min-width: 0;
   height: 40px;
@@ -4847,9 +4860,17 @@ body.binding .cap:not(.fixed) {
     sans-serif;
   text-align: right;
 }
-.amount-row input.amount:focus {
+.amount-row input.amount:focus,
+.win-amount #content > input:focus,
+.win-amount #content > select:focus {
   border-color: #ffb357;
   outline: 3px solid #ffb3573d;
+}
+.win-amount #content > input,
+.win-amount #content > select {
+  width: 100%;
+  font-size: 14px;
+  text-align: left;
 }
 .amount-row .cb {
   height: 40px;
@@ -5617,7 +5638,8 @@ svg.emblem {
   color: #59647a;
   font-weight: 800;
 }
-.spform .check input {
+.spform .check input,
+.w-special .check input {
   flex: none;
   width: 18px;
   height: 18px;
@@ -6540,7 +6562,8 @@ svg.emblem {
 }
 
 /* ---- Monster Carnival: the score bar under the clock, and its window ---- */
-#carnival-bar {
+#carnival-bar,
+#coconut-bar {
   position: absolute;
   z-index: 12;
   left: 50%;
@@ -6557,7 +6580,8 @@ svg.emblem {
   color: #fff;
   font: 800 calc(14px * var(--ui, 1)) / 1 var(--font, system-ui);
 }
-#carnival-bar .side {
+#carnival-bar .side,
+#coconut-bar .side {
   display: flex;
   align-items: baseline;
   gap: calc(6px * var(--ui, 1));
@@ -6565,25 +6589,31 @@ svg.emblem {
   border-radius: 999px;
   white-space: nowrap;
 }
-#carnival-bar .side b {
+#carnival-bar .side b,
+#coconut-bar .side b {
   font-size: 0.75em;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   opacity: 0.85;
 }
-#carnival-bar .red {
+#carnival-bar .red,
+#coconut-bar .red {
   background: linear-gradient(#e2574c, #a8261c);
 }
-#carnival-bar .blue {
+#carnival-bar .blue,
+#coconut-bar .blue {
   background: linear-gradient(#4f8be8, #2350a8);
 }
-#carnival-bar .you {
+#carnival-bar .you,
+#coconut-bar .you {
   background: linear-gradient(#ffb357, #e0730f);
 }
-#carnival-bar .mine {
+#carnival-bar .mine,
+#coconut-bar .mine {
   box-shadow: inset 0 0 0 2px #fff;
 }
-#carnival-bar button {
+#carnival-bar button,
+#coconut-bar button {
   min-height: 0;
   padding: calc(5px * var(--ui, 1)) calc(12px * var(--ui, 1));
   font-size: 0.8em;
@@ -6672,7 +6702,8 @@ svg.emblem {
 body.boss-bar #clock {
   top: 62px;
 }
-body.boss-bar #carnival-bar {
+body.boss-bar #carnival-bar,
+body.boss-bar #coconut-bar {
   top: calc(62px + 44px * var(--ui, 1));
 }
 
@@ -6742,13 +6773,18 @@ body.boss-bar #carnival-bar {
 body.boss-bar #quiz-card {
   top: calc(62px + 44px * var(--ui, 1));
 }
+
+/* Snowball: each side's snowman, under its progress. */
+#coconut-bar .side small {
+  font-size: 0.7em;
+  opacity: 0.85;
+}
 /* Buffs running on the player, with what is left of each, and skills cooling down. */
 #timers {
   position: absolute;
   z-index: 11;
   right: 12px;
-  /* Under the buttons in the corner; the zoom below scales this too. */
-  top: calc(40px + 24px / var(--ui, 1));
+  top: calc(10px / var(--ui, 1));
   display: flex;
   flex-flow: row-reverse wrap;
   gap: 4px;
@@ -6867,4 +6903,59 @@ body.boss-bar #quiz-card {
   #touch {
     bottom: calc(204px * var(--ui, 1));
   }
+}
+
+/* Upgrade scrolls, and what a slot shows while something is held over it. */
+.slot.over {
+  outline: 2px solid #f0a24a;
+  outline-offset: -2px;
+}
+.w-special .slots.gear {
+  display: grid;
+  grid-template-columns: repeat(6, 44px);
+  gap: 6px;
+  padding: 4px;
+  max-height: 200px;
+  margin: 8px 0;
+  overflow: auto;
+}
+.w-special .slot[aria-pressed='true'] {
+  outline: 2px solid #f08a24;
+  outline-offset: -2px;
+}
+.w-special .slot.worn {
+  background: #fff4dc;
+}
+.cap img.expression,
+.pic img.expression {
+  max-width: 82%;
+  image-rendering: pixelated;
+}
+.petwords {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 8px;
+}
+.petwords small {
+  width: 100%;
+  color: #59647a;
+  font-weight: 700;
+}
+.petwords .chip,
+.petwords .chip:hover,
+.petwords .chip:active {
+  padding: 3px 9px;
+  border: 1px solid #c3cfdf;
+  border-radius: 11px;
+  background: #fff;
+  box-shadow: none;
+  color: #22304a;
+  font:
+    800 11.5px Nunito,
+    sans-serif;
+  text-shadow: none;
+}
+.petwords .chip:hover {
+  border-color: #f0a24a;
 }

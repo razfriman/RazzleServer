@@ -1,8 +1,7 @@
 // The best equipment for a job, for administrators who want a character ready
 // to play at once: one piece for every body slot, with the best stat roll the
 // game allows and every upgrade slot open.
-import { randomUUID } from 'node:crypto';
-import type { Item } from './character.ts';
+import { newUid, type Item } from './character.ts';
 import { bonuses, type Data, type ItemInfo } from './data.ts';
 
 /** The body slot each kind of equipment goes in, by its ID's first four digits. */
@@ -106,7 +105,7 @@ export function perfect(data: Data, id: number): Item {
   const ref = data.items.get(id)!;
   const bonus: Item['bonus'] = {};
   for (const k of bonuses) if (ref[k]) bonus[k] = k === 'Health' || k === 'Mana' ? 25 : 5;
-  return { id, uid: randomUUID(), quantity: 1, slot: 0, slots: ref.UpgradesAvailable ?? 0, bonus };
+  return { id, uid: newUid(), quantity: 1, slot: 0, slots: ref.UpgradesAvailable ?? 0, bonus };
 }
 /**
  * The strongest ammunition a job uses, if any: stars for claws, arrows for bows

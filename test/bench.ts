@@ -1,50 +1,14 @@
 // Compare revisions under the same Node version and machine load.
 // Timings are diagnostics, not CI thresholds.
-import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
 import { settings } from '../src/config.ts';
 import { startBrowser } from '../src/browser/host.ts';
-import { Out } from '../src/protocol/opcodes.ts';
-import { Reader, Writer } from '../src/protocol/packet.ts';
 import { Runtime } from '../src/server/runtime.ts';
 import { player } from './web.ts';
 
 const results: Record<string, number> = {};
 function percentile(samples: number[], p: number) {
   return samples.sort((a, b) => a - b)[Math.ceil(samples.length * p) - 1]!;
-}
-function measure(name: string, iterations: number, work: () => number) {
-  let check = 0;
-  const samples = [];
-  for (let round = 0; round < 9; round++) {
-    const start = performance.now();
-    for (let i = 0; i < iterations; i++) check += work();
-    if (round >= 2) samples.push(((performance.now() - start) * 1e6) / iterations);
-  }
-  assert(check > 0);
-  results[name + 'Ns'] = Math.round(percentile(samples, 0.5));
-}
-
-function packet() {
-  return new Writer(Out.RemotePlayerChat)
-    .i32(732)
-    .bool(false)
-    .string('Meet at the training grounds!')
-    .bool(true)
-    .build();
-}
-function codec() {
-  const plain = packet();
-  measure('read', 150000, () => {
-    const r = new Reader(plain);
-    return r.u8() + r.i32() + r.u8() + r.string().length + r.u8();
-  });
-  measure('write', 100000, () => packet().length);
-  // Count distinct backing stores held by 20k small serialized packets, including
-  // slab slack. This excludes JS object overhead and temporary allocations.
-  const stores = new Set<ArrayBufferLike>();
-  for (let i = 0; i < 20000; i++) stores.add(packet().buffer);
-  results.retainedBytesPerPacket = Math.round([...stores].reduce((n, b) => n + b.byteLength, 0) / 20000);
 }
 // Sixteen browser players on one map, one walking. Measures how evenly the
 // 30 Hz frames arrive and how many bytes each player receives a second.
@@ -130,7 +94,6 @@ async function hunt() {
     server.close();
   }
 }
-codec();
 await loopback();
 await hunt();
 console.log(JSON.stringify(results));

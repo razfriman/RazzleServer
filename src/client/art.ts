@@ -2,16 +2,20 @@
 // optional: until an asset arrives, or when no client archive is installed,
 // callers fall back to the built-in pixel sprites.
 import type { Look, LookFrame, MapScene, SkillArt, Sprite } from '../wz/assets.ts';
-import { forget, keep, snap } from './kept.ts';
-export { pixelGrid } from './kept.ts';
+import { figures } from './kept.ts';
+import { packOf, unpacker } from './packs.ts';
 export type { Look, MapScene, SkillArt, Sprite };
 type Pen = CanvasRenderingContext2D;
 
 export let available = false;
+/** Names the server's art as it is; what is asked for by it can be kept for good. */
+let version = '';
 export async function probe() {
   try {
     const r = await fetch('/wz/status');
-    available = r.ok && !!(await r.json()).available;
+    const status = r.ok ? ((await r.json()) as { available: boolean; version: string }) : undefined;
+    available = !!status?.available;
+    version = status?.version ?? '';
   } catch {
     available = false;
   }
@@ -41,34 +45,88 @@ export function setArtMode(next: ArtMode) {
     // The choice lasts for this visit.
   }
   images.clear();
-  forget();
+  blobs.clear();
+  packs.clear();
+  figures.forget();
   for (const f of listeners) f();
 }
 export const onArtMode = (f: () => void) => listeners.add(f);
 /** The query a /wz/ URL carries for the current art mode. */
-export const artQuery = () => (mode === 'original' ? '' : '?art=' + mode);
+export const artQuery = () => '?v=' + version + (mode === 'original' ? '' : '&art=' + mode);
 
 // An image counts as ready once the browser has decoded it off the main
 // thread. Drawing one that is merely loaded decodes it there, mid-frame,
 // which stutters when new monsters or players come into view.
-const images = new Map<string, { img: HTMLImageElement; ready: boolean }>();
+interface Entry {
+  img?: HTMLImageElement;
+  ready: boolean;
+}
+const images = new Map<string, Entry>();
+/** Pictures that came in a pack and have not been drawn yet. */
+const blobs = new Map<string, Blob>();
+const packs = new Map<string, Promise<void>>();
 const path = (src: string) => src.split('/').map(encodeURIComponent).join('/');
+function decode(entry: Entry, url: string, done?: () => void) {
+  const img = (entry.img = new Image());
+  img.src = url;
+  void img
+    .decode()
+    .then(
+      () => (entry.ready = true),
+      () => (entry.ready = img.complete && img.naturalWidth > 0),
+    )
+    .finally(done);
+}
+function start(src: string, entry: Entry) {
+  const blob = blobs.get(src);
+  if (!blob) return decode(entry, '/wz/png/' + path(src) + artQuery());
+  blobs.delete(src);
+  const url = URL.createObjectURL(blob);
+  decode(entry, url, () => URL.revokeObjectURL(url));
+}
 export function image(src: string) {
   let entry = images.get(src);
   if (!entry) {
-    const img = new Image();
-    const made = { img, ready: false };
-    img.src = '/wz/png/' + path(src) + artQuery();
-    img.decode().then(
-      () => (made.ready = true),
-      () => (made.ready = img.complete && img.naturalWidth > 0),
-    );
-    images.set(src, made);
-    entry = made;
+    images.set(src, (entry = { ready: false }));
+    const pack = blobs.has(src) ? undefined : packOf(src);
+    if (!pack) start(src, entry);
+    else {
+      const waiting = entry;
+      // Whatever the pack turned out not to hold is asked for by itself.
+      void open(pack).then(() => waiting.img ?? (images.get(src) === waiting && start(src, waiting)));
+    }
   }
   return entry.ready ? entry.img : undefined;
 }
+/** Fetch a pack once. Its pictures can be drawn as each arrives, before the rest have. */
+function open(id: string) {
+  let work = packs.get(id);
+  if (!work) packs.set(id, (work = unpack(id).catch(() => undefined)));
+  return work;
+}
+async function unpack(id: string) {
+  const asked = mode;
+  const r = await patiently(`/wz/pack/${path(id)}${artQuery()}`);
+  if (!r.ok || !r.body) return;
+  const feed = unpacker(({ src, type, body }) => {
+    if (mode !== asked) return;
+    const entry = images.get(src);
+    if (entry?.img) return;
+    // An empty one is large, and comes by itself.
+    if (body.length) blobs.set(src, new Blob([body as Uint8Array<ArrayBuffer>], { type }));
+    if (entry) start(src, entry);
+  });
+  const reader = r.body.getReader();
+  for (let part = await reader.read(); !part.done; part = await reader.read()) feed(part.value);
+}
 
+/** Fetch art, waiting when the server asks this visitor to slow down. */
+async function patiently(url: string, tries = 6): Promise<Response> {
+  const r = await fetch(url);
+  if (r.status !== 429 || !tries) return r;
+  await new Promise((done) => setTimeout(done, 1000 * (Number(r.headers.get('Retry-After')) || 1)));
+  return patiently(url, tries - 1);
+}
 // JSON documents keyed by URL: undefined while loading, null when missing.
 const docs = new Map<string, unknown>();
 const pending = new Map<string, Promise<unknown>>();
@@ -78,7 +136,7 @@ export function load<T>(url: string): T | undefined {
   docs.set(url, undefined);
   pending.set(
     url,
-    fetch(url)
+    patiently(url + '?v=' + version)
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null)
       .then((v) => {
@@ -109,6 +167,9 @@ export const skill = (id: number) => load<SkillArt>(`/wz/skill/${id}.json`);
 export const length = (frames: { delay?: number }[]) =>
   frames.reduce((n, f) => n + Math.max(30, f.delay ?? 100), 0);
 export const look = (key: string) => load<Look>(`/wz/look/${key}.json`);
+/** The expressions of the face in a look's key, each placed from the brow. */
+export const faces = (key: string) =>
+  load<Record<string, Sprite[]>>(`/wz/face/${key.split('.')[1]!.padStart(5, '0')}.json`);
 
 const totals = new WeakMap<object, number>();
 /** Pick the frame of a looping animation at time t, in milliseconds. */
@@ -132,11 +193,11 @@ export function draw(c: Pen, s: Sprite, x: number, y: number, flip = false, alph
   if (alpha !== 1) c.globalAlpha = alpha;
   if (flip) {
     c.save();
-    c.translate(snap(x), snap(y));
+    c.translate(figures.snap(x), figures.snap(y));
     c.scale(-1, 1);
     c.drawImage(img, s.x, s.y, s.w + seam, s.h + seam);
     c.restore();
-  } else c.drawImage(img, snap(x + s.x), snap(y + s.y), s.w + seam, s.h + seam);
+  } else c.drawImage(img, figures.snap(x + s.x), figures.snap(y + s.y), s.w + seam, s.h + seam);
   if (alpha !== 1) c.globalAlpha = 1;
   return true;
 }
@@ -233,6 +294,10 @@ export function scenery(s: MapScene, seam = 0.6) {
     if (!p.frames.length) return [];
     const lefts = p.frames.map((f) => (p.flip ? -f.x - f.w - seam : f.x));
     return {
+      x: p.x,
+      y: p.y,
+      flip: p.flip,
+      nut: p.nut,
       left: p.x + Math.min(...lefts) - 1,
       top: p.y + top(p.frames) - 1,
       right: p.x + Math.max(...p.frames.map((f, i) => lefts[i]! + f.w + seam)) + 1,
@@ -241,6 +306,8 @@ export function scenery(s: MapScene, seam = 0.6) {
     };
   });
 }
+
+export type Piece = ReturnType<typeof scenery>[number];
 
 /** Character actions in the order a renderer should try them. */
 export function lookFrame(l: Look, action: string, t: number, loop = true) {
@@ -251,6 +318,21 @@ const warmed = new WeakSet<Look>();
 /** Start loading the images of one of a look's poses. */
 export function warm(l: Look, action: string) {
   for (const f of l.actions[action] ?? []) for (const p of f.parts) image(p.src);
+}
+// A frame of a look with each expression on it, made once so it can be kept as a picture.
+const expressive = new WeakMap<LookFrame, Map<Sprite, LookFrame>>();
+/** The same frame pulling another face, when it shows one at all. */
+function withFace(frame: LookFrame, face: Sprite) {
+  if (!frame.face) return frame;
+  let made = expressive.get(frame);
+  if (!made) expressive.set(frame, (made = new Map()));
+  let out = made.get(face);
+  if (!out) {
+    const [at, x, y] = frame.face;
+    const parts = frame.parts.map((p, i) => (i === at ? { ...face, x: x + face.x, y: y + face.y } : p));
+    made.set(face, (out = { ...frame, parts }));
+  }
+  return out;
 }
 function figure({ parts }: LookFrame) {
   const left = Math.min(...parts.map((p) => p.x)),
@@ -276,6 +358,7 @@ export function drawLook(
   right: boolean,
   loop = true,
   kept = false,
+  face?: Sprite,
 ) {
   if (!warmed.has(l)) {
     warmed.add(l);
@@ -298,9 +381,11 @@ export function drawLook(
     [action, t],
     [l.stand, 0],
   ] as const) {
-    const frame = lookFrame(l, name, time, loop);
+    let frame = lookFrame(l, name, time, loop);
+    // Until the expression's picture has loaded, the everyday face stays on.
+    if (frame && face && image(face.src)) frame = withFace(frame, face);
     if (!frame || !frame.parts.map((p) => image(p.src)).every(Boolean)) continue;
-    if (kept && frame.parts.length) keep(c, frame, x, y, () => figure(frame), right);
+    if (kept && frame.parts.length) figures.keep(c, frame, x, y, () => figure(frame), right);
     else for (const p of frame.parts) draw(c, p, x, y, right);
     return true;
   }

@@ -4,7 +4,7 @@ import test from 'node:test';
 import WebSocket from 'ws';
 import { settings } from '../src/config.ts';
 import { startBrowser } from '../src/browser/host.ts';
-import { Motion } from '../src/browser/physics.ts';
+import { Motion } from '../src/client/physics.ts';
 import { Runtime } from '../src/server/runtime.ts';
 import { connect, player } from './web.ts';
 
@@ -94,12 +94,12 @@ test(
     await read('error');
     send({ type: 'enter', id, channel: 0 });
     assert.equal((await read('field')).self, id);
-    // A second sign-in to the same account is refused while the first plays.
+    // Someone without the password cannot disturb the one who is playing.
     const twice = connect(host.port, 9500);
     others.push(twice.ws);
     await twice.read('hello');
-    twice.send({ type: 'login', name: 'Online', password: 'testing', register: false });
-    assert.equal((await twice.read('error')).text, 'Account already in use.');
+    twice.send({ type: 'login', name: 'Online', password: 'guesswork', register: false });
+    assert.match((await twice.read('error')).text, /Check your account/);
     const friend = await player(host.port, 'Friend', true, 9500);
     others.push(friend.ws);
     send({ type: 'chat', text: 'hello from the first' });

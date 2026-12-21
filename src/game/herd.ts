@@ -1,11 +1,11 @@
-// Monster movement for fields a browser player controls, after the original
-// client's controller logic. Each monster stands or walks in a random direction
+// How a map's monsters move, after the original client. Each monster stands or walks in a random direction
 // for a second or two at its own speed, turns at the ends of its platform and
 // at walls, hops if it can, flinches when hit and then follows its attacker.
-import type { Mob } from '../game/field.ts';
-import type { Line, Point } from './messages.ts';
-import { linesAt, surface, type Wall } from './physics.ts';
-import { point } from '../game/data.ts';
+import type { Mob } from './field.ts';
+import type { Line, Point } from '../browser/messages.ts';
+import { linesAt, surface, type Wall } from '../client/physics.ts';
+import { point } from './data.ts';
+import type { Dice } from './dice.ts';
 
 /** How a monster template moves, from its Mob.img info and animations. */
 export interface Gait {
@@ -59,7 +59,7 @@ export function act(stance: number): MobAct {
   return named[stance >> 1] ?? 'stand';
 }
 
-/** Per-monster controller state, kept by whoever controls the field. */
+/** What a monster is doing, kept from one step to the next. */
 interface Brain {
   x: number;
   y: number;
@@ -79,24 +79,30 @@ const gravity = 2000,
   knockSpeed = 90,
   hitTime = 600,
   chaseTime = 12000;
-const random = (lo: number, hi: number) => lo + Math.random() * (hi - lo);
 
+/** The monsters of one map. */
 export class Herd {
   private brains = new Map<number, Brain>();
   private readonly lines: Line[];
   private readonly walls: Wall[];
   private readonly gaitOf: (template: number) => Gait;
   private readonly target: (id: number) => Point | undefined;
+  private readonly random: Dice;
   constructor(
     lines: Line[],
     walls: Wall[],
     gaitOf: (template: number) => Gait,
     target: (id: number) => Point | undefined,
+    random: Dice,
   ) {
     this.lines = lines;
     this.walls = walls;
     this.gaitOf = gaitOf;
     this.target = target;
+    this.random = random;
+  }
+  private between(lo: number, hi: number) {
+    return lo + this.random() * (hi - lo);
   }
 
   /** Advance every monster by dt seconds. */
@@ -162,7 +168,7 @@ export class Herd {
         vy: 0,
         act: 'stand',
         left: !!(m.stance & 1),
-        until: now + random(300, 1600),
+        until: now + this.between(300, 1600),
         foothold: floor?.id ?? m.foothold,
         hitAt: m.knockAt ?? 0,
         bumps: 0,
@@ -194,7 +200,7 @@ export class Herd {
     b.vx = 0;
     if (!g.move && !g.fly) {
       b.act = 'stand';
-      b.until = now + random(1600, 2400);
+      b.until = now + this.between(1600, 2400);
       return;
     }
     const prey = this.chasing(m, now) ? this.target(m.hitBy!) : undefined;
@@ -208,16 +214,16 @@ export class Herd {
     }
     if (b.act === 'stand' || b.act === 'hit') {
       b.act = 'move';
-      b.left = Math.random() < 0.5;
-    } else if (g.jump && !g.fly && Math.random() < 0.25) {
+      b.left = this.random() < 0.5;
+    } else if (g.jump && !g.fly && this.random() < 0.25) {
       b.act = 'jump';
       b.vy = -hopSpeed;
     } else {
-      const pick = Math.floor(Math.random() * 3);
+      const pick = Math.floor(this.random() * 3);
       b.act = pick === 0 ? 'stand' : 'move';
       if (pick) b.left = pick === 2;
     }
-    b.until = now + random(1600, 2600);
+    b.until = now + this.between(1600, 2600);
   }
 
   private move(m: Mob, b: Brain, g: Gait, dt: number) {

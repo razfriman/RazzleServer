@@ -1,13 +1,12 @@
+import { useItem } from '../src/game/economy.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { grant } from '../src/game/inventory.ts';
 import { skillCap, skillRefusal } from '../src/game/ability.ts';
 import { canLearn } from '../src/game/jobs.ts';
 import { cast } from '../src/game/skills.ts';
-import { In } from '../src/protocol/opcodes.ts';
-import { Writer } from '../src/protocol/packet.ts';
 import type { Player } from '../src/game/player.ts';
-import { converse, data, handle, talkOwn, world } from './world.ts';
+import { converse, data, talkOwn, world } from './world.ts';
 
 /** A level 120 Crusader at Leafre's Forest of the Priest, as a fourth-job candidate. */
 async function crusader(add: (name: string) => Promise<Player>, name: string) {
@@ -54,7 +53,7 @@ test('fourth-job skills stop at their master level; books raise it or teach hidd
   const read = (id: number) => {
     assert(grant(c, data, id, 1));
     const item = c.items.find((i) => i.id === id && i.slot > 0)!;
-    handle(p, new Writer(In.UseItem).i16(item.slot).i32(id));
+    p.act(() => useItem(p, item));
     return !c.items.includes(item);
   };
   // The Maple Hero skill book always works and brings Maple Warrior in at 10.

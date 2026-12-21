@@ -2,6 +2,7 @@
 // bubbles) drifting over the field for as long as the server says, drawn on a
 // canvas of their own above the map so the field's renderer stays untouched.
 import * as art from './art.ts';
+import { fitWindow } from './screen.ts';
 import type { Sprite } from '../wz/assets.ts';
 
 interface Flake {
@@ -75,13 +76,9 @@ export class Weather {
   private tick(now: number) {
     this.frame = 0;
     const { canvas, ctx } = this;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const w = canvas.clientWidth,
-      h = canvas.clientHeight;
-    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
-      canvas.width = Math.round(w * dpr);
-      canvas.height = Math.round(h * dpr);
-    }
+    const dpr = fitWindow(canvas);
+    const w = innerWidth,
+      h = innerHeight;
     const dt = Math.min(0.05, this.last ? (now - this.last) / 1000 : 0);
     this.last = now;
     this.sprites ??= art.frames(this.src);

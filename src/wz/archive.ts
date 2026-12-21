@@ -192,6 +192,8 @@ export interface Directory {
 /** Everything that reads client data: one archive file, or a folder of split ones. */
 export interface WzSource {
   readonly version: number;
+  /** Tells these files from any others: their names, sizes and when they last changed. */
+  readonly stamp: string;
   readonly root: Directory;
   has(path: string): boolean;
   list(path: string): { dirs: string[]; images: string[] } | undefined;
@@ -228,6 +230,7 @@ export class Archive implements WzSource {
   private readonly start: number;
   private hash = 0;
   readonly version: number;
+  readonly stamp: string;
   readonly region: Region;
   private readonly key: KeyStream;
   /**
@@ -244,6 +247,8 @@ export class Archive implements WzSource {
     const opts =
       typeof options === 'number' ? { version: options, cacheSize } : { cacheSize, ...options };
     this.fd = openSync(path, 'r');
+    const { size: bytes, mtimeMs } = fstatSync(this.fd);
+    this.stamp = [basename(path), bytes, mtimeMs].join(':');
     this.limit = opts.cacheSize ?? 256;
     try {
       const head = this.read(0, 16);
@@ -592,6 +597,7 @@ function rgb565(v: number, out: Buffer, o: number) {
  */
 export class ArchiveSet implements WzSource {
   readonly version: number;
+  readonly stamp: string;
   readonly root: Directory;
   private readonly parts = new Map<string, Archive>();
   private base?: Archive;
@@ -614,6 +620,7 @@ export class ArchiveSet implements WzSource {
     }
     if (!this.parts.size && !this.base) throw new WzError('No client archives found');
     this.version = (this.parts.values().next().value ?? this.base)!.version;
+    this.stamp = [this.base, ...this.parts.values()].map((a) => a?.stamp).join();
     const dirs = new Map<string, Directory>();
     // A lone Data.wz keeps its own folders; split files add theirs.
     if (this.base)

@@ -13,11 +13,24 @@ export const settings = z
     WebPort: port.default(3000),
     // Host names a reverse proxy forwards to this server, such as play.example.com.
     PublicHosts: z.array(z.string().regex(/^[a-z0-9.-]{1,253}$/i)).default([]),
+    // Proxies whose word is taken for a visitor's address, as addresses or ranges.
+    // The defaults are this machine and Docker's own networks.
+    TrustedProxies: z
+      .array(z.string().regex(/^[0-9a-f.:]+(\/\d{1,3})?$/i))
+      .default(['127.0.0.0/8', '::1/128', '172.16.0.0/12']),
+    // How many connections one visitor may hold at a time.
+    MaxConnectionsPerVisitor: z.int().positive().default(12),
     CacheFolder: z.string().default('Data/DataCache'),
     ClientArchive: z.string().default('Data/WZ'),
     // Our own art and sound to draw in place of the client's, mirroring archive paths.
     ReplacementFolder: z.string().default('assets/replacements'),
-    Database: z.string().min(1).default('Data/DB/razzle.sqlite'),
+    // Settings files kept from before the new layout still name the old default
+    // file, which can't be read any more. It is left alone, and a new one begun.
+    Database: z
+      .string()
+      .min(1)
+      .default('Data/DB/world.sqlite')
+      .transform((file) => (file === 'Data/DB/razzle.sqlite' ? 'Data/DB/world.sqlite' : file)),
     DefaultMapId: z.int().nonnegative().default(180000000),
     EnableAutoRegister: z.boolean().default(true),
     MetricsIntervalSeconds: z.int().min(0).max(3600).default(0),

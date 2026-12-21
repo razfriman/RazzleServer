@@ -63,10 +63,10 @@ function eosRock(p: Player, floors: number[]): Script {
       yield say('You need an Eos Rock Scroll. They are sold on the tower floors.');
       return;
     }
-    const taken = remove(copy, scroll, 1);
+    remove(copy, scroll, 1);
     p.store.save(copy);
     Object.assign(p.c, copy);
-    p.send(taken);
+    p.stats();
     p.warp(map);
   };
 }
@@ -149,7 +149,7 @@ export function salon(p: Player, kind: Makeover, vip: boolean): Script {
         ))
       )
         return;
-      id = options[Math.floor(Math.random() * options.length)]!;
+      id = options[Math.floor(p.channel.random() * options.length)]!;
     }
     if (!p.money(-fee)) {
       yield say(`You need ${fee.toLocaleString('en-US')} mesos.`);

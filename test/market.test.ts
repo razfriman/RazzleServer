@@ -28,8 +28,8 @@ test(
     const buyer = () => online.get('bonnie')!;
     const count = (p: ReturnType<typeof seller>, id: number) =>
       p.c.items.filter((i) => i.id === id && i.slot > 0).reduce((n, i) => n + i.quantity, 0);
-    const index = (p: ReturnType<typeof seller>, id: number) =>
-      p.c.items.findIndex((i) => i.id === id && i.slot > 0);
+    const uid = (p: ReturnType<typeof seller>, id: number) =>
+      p.c.items.find((i) => i.id === id && i.slot > 0)!.uid;
 
     // Some etc. items and potions to sell.
     const etc = 4000000;
@@ -43,7 +43,7 @@ test(
     assert.deepEqual(view.results, []);
 
     // Selling part of a stack; a price is required and the stack shrinks.
-    ada.send({ type: 'market', op: 'sell', index: index(seller(), etc), quantity: 8, price: 5000 });
+    ada.send({ type: 'market', op: 'sell', uid: uid(seller(), etc), quantity: 8, price: 5000 });
     view = await ada.read('market');
     assert.equal(count(seller(), etc), 12);
     assert.equal(view.results.length, 1);
@@ -53,12 +53,12 @@ test(
 
     // Cash items can't be listed.
     assert(grant(seller().c, runtime.data, 5000000, 1));
-    ada.send({ type: 'market', op: 'sell', index: index(seller(), 5000000), price: 10 });
+    ada.send({ type: 'market', op: 'sell', uid: uid(seller(), 5000000), price: 10 });
     await ada.read('notice', (n) => n.text === 'That item cannot be sold on the Trading Post.');
     await ada.read('market');
 
     // A second listing, in the Use tab, which Adalyn then takes back.
-    ada.send({ type: 'market', op: 'sell', index: index(seller(), 2000000), quantity: 1, price: 50 });
+    ada.send({ type: 'market', op: 'sell', uid: uid(seller(), 2000000), quantity: 1, price: 50 });
     view = await ada.read('market');
     assert.equal(count(seller(), 2000000), potions - 1);
     const potionListing = view.mine.find((l) => l.item.id === 2000000)!;
@@ -113,7 +113,7 @@ test(
     await ada.read('market');
 
     // Unsold listings come back after a week.
-    ada.send({ type: 'market', op: 'sell', index: index(seller(), etc), quantity: 2, price: 99 });
+    ada.send({ type: 'market', op: 'sell', uid: uid(seller(), etc), quantity: 2, price: 99 });
     view = await ada.read('market');
     const stale = view.mine[0]!;
     const later = Date.now() + (market.days * 86400000 + 1000);

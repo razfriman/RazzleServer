@@ -1,7 +1,8 @@
-// How many device pixels to draw for each CSS pixel. A phone or a 4K laptop
-// may ask for four times the pixels its graphics can fill in time, and then a
-// slightly softer picture that moves smoothly is the better one.
-const steps = [2, 1.5, 1];
+// How many device pixels to draw the field's art with for each CSS pixel: all
+// the screen has, unless that is more than its graphics can fill in time. Then
+// slightly softer art that moves smoothly is the better choice. Words and bars
+// have a canvas of their own and never lose a pixel.
+const steps = [Infinity, 2, 1.5, 1];
 /** Frames to judge by (or this many milliseconds, if sooner), and to let pass after a change while pictures are made anew. */
 const judged = 120,
   longest = 3000,

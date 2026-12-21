@@ -57,7 +57,7 @@ test(
     await rowdy.read('broadcast', (b) => b.text === 'Server restarts at noon');
 
     // Reports list until resolved.
-    runtime.store.report(rowdy.id, mod.id, 1, 'Testing reports');
+    runtime.store.addReport(rowdy.id, mod.id, 1, 'Testing reports');
     mod.send({ type: 'mod', op: 'list' });
     const reports = (await mod.read('moderation')).reports;
     assert.equal(reports[0]?.description, 'Testing reports');

@@ -1,8 +1,5 @@
-import { Writer, type Reader } from '../protocol/packet.ts';
-import { Out } from '../protocol/opcodes.ts';
-import { appearance, itemData, update } from '../protocol/character.ts';
-import { maxMeso, tab, type Item } from './character.ts';
-import { canTrade, find, grant, remove } from './inventory.ts';
+import { maxMeso, split, type Item } from './character.ts';
+import { canTrade, grant, held, remove } from './inventory.ts';
 import { permits } from './data.ts';
 import type { Player } from './player.ts';
 
@@ -11,8 +8,10 @@ interface Listing {
   bundles: number;
   price: number;
 }
-const packet = (code: number) => new Writer(Out.PlayerInteraction).u8(code);
 export { permits };
+/** Items a stall can offer, and customers it holds. */
+const shelves = 16,
+  seats = 3;
 /** Stalls keep this far from each other and from portals. */
 const spacing = 130;
 /**
@@ -74,6 +73,7 @@ export class Merchant {
       open: this.open,
       permit: this.permit,
       listings: this.listings.map(({ item, bundles, price }) => ({
+        uid: item.uid,
         id: item.id,
         name: names[item.id] ?? 'Item ' + item.id,
         each: item.quantity,
@@ -84,116 +84,93 @@ export class Merchant {
       chat: this.chat,
     };
   }
-  private broadcast(w: Writer) {
-    for (const p of this.users.values()) p.send(w);
+  /** Everyone inside sees the stall again. */
+  private changed() {
+    for (const p of this.users.values()) p.send({ type: 'community' });
   }
-  private content(w: Writer) {
-    w.u8(this.listings.length);
-    for (const { item, bundles, price } of this.listings) {
-      w.i16(bundles).i16(item.quantity).i32(price);
-      itemData(w, item, this.owner.data);
-    }
-    return w;
-  }
-  announce() {
-    return new Writer(Out.AnnounceBox)
-      .i32(this.owner.c.id)
-      .u8(4)
-      .i32(this.owner.c.id)
-      .string(this.description)
-      .zeros(2)
-      .u8(this.users.size)
-      .u8(4)
-      .u8(0);
-  }
+  /** Come in as a customer. False when there is no room, or the stall is closed. */
   visit(p: Player) {
-    const seat = [1, 2, 3].find((n) => !this.users.has(n));
-    if (!this.open || seat === undefined || p.busy || p.field !== this.owner.field)
-      return p.send(packet(10).u8(1).u8(10));
-    this.broadcast(appearance(packet(4).u8(seat), p.c).string(p.c.name));
+    const seat = Array.from({ length: seats }, (_, i) => i + 1).find((n) => !this.users.has(n));
+    if (!this.open || seat === undefined || p.busy || p.field !== this.owner.field) return false;
     this.join(p, seat);
-    this.owner.field.broadcast(this.announce());
+    return true;
   }
   private join(p: Player, seat: number) {
     p.merchant = this;
     this.users.set(seat, p);
-    const w = packet(5).u8(4).u8(4).u8(seat);
-    for (const [slot, user] of this.users) appearance(w.u8(slot), user.c).string(user.c.name);
-    p.send(this.content(w.u8(255).string(this.description).u8(16)));
+    this.changed();
   }
+  /** Leave the stall; its owner leaving closes it. */
   leave(p: Player) {
-    const field = this.owner.field;
+    this.changed();
     if (p === this.owner) {
-      if (this.open) {
-        field.stalls.delete(p.c.id);
-        field.broadcast(new Writer(Out.AnnounceBox).i32(p.c.id).u8(0));
-      }
-      this.broadcast(packet(10).u8(0).u8(2));
+      if (this.open) this.owner.field.stalls.delete(p.c.id);
       for (const user of this.users.values()) user.merchant = undefined;
       this.users.clear();
-    } else {
-      for (const [seat, user] of this.users)
-        if (user === p) {
-          this.broadcast(packet(10).u8(seat).u8(2));
-          this.users.delete(seat);
-          p.merchant = undefined;
-          field.broadcast(this.announce());
-        }
+      return;
     }
+    for (const [seat, user] of this.users) if (user === p) this.users.delete(seat);
+    p.merchant = undefined;
   }
-  private list(r: Reader) {
-    const type = r.u8(),
-      slot = r.i16(),
-      bundles = r.i16(),
-      quantity = r.i16(),
-      price = r.i32();
-    const item = find(this.owner.c, type, slot);
+  /** Whether this player may still change what is on sale. */
+  private arranging(p: Player) {
+    return p === this.owner && !this.open;
+  }
+  /** Put so many bundles of a bag item up for sale. */
+  list(p: Player, item: Item, bundles: number, each: number, price: number) {
     if (
-      !item ||
-      slot <= 0 ||
+      !this.arranging(p) ||
+      item.slot <= 0 ||
       bundles <= 0 ||
-      quantity <= 0 ||
+      each <= 0 ||
       price <= 0 ||
-      bundles * quantity > item.quantity ||
-      this.listings.length >= 16
+      bundles * each > item.quantity ||
+      this.listings.length >= shelves ||
+      !canTrade(this.owner.data.items.get(item.id)) ||
+      this.listings.some((entry) => entry.item.uid === item.uid)
     )
       return;
-    if (!canTrade(this.owner.data.items.get(item.id))) return;
-    if (this.listings.some((entry) => tab(entry.item.id) === type && entry.item.slot === slot)) return;
-    this.listings.push({ item: { ...item, quantity }, price, bundles });
-    this.broadcast(this.content(packet(25)));
+    this.listings.push({ item: { ...item, quantity: each }, price, bundles });
+    this.changed();
   }
-  private buy(p: Player, index: number, n: number) {
-    const listing = this.listings[index];
-    if (!listing || n <= 0 || n > listing.bundles) return;
+  unlist(p: Player, uid: number) {
+    if (!this.arranging(p)) return;
+    this.listings = this.listings.filter((l) => l.item.uid !== uid);
+    this.changed();
+  }
+  /** Let customers in. */
+  start(p: Player) {
+    if (!this.arranging(p) || !this.listings.length) return;
+    this.open = true;
+    p.field.stalls.set(p.c.id, this);
+  }
+  say(p: Player, text: string) {
+    this.chat = [...this.chat, p.c.name + ' : ' + text].slice(-20);
+    this.changed();
+  }
+  buy(p: Player, uid: number, n: number) {
+    const listing = this.listings.find((l) => l.item.uid === uid);
+    if (!this.open || p === this.owner || !listing || n <= 0 || n > listing.bundles) return;
     const { item, price } = listing;
     const cost = n * price,
       quantity = n * item.quantity;
     const seller = structuredClone(this.owner.c),
       buyer = structuredClone(p.c);
-    const source = find(seller, tab(item.id), item.slot);
-    if (
-      !source ||
-      source.id !== item.id ||
-      source.quantity < quantity ||
-      buyer.meso < cost ||
-      seller.meso + cost > maxMeso
-    )
+    const source = held(seller, item.uid);
+    if (!source || source.quantity < quantity || buyer.meso < cost || seller.meso + cost > maxMeso)
       return;
-    const changes = grant(buyer, p.data, item.id, quantity, item);
-    if (!changes) return p.notice('Please make room in your inventory.');
-    const sold = remove(seller, source, quantity);
+    if (!grant(buyer, p.data, item.id, quantity, split(source, quantity)))
+      return p.notice('Please make room in your inventory.');
+    remove(seller, source, quantity);
     seller.meso += cost;
     buyer.meso -= cost;
     this.owner.commitTrade(seller, buyer);
     Object.assign(this.owner.c, seller);
     Object.assign(p.c, buyer);
     listing.bundles -= n;
-    this.owner.send(sold);
-    this.owner.send(update(seller, 'meso'));
-    for (const w of changes) p.send(w);
-    p.send(update(buyer, 'meso'));
-    this.broadcast(this.content(packet(25)));
+    this.owner.stats();
+    p.stats();
+    this.changed();
     const name = p.data.names.Items[item.id] ?? 'an item';
     this.owner.notice(
       `${p.c.name} bought ${quantity} × ${name} for ${cost.toLocaleString('en')} mesos.`,
@@ -201,31 +178,6 @@ export class Merchant {
     if (this.listings.every((l) => l.bundles === 0)) {
       this.owner.notice('Everything sold, so your stall has closed.');
       this.leave(this.owner);
-    }
-  }
-  handle(p: Player, code: number, r: Reader) {
-    if (code === 10) return this.leave(p);
-    if (code === 6) {
-      const seat = [...this.users].find(([, user]) => user === p)![0];
-      const line = p.c.name + ' : ' + r.string(150);
-      this.chat = [...this.chat, line].slice(-20);
-      return this.broadcast(packet(6).u8(8).u8(seat).string(line));
-    }
-    if (p !== this.owner) {
-      if (code === 23 && this.open) this.buy(p, r.u8(), r.i16());
-      return;
-    }
-    if (this.open) return;
-    if (code === 22) this.list(r);
-    if (code === 27) {
-      const index = r.i16();
-      if (index >= 0 && index < this.listings.length) this.listings.splice(index, 1);
-      this.broadcast(this.content(packet(25)));
-    }
-    if ((code === 30 || code === 11) && this.listings.length) {
-      this.open = true;
-      p.field.stalls.set(p.c.id, this);
-      p.field.broadcast(this.announce());
     }
   }
 }

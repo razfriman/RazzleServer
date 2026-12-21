@@ -1,8 +1,6 @@
 // Moderation for administrators: see who is online, kick, ban, mute, send a
 // world-wide announcement and read player reports. Every action is written to
 // the audit log, along with other administrator tools that change the world.
-import { Writer } from '../protocol/packet.ts';
-import { Out } from '../protocol/opcodes.ts';
 import type { Player } from './player.ts';
 
 export const moderationOps = [
@@ -62,7 +60,7 @@ export function moderate(
     case 'broadcast': {
       const text = arg.text?.trim().slice(0, 180);
       if (!text) return 'Type a message to send.';
-      p.announce(new Writer(Out.Notice).u8(0).string(text));
+      p.announce({ type: 'broadcast', text });
       log('broadcast', text);
       return 'Sent to everyone in the world.';
     }
@@ -80,7 +78,7 @@ export function moderate(
     }
     case 'summon': {
       if (!target || target === p) return name + ' is not online.';
-      if (target.instance || target.inTransit || !target.warp(p.c.map))
+      if (target.instance || target.inTransit || !target.warp(p.c.map, { ...p.body.position }))
         return 'Cannot bring ' + target.c.name + ' here right now.';
       target.notice('An administrator brought you here.');
       log('summon', target.c.name);

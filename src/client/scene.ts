@@ -1,13 +1,16 @@
 import type { Actor, Companion, Frame, MapView, Point, ReactorView } from '../browser/messages.ts';
+import type { SnowballView } from '../game/gmevents.ts';
 import { hero, monster, treasure } from './sprites.ts';
 import * as art from './art.ts';
-import { keep, measure } from './kept.ts';
+import { figures, measure, words } from './kept.ts';
+import { fitWindow } from './screen.ts';
 import { Sharpness } from './sharpness.ts';
 import { Turf } from './turf.ts';
 import { music, sfx } from './sound.ts';
 import type { Minimap } from './minimap.ts';
 import { drawEmblem } from './emblem.ts';
 import type { Predictor } from './predict.ts';
+import { faceTime } from './faces.ts';
 import type { Sprite } from '../wz/assets.ts';
 import type { MobShow } from '../game/mobai.ts';
 const mobSound = (template: number, kind: string) => `Mob/${String(template).padStart(7, '0')}/${kind}`;
@@ -22,7 +25,7 @@ function ailments(c: Pen, list: [number, number][], x: number, y: number, now: n
 }
 type Pen = CanvasRenderingContext2D;
 function label(c: Pen, text: string, x: number, y: number, fg = '#fff', bg = '#152538dc') {
-  keep(c, 'label' + fg + bg + text, x, y, () => {
+  words.keep(c, 'label' + fg + bg + text, x, y, () => {
     const font = '900 14px Nunito, sans-serif';
     const width = Math.ceil(measure(font, text)) + 16;
     return {
@@ -45,7 +48,7 @@ function label(c: Pen, text: string, x: number, y: number, fg = '#fff', bg = '#1
 }
 // The original client's small square name tag below a character.
 function tag(c: Pen, text: string, x: number, y: number, fg = '#fff') {
-  keep(c, 'tag' + fg + text, x, y, () => {
+  words.keep(c, 'tag' + fg + text, x, y, () => {
     const font = '700 12px Nunito, sans-serif';
     const width = Math.ceil(measure(font, text)) + 8;
     return {
@@ -83,7 +86,7 @@ function stallSign(
   const w = text + iconW + (game && inside >= 3 ? 74 : 52),
     h = 30;
   const key = ['sign', !!icon && !!art.image(icon.src), permit, inside, game, title].join();
-  keep(c, key, x, y, () => ({
+  words.keep(c, key, x, y, () => ({
     left: -w / 2 - 2,
     top: -h - 2,
     width: w + 4,
@@ -146,7 +149,7 @@ function paintSign(
 }
 /** A guild's name under a member's, with its emblem to the left as the client shows it. */
 function guildTag(c: Pen, g: NonNullable<Actor['guild']>, x: number, y: number) {
-  keep(c, 'guild' + g.join(), x, y, () => {
+  words.keep(c, 'guild' + g.join(), x, y, () => {
     const [name, shape, back, mark, colour] = g;
     const font = '700 12px Nunito, sans-serif';
     const emblem = shape !== undefined && back && mark !== undefined && colour;
@@ -174,7 +177,7 @@ function guildTag(c: Pen, g: NonNullable<Actor['guild']>, x: number, y: number) 
 function questMark(c: Pen, mark: 'new' | 'busy' | 'ready', x: number, y: number, now: number) {
   const r = 13,
     out = r * 2.2;
-  keep(c, 'quest' + mark, x, y + Math.sin(now / 260) * 3, () => ({
+  words.keep(c, 'quest' + mark, x, y + Math.sin(now / 260) * 3, () => ({
     left: -out,
     top: -out,
     width: out * 2,
@@ -234,7 +237,7 @@ function hpBar(c: Pen, x: number, y: number, frac: number, width = 54) {
     c.roundRect(-width / 2, 0, fill, 5, 2.5);
     c.fill();
   };
-  keep(c, ['hp', tone, fill, width].join(), x, y, () => ({ ...box, paint }));
+  words.keep(c, ['hp', tone, fill, width].join(), x, y, () => ({ ...box, paint }));
 }
 /** Combo orbs circle the warrior: the skill's own orb art, else a golden glow. */
 function comboOrbs(c: Pen, n: number, x: number, y: number, now: number) {
@@ -260,7 +263,7 @@ function comboOrbs(c: Pen, n: number, x: number, y: number, now: number) {
   c.globalAlpha = 1;
 }
 function shadow(c: Pen, x: number, y: number) {
-  keep(c, 'shadow', x, y, () => ({
+  figures.keep(c, 'shadow', x, y, () => ({
     left: -23,
     top: -5,
     width: 46,
@@ -332,7 +335,7 @@ const tickMs = 1000 / 30,
 const balloonTime = 5000;
 /** A line of chat over a player's head, in the client's style: a rounded box with a tail. */
 function balloon(c: Pen, lines: string[], x: number, y: number, mine: boolean) {
-  keep(c, 'say' + mine + lines.join('\n'), x, y, () => {
+  words.keep(c, 'say' + mine + lines.join('\n'), x, y, () => {
     const font = '700 13px Nunito, sans-serif';
     const width = Math.ceil(Math.max(28, ...lines.map((l) => measure(font, l)))) + 18,
       height = lines.length * 16 + 11,
@@ -365,7 +368,7 @@ function balloon(c: Pen, lines: string[], x: number, y: number, mine: boolean) {
 }
 /** A number or word that jumps off whoever was hit. */
 function popup(c: Pen, text: string, color: string, x: number, y: number) {
-  keep(c, 'pop' + color + text, x, y, () => {
+  words.keep(c, 'pop' + color + text, x, y, () => {
     const font = '1000 25px Nunito';
     const width = Math.ceil(measure(font, text)) + 8;
     return {
@@ -422,6 +425,9 @@ function timed(hat: Sprite[], pet: Sprite[]) {
 export class Scene {
   private canvas: HTMLCanvasElement;
   private ctx: Pen;
+  /** The canvas for words and bars, above the art's and always as fine as the screen. */
+  private readonly inked: HTMLCanvasElement;
+  private readonly ink: Pen;
   private backdrop = new Image();
   private field?: MapView;
   /** Drawn each frame with everyone's position, when present. */
@@ -450,6 +456,34 @@ export class Scene {
   /** When each pet's or summon's current action began, to start its animation. */
   private acts = new Map<number, { act: string; since: number }>();
   private drops = new Map<number, { start: number; from?: Point }>();
+  /** Coconut Harvest: each touched coconut's look (1 shaken, 2 fallen, 3 burst), hits, and when it last changed. */
+  private nuts = new Map<string, { state: number; hits: number; since: number }>();
+  /** Snowball's lanes, from the server, and where each ball was drawn last, to roll it smoothly. */
+  private snow?: SnowballView;
+  private rolled = [0, 0];
+  snowball(view: SnowballView | undefined) {
+    if (!view) this.rolled = [0, 0];
+    this.snow = view;
+  }
+  /** Coconut Harvest's coconuts, from the server; none ends the round. */
+  coconuts(list: readonly (readonly [string, number, number])[] | undefined) {
+    if (!list) return this.nuts.clear();
+    const now = performance.now();
+    for (const [name, state, hits] of list) {
+      const was = this.nuts.get(name);
+      if (was && was.state === state && was.hits === hits) continue;
+      this.nuts.set(name, { state, hits, since: now });
+      // Each coconut look carries the client's own sound for its hit, burst and fall.
+      if (was?.state !== state || was.hits !== hits)
+        sfx(
+          state === 2
+            ? 'Field/Coconut/Fall'
+            : state === 3
+              ? 'Field/Coconut/Broken'
+              : 'Field/Coconut/Hit',
+        );
+    }
+  }
   /** Reactors by id, with the state a hit left and when, to play its hit animation. */
   private reactors = new Map<number, ReactorView & { from: number; since: number }>();
   private taken: (Frame['drops'][number] & { by: number; start: number })[] = [];
@@ -457,8 +491,46 @@ export class Scene {
   /** Moves this player's own character ahead of the server, when the page has one running. */
   predictor?: Predictor;
   private balloons = new Map<number, { lines: string[]; start: number }>();
+  /** Faces being pulled, by player. */
+  private expressions = new Map<number, { face: string; start: number }>();
+  /** What a pet does and says in answer to its owner, by the pet's id. */
+  private answers = new Map<number, { act: string; lines: string[]; start: number }>();
+  /** Whether the station's ship is in, and since when, if that was seen to happen. */
+  private ship?: { docked: boolean; since: number };
+  setShip(docked: boolean) {
+    this.ship = { docked, since: this.ship ? performance.now() : -Infinity };
+  }
+  express(id: number, face: string) {
+    this.expressions.set(id, { face, start: performance.now() });
+  }
+  /** Someone tried an upgrade scroll: the client's burst over them, and its sound. */
+  scrolled(id: number, success: boolean) {
+    const at = this.positions.get(id);
+    if (!at) return;
+    const name = success ? 'Success' : 'Failure';
+    sfx('Game/Enchant' + name);
+    void art.framesReady('Effect/BasicEff.img/Enchant/' + name).then((frames) => {
+      if (frames.length)
+        this.effects.push({ frames, start: performance.now(), at, follow: id, flip: false });
+    });
+  }
+  petSays(owner: number, act: string, text: string) {
+    this.answers.set(owner * 4, { act, lines: this.wrap(text), start: performance.now() });
+  }
   private pops: { text: string; at: Point; start: number; color: string }[] = [];
   private camera?: Point;
+  /** Draw a coconut someone has hit, unless it hangs still again. True when nothing more is to be drawn. */
+  private shaken(c: Pen, s: art.MapScene, { nut, x, y, flip }: art.Piece, now: number) {
+    const state = this.nuts.get(nut!.name);
+    const look = state && s.nuts?.[nut!.look];
+    if (!look) return false;
+    // A shaken coconut plays its hit once; a fallen or burst one plays out, then is gone.
+    const anim = state.state === 2 ? look.fall : state.state === 3 ? look.burst : look.hit;
+    const since = now - state.since;
+    if (since >= anim.reduce((n, f) => n + Math.max(30, f.delay ?? 100), 0)) return state.state >= 2;
+    art.animate(c, [art.frameAt(anim, since, false).frame], 0, x, y, flip, 1, 0.6);
+    return true;
+  }
   /** The client's scenery and the scene it came from, or the turf drawn without it. */
   private scenery: ReturnType<typeof art.scenery> = [];
   private sceneryOf?: art.MapScene;
@@ -501,7 +573,9 @@ export class Scene {
   /** How late messages have lately come after the fastest, and how far behind the view runs for it. */
   private jitter = 0;
   private delay = leastDelay;
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, inked: HTMLCanvasElement) {
+    this.inked = inked;
+    this.ink = inked.getContext('2d')!;
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d', { alpha: false })!;
   }
@@ -550,6 +624,9 @@ export class Scene {
     this.snaps = [];
     this.offset = Infinity;
     this.balloons.clear();
+    this.expressions.clear();
+    this.answers.clear();
+    this.ship = undefined;
     this.swings.clear();
     this.mobs.clear();
     this.acts.clear();
@@ -673,8 +750,8 @@ export class Scene {
         this.mobs.delete(id);
       }
   }
-  /** Show what a player said over their head. */
-  say(id: number, text: string) {
+  /** Break what someone says into the lines of a balloon. */
+  private wrap(text: string) {
     const c = this.ctx;
     c.save();
     c.font = '700 13px Nunito, sans-serif';
@@ -690,6 +767,11 @@ export class Scene {
     c.restore();
     if (line) lines.push(line);
     if (lines.length > 6) lines.splice(6, Infinity, '…');
+    return lines;
+  }
+  /** Show what a player said over their head. */
+  say(id: number, text: string) {
+    const lines = this.wrap(text);
     if (lines.length) this.balloons.set(id, { lines, start: performance.now() });
   }
   pickup(id: number, by: number) {
@@ -824,14 +906,14 @@ export class Scene {
     if (m.kind === 'stall') {
       this.signs.set(
         'stall:' + Math.floor(m.id / 4),
-        stallSign(c, m.name, m.template, Number(m.act), x, y - 92),
+        stallSign(this.ink, m.name, m.template, Number(m.act), x, y - 92),
       );
       return;
     }
     if (m.kind === 'game') {
       this.signs.set(
         'game:' + (-m.id - 1),
-        stallSign(c, m.name, m.template, Number(m.act), x, y - 92, true),
+        stallSign(this.ink, m.name, m.template, Number(m.act), x, y - 92, true),
       );
       return;
     }
@@ -870,6 +952,25 @@ export class Scene {
       art.frames(base + 'stand');
     // The art faces left; mirror it to face right.
     const loop = m.act !== 'attack1' && m.act !== 'summoned';
+    // A pet answering its owner acts it out once, unless it has to run after them.
+    const answer = m.kind === 'pet' ? this.answers.get(m.id) : undefined;
+    if (answer) {
+      const played = art.frames(base + answer.act),
+        since = now - answer.start;
+      const left = balloonTime - since;
+      if (left <= 0) this.answers.delete(m.id);
+      else if (answer.lines.length) {
+        this.ink.globalAlpha = Math.min(1, left / 250);
+        balloon(this.ink, answer.lines, x, y - (frames?.[0] ? -frames[0].y : 40) - 8, false);
+        this.ink.globalAlpha = 1;
+      }
+      const still = m.act !== 'move' && m.act !== 'jump' && m.act !== 'hang';
+      if (still && played?.length && since < Math.max(1500, art.length(played))) {
+        art.animate(c, played, since, x, y, !m.left);
+        if (m.name) tag(this.ink, m.name, x, y + 2, '#fff4c8');
+        return;
+      }
+    }
     if (frames?.length)
       art.animate(c, frames, loop ? now + m.id * 131 : Math.min(t, 1500), x, y, !m.left);
     // A pet's hat has a frame for each of the pet's, without their timing.
@@ -878,7 +979,7 @@ export class Scene {
       const worn = art.frames(hat + m.act) ?? art.frames(hat + 'stand0');
       if (worn?.length) art.animate(c, timed(worn, frames), now + m.id * 131, x, y, !m.left);
     }
-    if (m.kind === 'pet' && m.name) tag(c, m.name, x, y + 2, '#fff4c8');
+    if (m.kind === 'pet' && m.name) tag(this.ink, m.name, x, y + 2, '#fff4c8');
   }
   /**
    * Everything the field shows right now, as drawn: positions are the
@@ -922,6 +1023,10 @@ export class Scene {
         look: p.look,
         ...(p.orbs && { orbs: p.orbs }),
         ...(p.ailments && { ailments: p.ailments }),
+        ...(p.chair && { chair: p.chair }),
+        ...(now - (this.expressions.get(p.id)?.start ?? -Infinity) < faceTime && {
+          face: this.expressions.get(p.id)!.face,
+        }),
       })),
       mobs: (v?.mobs ?? []).map(({ p, x, y }) => ({
         id: p.id,
@@ -947,8 +1052,10 @@ export class Scene {
         template: p.template,
         name: p.name,
         act: p.act,
+        ...(this.answers.has(p.id) && { says: this.answers.get(p.id)!.lines.join(' ') }),
         ...at(x, y),
       })),
+      ...(this.ship && { ship: this.ship.docked ? 'docked' : 'away' }),
       npcs: field.npcs.map((n) => ({
         id: n.id,
         template: n.template,
@@ -1038,15 +1145,13 @@ export class Scene {
       frame = this.frame;
     if (!field || !frame) return;
     const c = this.ctx,
-      canvas = this.canvas,
-      dpr = Math.min(devicePixelRatio, this.sharpness.cap);
-    const cw = Math.round(innerWidth * dpr),
-      ch = Math.round(innerHeight * dpr);
-    if (canvas.width !== cw || canvas.height !== ch) {
-      canvas.width = cw;
-      canvas.height = ch;
-    }
-    const scale = dpr * Math.max(0.66, Math.min(innerWidth / 980, innerHeight / 620, 1.75));
+      ink = this.ink,
+      dpr = fitWindow(this.canvas, this.sharpness.cap),
+      fine = fitWindow(this.inked);
+    const { width: cw, height: ch } = this.canvas;
+    const zoom = Math.max(0.66, Math.min(innerWidth / 980, innerHeight / 620, 1.75)),
+      scale = dpr * zoom,
+      inkScale = fine * zoom;
     const w = cw / scale,
       h = ch / scale;
     this.sharpness.frame(now - this.last, devicePixelRatio);
@@ -1056,8 +1161,9 @@ export class Scene {
     const mine = view?.players.find((v) => v.p.id === field.self);
     if (!view || !mine) return;
     // Your own character answers your keys at once instead of waiting for the server.
+    // Seated, you stay where the server sat you until you move.
     const own = this.predictor?.at(now);
-    if (own) {
+    if (own && (mine.p.act !== 'sit' || own.moving || own.climbing || own.act !== 'stand')) {
       mine.x = own.x;
       mine.y = own.y;
       mine.vx = own.moving ? 1 : 0;
@@ -1093,8 +1199,12 @@ export class Scene {
     // Offsets land on whole device pixels so the camera glides in 1-pixel steps.
     const ox = Math.round((w / 2 - center.x) * scale) / scale,
       oy = Math.round((h * anchor - center.y) * scale) / scale;
-    art.pixelGrid(scale);
-    this.transform = { ox, oy, zoom: scale / dpr };
+    figures.pixelGrid(scale);
+    words.pixelGrid(inkScale);
+    this.transform = { ox, oy, zoom };
+    ink.setTransform(1, 0, 0, 1, 0, 0);
+    ink.clearRect(0, 0, this.inked.width, this.inked.height);
+    ink.setTransform(inkScale, 0, 0, inkScale, Math.round(ox * inkScale), Math.round(oy * inkScale));
     c.setTransform(scale, 0, 0, scale, 0, 0);
     c.imageSmoothingEnabled = false;
     c.fillStyle = s ? '#000' : '#87d6e7';
@@ -1122,13 +1232,39 @@ export class Scene {
         this.sceneryOf = s;
         this.scenery = art.scenery(s);
       }
-      for (const p of this.scenery)
+      if (s.ship && this.ship) {
+        // The ship sails in and out over the seconds the map gives it.
+        const { frames, x, from, y, seconds, flip } = s.ship;
+        const k = Math.min(1, (now - this.ship.since) / (seconds * 1000));
+        const out = this.ship.docked ? 1 - k : k;
+        if (out < 1) art.animate(c, frames, t, x + (from - x) * out, y, flip, 1);
+      }
+      for (const p of this.scenery) {
+        if (p.nut && this.shaken(c, s, p, now)) continue;
         if (p.left < w - ox && p.right > -ox && p.top < h - oy && p.bottom > -oy) p.draw(c, t);
+      }
     } else this.turf!.draw(c, scale, ox, oy, cw, ch);
+    // Snowball: each lane's snowman, standing or fallen, and its giant ball, rolling.
+    if (s?.snow && this.snow)
+      this.snow.lanes.forEach((lane, i) => {
+        const man = lane.man > 0 ? s.snow!.man : s.snow!.fallen;
+        art.animate(c, man, t, lane.manX, lane.y, true);
+        const was = this.rolled[i] || lane.x;
+        const x = (this.rolled[i] = was + (lane.x - was) * Math.min(1, dt / 120));
+        const ball = art.frameAt(s.snow!.ball, t).frame;
+        const cx = x + ball.x + ball.w / 2,
+          cy = lane.y + ball.y + ball.h / 2;
+        c.save();
+        c.translate(cx, cy);
+        c.rotate(x / (ball.w / 2));
+        art.draw(c, ball, -(ball.x + ball.w / 2), -(ball.y + ball.h / 2));
+        c.restore();
+      });
     if (s)
       for (const p of s.portals) {
         if (!art.animate(c, s.portal, t, p.x, p.y)) continue;
-        if (Math.hypot(p.x - me.x, p.y - me.y) < 90) label(c, '↑', p.x, p.y - 100, '#633719', '#ffe17b');
+        if (Math.hypot(p.x - me.x, p.y - me.y) < 90)
+          label(ink, '↑', p.x, p.y - 100, '#633719', '#ffe17b');
       }
     else
       for (const { x, y, name, hidden } of field.portals) {
@@ -1145,7 +1281,7 @@ export class Scene {
           c.stroke();
         }
         c.restore();
-        label(c, '↑ ' + name, x, y - 81);
+        label(ink, '↑ ' + name, x, y - 81);
       }
     for (const r of this.reactors.values()) {
       if (r.x + ox < -260 || r.x + ox > w + 260 || r.y + oy < -260 || r.y + oy > h + 260) continue;
@@ -1164,12 +1300,12 @@ export class Scene {
       const anim = art.life('npc', n.template);
       const frames = anim?.stand ?? (anim && Object.values(anim)[0]);
       if (frames && art.animate(c, frames, t + n.id * 97, n.x, n.y, n.flip)) {
-        tag(c, n.name, n.x, n.y + 4, '#ffdd76');
+        tag(ink, n.name, n.x, n.y + 4, '#ffdd76');
         const top = art.top(frames);
         const mark = this.marks[n.template];
-        if (mark) questMark(c, mark, n.x, n.y + top - 18, now);
+        if (mark) questMark(ink, mark, n.x, n.y + top - 18, now);
         else if (Math.hypot(me.x - n.x, me.y - n.y) < 480)
-          label(c, 'E', n.x, n.y + top - 12 + Math.sin(now / 220) * 3, '#633719', '#ffe17b');
+          label(ink, 'E', n.x, n.y + top - 12 + Math.sin(now / 220) * 3, '#633719', '#ffe17b');
         continue;
       }
       shadow(c, n.x, n.y);
@@ -1178,10 +1314,10 @@ export class Scene {
       c.scale(2.6, 2.6);
       hero(c, 3, me.x < n.x, 0, 0, true);
       c.restore();
-      label(c, n.name, n.x, n.y + 17, '#ffdd76');
+      label(ink, n.name, n.x, n.y + 17, '#ffdd76');
       const mark = this.marks[n.template];
-      if (mark) questMark(c, mark, n.x, n.y - 100, now);
-      else label(c, 'E', n.x, n.y - 93 + Math.sin(now / 220) * 3, '#633719', '#ffe17b');
+      if (mark) questMark(ink, mark, n.x, n.y - 100, now);
+      else label(ink, 'E', n.x, n.y - 93 + Math.sin(now / 220) * 3, '#633719', '#ffe17b');
     }
     this.dying = this.dying.filter((d) => now - d.start < 900);
     for (const d of this.dying) {
@@ -1239,8 +1375,8 @@ export class Scene {
         !m.boss &&
         (now - state.hit < 5000 || m.hp < m.max || Math.hypot(me.x - mx, me.y - my) < 130)
       ) {
-        tag(c, m.name, mx, my + 2);
-        hpBar(c, mx, my + top, m.hp / m.max);
+        tag(ink, m.name, mx, my + 2);
+        hpBar(ink, mx, my + top, m.hp / m.max);
       }
     }
     for (const d of frame.drops) {
@@ -1284,8 +1420,8 @@ export class Scene {
               ? (posed ?? look.attack)
               : p.act === 'ladder' || p.act === 'rope'
                 ? p.act
-                : p.act === 'jump'
-                  ? 'jump'
+                : p.act === 'jump' || (p.act === 'sit' && look.actions.sit)
+                  ? p.act
                   : p.act === 'prone'
                     ? 'prone'
                     : moving
@@ -1297,11 +1433,26 @@ export class Scene {
           : (p.act === 'ladder' || p.act === 'rope') && !climbing
             ? 0
             : now + p.id * 53;
-        if (art.drawLook(c, look, action, time, x, y, !p.left, !attacking, true)) {
+        const pulled = this.expressions.get(p.id);
+        let face: art.Sprite | undefined;
+        if (pulled) {
+          const since = now - pulled.start,
+            shown = p.look && art.faces(p.look)?.[pulled.face];
+          if (since > faceTime) this.expressions.delete(p.id);
+          else if (shown) face = art.frameAt(shown, since).frame;
+        }
+        // A chair hangs from the brow of whoever sits on it, and stands behind them.
+        const brow = action === 'sit' && p.chair ? look.actions.sit?.[0]?.face : undefined;
+        if (brow) {
+          const chair = art.frames(`Item/Install/0301.img/0${p.chair}/effect`);
+          if (chair?.length)
+            art.animate(c, chair, now, x + (p.left ? brow[1] : -brow[1]), y + brow[2], !p.left);
+        }
+        if (art.drawLook(c, look, action, time, x, y, !p.left, !attacking, true, face)) {
           if (p.orbs) comboOrbs(c, p.orbs, x, y, now);
           if (p.ailments) ailments(c, p.ailments, x, y, now);
-          tag(c, p.name, x, y + 4, p.id === me.id ? '#fff' : '#94f3ff');
-          if (p.guild) guildTag(c, p.guild, x, y + 22);
+          tag(ink, p.name, x, y + 4, p.id === me.id ? '#fff' : '#94f3ff');
+          if (p.guild) guildTag(ink, p.guild, x, y + 22);
           continue;
         }
       }
@@ -1324,8 +1475,8 @@ export class Scene {
       c.scale(2.6, 2.6);
       hero(c, p.style, p.left, moving ? Math.round(Math.sin(now / 68) * 2) : 0, attacking ? swing : 0);
       c.restore();
-      label(c, p.name, x, y + 18, p.id === me.id ? '#fff' : '#94f3ff');
-      if (p.guild) guildTag(c, p.guild, x, y + 26);
+      label(ink, p.name, x, y + 18, p.id === me.id ? '#fff' : '#94f3ff');
+      if (p.guild) guildTag(ink, p.guild, x, y + 26);
     }
     if (s) {
       c.translate(-ox, -oy);
@@ -1341,9 +1492,9 @@ export class Scene {
       const left = b.start + balloonTime - now;
       if (left <= 0) this.balloons.delete(id);
       else if (at) {
-        c.globalAlpha = Math.min(1, left / 250);
-        balloon(c, b.lines, at.x, at.y - 78, id === me.id);
-        c.globalAlpha = 1;
+        ink.globalAlpha = Math.min(1, left / 250);
+        balloon(ink, b.lines, at.x, at.y - 78, id === me.id);
+        ink.globalAlpha = 1;
       }
     }
     this.drawEffects(c, now);
@@ -1351,9 +1502,9 @@ export class Scene {
     for (const pop of this.pops) {
       const t = (now - pop.start) / 900;
       if (t < 0) continue;
-      c.globalAlpha = Math.min(1, 3 * (1 - t));
-      popup(c, pop.text, pop.color, pop.at.x, pop.at.y - 66 - t * 55);
-      c.globalAlpha = 1;
+      ink.globalAlpha = Math.min(1, 3 * (1 - t));
+      popup(ink, pop.text, pop.color, pop.at.x, pop.at.y - 66 - t * 55);
+      ink.globalAlpha = 1;
     }
     // A boss's HP runs across the top of the screen, and the clock moves down below it.
     if (!!boss !== this.bossShown) {
@@ -1361,21 +1512,21 @@ export class Scene {
       document.body.classList.toggle('boss-bar', this.bossShown);
     }
     if (boss) {
-      c.setTransform(scale, 0, 0, scale, 0, 0);
+      ink.setTransform(inkScale, 0, 0, inkScale, 0, 0);
       const bw = Math.min(520, w * 0.46),
         bx = w / 2,
         by = 20;
-      c.fillStyle = '#0b1424e6';
-      c.beginPath();
-      c.roundRect(bx - bw / 2 - 10, by - 6, bw + 20, 40, 10);
-      c.fill();
-      c.font = '900 13px Nunito, sans-serif';
-      c.textAlign = 'center';
-      c.fillStyle = '#ffd66b';
+      ink.fillStyle = '#0b1424e6';
+      ink.beginPath();
+      ink.roundRect(bx - bw / 2 - 10, by - 6, bw + 20, 40, 10);
+      ink.fill();
+      ink.font = '900 13px Nunito, sans-serif';
+      ink.textAlign = 'center';
+      ink.fillStyle = '#ffd66b';
       // Bosses have millions of HP, so show hundredths, rounded down: a hit always shows.
       const share = Math.max(0, Math.floor((boss.hp / boss.max) * 10000) / 100);
-      c.fillText(boss.name + '  ·  ' + (share >= 100 ? '100' : share.toFixed(2)) + '%', bx, by + 9);
-      hpBar(c, bx, by + 17, boss.hp / boss.max, bw);
+      ink.fillText(boss.name + '  ·  ' + (share >= 100 ? '100' : share.toFixed(2)) + '%', bx, by + 9);
+      hpBar(ink, bx, by + 17, boss.hp / boss.max, bw);
     }
   };
 }

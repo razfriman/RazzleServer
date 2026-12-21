@@ -56,7 +56,7 @@ const url = (name: string) =>
   '/wz/sound/' +
   name.split('/').map(encodeURIComponent).join('/') +
   '.mp3' +
-  (art.artMode() === 'original' ? '' : '?art=new');
+  (art.artMode() === 'mark' ? art.artQuery().replace('mark', 'new') : art.artQuery());
 art.onArtMode(() => {
   buffers.clear();
   sync();

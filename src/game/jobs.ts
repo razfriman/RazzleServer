@@ -1,10 +1,7 @@
 import type { Character } from './character.ts';
 import type { Player } from './player.ts';
 import { grant, remove } from './inventory.ts';
-import { Writer } from '../protocol/packet.ts';
-import { Out } from '../protocol/opcodes.ts';
 import type { ItemInfo } from './data.ts';
-import { permanent } from '../protocol/character.ts';
 import { skillCap } from './ability.ts';
 
 interface Job {
@@ -103,7 +100,6 @@ export function advance(p: Player, id: number) {
     return false;
   }
   const copy = structuredClone(c);
-  const packets: Writer[] = [];
   // The third job also asks for the Holy Stone's Necklace of Wisdom.
   const necklace =
     p.config.RequireJobTrials &&
@@ -113,12 +109,8 @@ export function advance(p: Player, id: number) {
     p.notice('Bring the Necklace of Wisdom from the Holy Stone first.');
     return false;
   }
-  if (necklace) packets.push(remove(copy, necklace, 1));
-  for (const [item, amount] of job.kit) {
-    const changes = grant(copy, p.data, item, amount);
-    if (!changes) return false;
-    packets.push(...changes);
-  }
+  if (necklace) remove(copy, necklace, 1);
+  for (const [item, amount] of job.kit) if (!grant(copy, p.data, item, amount)) return false;
   c.items = copy.items;
   c.job = id;
   c.sp += 1 + (job.parent ? 0 : 3 * (c.level - job.level));
@@ -127,9 +119,6 @@ export function advance(p: Player, id: number) {
   c.hp = c.maxHp;
   c.mp = c.maxMp;
   p.stats('job', 'sp', 'hp', 'maxHp', 'mp', 'maxMp');
-  for (const w of packets) p.send(w);
-  p.send(new Writer(Out.Effect).u8(8));
-  p.field.broadcast(new Writer(Out.RemotePlayerEffect).i32(c.id).u8(8), p);
   return true;
 }
 
@@ -161,10 +150,7 @@ export function readBook(p: Player, book: NonNullable<ItemInfo['Book']>) {
     return true;
   }
   (c.masters ??= {})[id] = book.Master;
-  const level = c.skills[id] ?? 0;
-  p.send(
-    new Writer(Out.SkillsAddPoint).u8(1).i16(1).i32(id).i32(level).i32(book.Master).i64(permanent).u8(4),
-  );
+  p.stats();
   p.notice(`You can now raise ${name} to level ${book.Master}.`);
   p.dirty = true;
   return true;

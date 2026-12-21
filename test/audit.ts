@@ -3,24 +3,16 @@ import { crafting } from '../src/scripts/crafting.ts';
 import { island } from '../src/scripts/island.ts';
 import { gatherings } from '../src/scripts/gatherings.ts';
 import assert from 'node:assert/strict';
-import { handlers, sessionOpcodes } from '../src/game/handlers.ts';
-import { In } from '../src/protocol/opcodes.ts';
 import { scripts } from '../src/scripts/npcs.ts';
 import { townNpc } from '../src/scripts/towns.ts';
 import { partyNpc } from '../src/scripts/partyquests.ts';
 import { catalogue } from '../src/game/shop.ts';
-import { scrollRule } from '../src/game/equipment.ts';
 import { service } from '../src/scripts/services.ts';
 import { specialNpc } from '../src/game/travel.ts';
 import { Player } from '../src/game/player.ts';
 import { Store } from '../src/server/store.ts';
 import { Channel } from '../src/game/field.ts';
 import { config, data, character } from './world.ts';
-const game = Object.keys(handlers).map(Number);
-assert.deepEqual(
-  [...sessionOpcodes, ...game].sort((a, b) => a - b),
-  Object.values(In).sort((a, b) => a - b),
-);
 const placed = new Set<number>(),
   monsters = new Set<number>(),
   missing = new Set<number>();
@@ -122,10 +114,8 @@ console.log(
       missingPortalDestinations: [...missing],
       monsters: monsters.size,
       items: data.items.size,
-      scrollRules: [...data.items.keys()].filter((id) => scrollRule(data, id)).length,
+      scrollRules: [...data.items.values()].filter((i) => i.Scroll).length,
       quests: { all: data.quests.size, withPlacedNpc: questsPlaced },
-      activeGameRoutes: game.length,
-      sessionOpcodes: sessionOpcodes.length,
       npcs: {
         placed: placed.size,
         shops,

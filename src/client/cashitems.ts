@@ -32,33 +32,3 @@ export function specialKind(id: number): SpecialKind | undefined {
   return undefined;
 }
 export const specials = { has: (id: number) => specialKind(id) !== undefined };
-
-/**
- * v40 placed these items elsewhere. Saves made on v40 data are moved to the
- * v55 items when the database is upgraded.
- */
-export const fromV40 = new Map<number, number>([
-  [2080000, cheapMegaphone],
-  [2081000, megaphone],
-  [2082000, 5072000],
-  [2140000, 5200000],
-  [2140001, 5200001],
-  [2140002, 5200002],
-  [2150000, congratulatorySong],
-  [2170000, 5040000],
-  [2180000, apReset],
-  [2090000, 5120000],
-  [2090001, 5120001],
-  [2090002, 5120002],
-  [2090003, 5120003],
-  [2090004, 5120004],
-  [2090005, 5120005],
-  [2090006, 5120006],
-  [2090007, 5120007],
-  [2090008, 5120008],
-  [4060000, 5140000],
-  [4060001, 5140001],
-  [4060002, 5140002],
-  [4060003, 5140003],
-  [4060004, 5140004],
-]);

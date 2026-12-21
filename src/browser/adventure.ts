@@ -4,11 +4,12 @@ import { mountNeed, mountSlot, mountState, riding } from '../game/mounts.ts';
 import { Carnival } from '../game/carnival.ts';
 import { point, type Skill } from '../game/data.ts';
 import { specialKind, specials } from '../client/cashitems.ts';
-import { tab } from '../game/character.ts';
-import { bodySlots } from '../game/inventory.ts';
+import { tab, type Item } from '../game/character.ts';
+import { bodySlots, held } from '../game/inventory.ts';
 import {
   attackRefusal,
   beholderMastery,
+  cast,
   cooling,
   damageBonus,
   damageBuffs,
@@ -17,22 +18,20 @@ import {
 } from '../game/skills.ts';
 import { Effect } from '../game/buffs.ts';
 import { experience } from '../game/experience.ts';
-import { In, Out } from '../protocol/opcodes.ts';
-import { statBits } from '../protocol/character.ts';
-import { Reader, Writer } from '../protocol/packet.ts';
+import type { RockResult, ShopResult, Signal, StorageProblem } from '../game/signals.ts';
+import type { Prompt } from '../scripts/dialogue.ts';
+import * as economy from '../game/economy.ts';
+import { forgetMap, saveMap, special } from '../game/special.ts';
+import { Trade } from '../game/trade.ts';
 import { canLearn } from '../game/jobs.ts';
-import {
-  apRange,
-  hitRoll,
-  recovery,
-  skillCap,
-  rangedWeapon,
-  requirements,
-  weaponBase,
-} from '../game/ability.ts';
+import { apRange, hitRoll, skillCap, rangedWeapon, requirements, weaponBase } from '../game/ability.ts';
 import { journal } from '../game/quests.ts';
-import { Motion, terrain, TICKS, walls } from './physics.ts';
-import { equipped } from '../game/equipment.ts';
+import { Motion, TICKS } from '../client/physics.ts';
+import { terrain, walls } from '../game/terrain.ts';
+import { equipped, scroll, slotsLeft } from '../game/equipment.ts';
+import { whiteScroll } from '../client/scrolls.ts';
+import { docked } from '../game/travel.ts';
+import { faceItem, faceOf } from '../client/faces.ts';
 import type {
   Command,
   Community,
@@ -42,18 +41,19 @@ import type {
   OwnWire,
   Point,
   Timer,
+  Report,
 } from './messages.ts';
 import { hold } from '../client/predict.ts';
 import { appearance, fieldFrame, lookKey, stances, Viewer } from './frames.ts';
 import type { ClientAssets } from '../wz/assets.ts';
-import { Herd, gait } from './mobs.ts';
+import { Reports } from './reports.ts';
 import { AdminTools } from './admin.ts';
-import { damageMob, shielded } from '../game/combat.ts';
-import { mobDamage, mobMind } from '../game/mobai.ts';
+import { attack, damageMob, shielded, touched, type Swing } from '../game/combat.ts';
+import { mobDamage } from '../game/mobai.ts';
 import type { Field, Mob } from '../game/field.ts';
 import { REACH } from '../game/reactors.ts';
 import { moderate, online } from '../game/moderation.ts';
-import { permits, stallRefusal } from '../game/merchant.ts';
+import { Merchant, permits, stallRefusal } from '../game/merchant.ts';
 import { gameSets, MiniGame, roomRefusal } from '../game/minigame.ts';
 import { buy, marketView, sell, settle } from '../game/market.ts';
 import { cashView, shopCommand } from '../game/shop.ts';
@@ -61,6 +61,26 @@ import { expandCost, guildRules } from '../game/guilds.ts';
 export { appearance, lookKey };
 /** How far away a clicked NPC can be: about a screen, as in the client. */
 export const reach = 1000;
+const shopResults: Record<ShopResult, string> = {
+  bought: 'Bought.',
+  sold: 'Sold.',
+  recharged: 'Recharged.',
+  poor: 'You do not have enough mesos.',
+  full: 'Your bag is full.',
+  unsellable: 'That cannot be sold here.',
+  unrechargeable: 'That cannot be recharged.',
+};
+const storageProblems: Record<StorageProblem, string> = {
+  stuck: 'That cannot be moved.',
+  poor: 'You do not have enough mesos.',
+  full: 'Your storage is full.',
+};
+const rockProblems: Record<Exclude<RockResult, 'changed'>, string> = {
+  offline: 'That player is not online, or is somewhere the rock cannot reach.',
+  unreachable: 'The rock cannot take you there.',
+  forbidden: 'You cannot use the rock here.',
+  unsaved: 'This map cannot be saved: it may be full, already saved or out of reach.',
+};
 /** Text without the client's colour and style codes. */
 const plain = (text: string) => text.replace(/#[bkrdegn]/g, '').trim();
 function nearest<T>(list: Iterable<T>, at: Point, position: (t: T) => Point, range: number) {
@@ -78,11 +98,10 @@ function nearest<T>(list: Iterable<T>, at: Point, position: (t: T) => Point, ran
 export class Adventure {
   private motion!: Motion;
   private map!: MapView;
-  private seq = 0;
-  private prompt?: number;
+  /** Whether a page of a conversation is waiting for an answer. */
+  private asked = false;
   private statsDirty = true;
   private lastHit = 0;
-  private herd!: Herd;
   /** The way the player is pressing to walk, and whether a monster's hold overrides it. */
   private wanted = 0;
   private held = false;
@@ -93,9 +112,13 @@ export class Adventure {
   private readonly skillIds: number[] = [];
   private job = -1;
   private readonly p: Player;
-  private readonly send: (event: Event, encoded?: string) => void;
+  private readonly send: (event: Event, encoded?: string | Uint8Array) => void;
   private readonly client?: ClientAssets;
-  constructor(player: Player, send: (event: Event, encoded?: string) => void, client?: ClientAssets) {
+  constructor(
+    player: Player,
+    send: (event: Event, encoded?: string | Uint8Array) => void,
+    client?: ClientAssets,
+  ) {
     this.p = player;
     this.send = send;
     this.client = client;
@@ -128,14 +151,13 @@ export class Adventure {
       .replace(/#h ?#/g, c.name)
       .replace(/\r\n|\r/g, '\n');
   }
-  private packet(op: number, w: Writer) {
-    this.p.handle(op, new Reader(w.build()));
-    this.p.flush();
+  /** The character may have changed outside an action: send it again. */
+  changed() {
+    this.statsDirty = this.communityDirty = true;
   }
-  private field(seq: number) {
+  private field() {
     const { field, body, c, data, channel } = this.p;
-    this.seq = seq;
-    this.prompt = undefined;
+    this.asked = false;
     this.forget();
     const lines = terrain(field.info);
     // Ladders and ropes exist only in the client archive, not in the data cache.
@@ -143,18 +165,6 @@ export class Adventure {
     const sides = walls(field.info);
     this.motion = new Motion(lines, body.position, ladders, sides);
     this.since = 0;
-    this.herd = new Herd(
-      lines,
-      sides,
-      (id) => {
-        const g = this.client?.mobGait(id);
-        return g ? gait(g.speed, g.flySpeed, g.actions) : gait();
-      },
-      (id) => {
-        for (const other of this.p.field.players.values())
-          if (other.c.id === id && other.c.hp > 0) return other.body.position;
-      },
-    );
     this.map = {
       type: 'field',
       id: c.map,
@@ -184,21 +194,23 @@ export class Adventure {
   private forget() {
     this.statsDirty = true;
     this.viewer.reset();
-    this.lastJournal = '';
     // The browser forgets the reactors with each new map, even one entered again from inside it.
     this.reactorField = undefined;
     this.lastOwn = '';
+    this.lastShip = undefined;
   }
   /** The connection dropped: stand still, and end what cannot wait for it to come back. */
   pause() {
     this.wanted = this.motion.dir = this.motion.vdir = 0;
-    this.prompt = undefined;
+    this.asked = false;
     this.p.closeInteraction(true);
   }
   /** The player is back on a new connection, whose browser knows nothing yet. */
   resume() {
     this.forget();
-    this.lastCommunity = this.lastCarnival = this.lastQuiz = this.lastTimers = '';
+    this.reports.reset();
+    this.lastCarnival = this.lastQuiz = this.lastTimers = '';
+    this.lastCoconut = this.lastSnowball = '';
     // The new page counts its inputs from the start.
     this.reached = this.since = 0;
     this.send(this.map);
@@ -230,265 +242,142 @@ export class Adventure {
       name: n.MapleId === 9900000 ? 'KIN · Guide' : (data.names.Npcs[n.MapleId] ?? 'Villager'),
     }));
   }
-  // Turn the game's responses into browser events. Raw responses and
-  // character/account objects stay on the server side of the browser boundary.
-  receive(packet: Writer) {
-    const r = new Reader(packet.build()),
-      op = r.u8();
-    const { field, data } = this.p;
-    switch (op) {
-      case Out.SetField:
-        r.i32();
+  /** Turn what the game says into the browser's events. The game's own objects stay on this side. */
+  receive(signal: Signal) {
+    const { p } = this,
+      { names } = p.data;
+    switch (signal.type) {
+      case 'entered':
         this.tune = '';
         this.weather = undefined;
-        this.field(r.u8());
-        this.countdown(0);
-        break;
-      case Out.MapEffect: {
-        const kind = r.u8(),
-          path = r.string(80);
-        if (kind === 3 && /party\/(clear|wrong)/.test(path))
-          this.send({ type: 'stage', ok: path.includes('clear') });
-        else if (kind === 4) this.send({ type: 'sound', name: path });
-        else if (kind === 6) this.send({ type: 'music', name: (this.tune = path) });
-        break;
-      }
-      case Out.MapClock:
-        if (r.u8() === 2) this.countdown(r.i32());
-        break;
-      case Out.NpcEnterField: {
-        // An NPC that appeared after the map was drawn, as one a quest calls up.
-        const oid = r.i32();
-        if (this.map?.id === this.p.c.map && !this.map.npcs.some((n) => n.id === oid)) {
-          this.map.npcs = this.npcList();
-          this.send({ type: 'npcs', npcs: this.map.npcs });
-        }
-        break;
-      }
-      case Out.GroupMessage: {
-        const mode = r.u8();
-        const channel = (['buddy', 'party', 'guild'] as const)[mode];
-        if (channel) this.send({ type: 'chat', name: r.string(), text: r.string(200), channel });
-        break;
-      }
-      case Out.Whisper: {
-        const code = r.u8();
-        if (code === 18) {
-          const from = r.string();
-          r.u8();
-          r.u8();
-          this.send({ type: 'chat', name: from, text: r.string(200), channel: 'whispered' });
-        } else if (code === 10) {
-          const name = r.string(),
-            found = r.u8();
-          const sent = this.whispered;
-          this.whispered = undefined;
-          if (!found) this.notice(name + ' is not online.');
-          else if (sent)
-            this.send({ type: 'chat', name: sent.name, text: sent.text, channel: 'whisper' });
-        }
-        break;
-      }
-      case Out.RemotePlayerChat: {
-        const id = r.i32();
-        r.skip(1);
-        this.send({
-          type: 'chat',
-          id,
-          name: field.players.get(id)?.c.name ?? 'Player',
-          text: r.string(),
-        });
-        break;
-      }
-      case Out.RemotePlayerMeleeAttack:
-      case Out.RemotePlayerRangedAttack:
-      case Out.RemotePlayerMagicAttack: {
-        // Another player's attack: who, which skill, which way and what it hit.
-        const id = r.i32(),
-          packed = r.u8(),
-          level = r.u8(),
-          skill = level ? r.i32() : 0;
-        // The display byte carries the facing; then the animation, a pad and the ammo.
-        const left = (r.u8() & 128) !== 0;
-        r.skip(6);
-        const targets: { at: Point; damage: number }[] = [];
-        for (let i = 0; i < packed >> 4; i++) {
-          const mob = field.mobs.get(r.i32());
-          r.u8();
-          let damage = 0;
-          for (let j = 0; j < (packed & 15); j++) damage += r.i32() & 0x7fffffff;
-          if (mob) targets.push({ at: { ...mob.position }, damage });
-        }
-        this.send({ type: 'strike', id, left, targets, skill: skill || undefined });
-        break;
-      }
-      case Out.Notice: {
-        const kind = r.u8();
-        if (kind === 5) this.notice(r.string(4096));
-        // Megaphones: kind 2 to the map, kind 3 to the whole world.
-        else if (kind === 2) this.send({ type: 'megaphone', text: r.string(4096), world: false });
-        else if (kind === 3) {
-          const text = r.string(4096),
-            channel = r.u8() + 1,
-            whisper = !!r.u8();
-          this.send({ type: 'megaphone', text, world: true, channel, whisper });
-        }
-        // World notices from administrators.
-        else if (kind === 0 || kind === 1) this.send({ type: 'broadcast', text: r.string(4096) });
-        else if (kind === 4) this.send({ type: 'ticker', text: r.u8() ? r.string(4096) : '' });
-        break;
-      }
-      case Out.WeatherEffect: {
-        // Item 0, with no message, ends the weather.
-        const stop = !!r.u8(),
-          item = r.i32(),
-          text = item && r.remaining ? r.string(4096) : '',
-          info = data.items.get(item);
-        const event = {
-          type: 'weather' as const,
-          item,
-          text: stop || !info?.Weather ? '' : text,
-          art: (!stop && info?.Weather) || '',
-          float: (!stop && info?.WeatherFloat) || 0,
-          ms: stop || !info?.Weather ? 0 : Math.max(0, field.weatherUntil - this.p.channel.now()),
-        };
-        this.weather = event.ms ? { event, until: Date.now() + event.ms } : undefined;
-        this.send(event);
-        break;
-      }
-      case Out.JukeboxEffect: {
-        // Item 0 ends the song.
-        const item = r.i32();
-        this.send({ type: 'jukebox', item, name: item && r.remaining ? r.string(4096) : '' });
-        break;
-      }
-      case Out.Messenger:
-      case Out.PlayerInteraction:
-        // Trades and stalls show through the community view.
-        this.communityDirty = true;
+        this.field();
+        return this.countdown(0);
+      case 'stats':
         this.statsDirty = true;
-        break;
-      case Out.TeleportRock: {
-        const code = r.u8();
-        if (code === 2 || code === 3) this.rocks();
-        else
-          this.notice(
-            {
-              6: 'That player is not online, or is somewhere the rock cannot reach.',
-              8: 'The rock cannot take you there.',
-              9: 'You cannot use the rock here.',
-              10: 'This map cannot be saved: it may be full, already saved or out of reach.',
-            }[code] ?? 'The rock did not work.',
-          );
-        break;
-      }
-      case Out.NpcScriptChat: {
-        r.skip(1);
-        const npc = r.i32(),
-          kind = (this.prompt = r.u8()),
-          body = r.string(32768);
-        // A page says whether another follows; menus list their options as
-        // #L<n>#label#l after the question.
-        let last = true;
-        if (kind === 0 && r.remaining >= 2) {
-          r.u8();
-          last = !r.u8();
-        }
-        const options =
-          kind === 4
-            ? [...body.matchAll(/#L\d+#(.*?)#l/gs)].map((m) => plain(this.names(m[1]!)))
-            : kind === 1
-              ? ['No', 'Yes']
-              : [last ? 'OK' : 'Next'];
-        // With the options lifted out, trailing colour codes and the blank lines
-        // that separated them would only pad the box.
-        const text = this.names(body.replace(/#L\d+#.*?#l/gs, ''))
-          .replace(/[ \t]+\n/g, '\n')
-          .replace(/\n{3,}/g, '\n\n')
-          .replace(/(\s|#[bkrdgen])+$/, '')
-          .trim();
-        if (kind === 3) r.i32();
-        this.send({
-          type: 'dialogue',
-          name: data.names.Npcs[npc] ?? 'Guide',
-          npc,
-          options,
-          text,
-          range: kind === 3 ? [r.i32(), r.i32()] : undefined,
-        });
-        break;
-      }
-      case Out.NpcShopShow: {
-        const npc = r.i32();
-        this.send({
-          type: 'shop',
-          npc,
-          name: data.names.Npcs[npc] ?? 'Shop',
-          offers: (this.p.shop ?? [])
-            .map((o, index) => ({
-              id: o.MapleId,
-              name: data.names.Items[o.MapleId] ?? 'Item',
-              price: o.Price ?? 0,
-              index,
-              stack: data.items.get(o.MapleId)?.IsRechargeable
-                ? 1
-                : (data.items.get(o.MapleId)?.MaxPerStack ?? 1),
-            }))
-            .filter((o) => o.price > 0),
-        });
-        break;
-      }
-      case Out.NpcShopResult: {
-        const code = r.u8();
-        const text: Record<number, string> = {
-          2: 'You do not have enough mesos.',
-          3: 'Your bag is full.',
-          6: 'That cannot be sold here.',
-          10: 'You do not have enough mesos.',
-          11: 'That cannot be recharged.',
-        };
-        const done: Record<number, string> = { 0: 'Bought.', 4: 'Sold.', 8: 'Recharged.' };
-        this.notice(done[code] ?? text[code] ?? 'The shop could not do that.');
-        this.send({ type: 'sound', name: 'Game/PickUpItem' });
-        break;
-      }
-      case Out.StorageShow:
-        this.storageNpc = r.i32();
-        this.sendStorage();
-        break;
-      case Out.StorageResult: {
-        const code = r.u8();
-        const text: Record<number, string> = {
-          8: 'That cannot be moved.',
-          11: 'You do not have enough mesos.',
-          12: 'Your storage is full.',
-        };
-        if (text[code]) this.notice(text[code]);
-        this.sendStorage();
-        break;
-      }
-      case Out.DropLeaveField: {
-        const mode = r.u8(),
-          id = r.i32();
-        if (mode === 2) this.send({ type: 'pickup', id, by: r.i32() });
-        break;
-      }
-      case Out.TransferFieldReqIgnored:
-        if (Date.now() - this.noticedAt > 100) this.notice('This passage is closed.');
-        break;
-      case Out.SkillsGiveBuff:
-      case Out.SkillsGiveDebuff:
+        return;
+      case 'buffs':
         // Buffs change what the stat window shows.
         this.statsDirty = true;
-        this.timers();
-        break;
-      case Out.StatsChanged:
-      case Out.InventoryOperation:
-      case Out.SkillsAddPoint:
-      case Out.Message:
-        this.statsDirty = true;
-        break;
+        return this.timers();
+      case 'community':
+        // Trades and stalls show through the community view, and move items as they end.
+        this.communityDirty = this.statsDirty = true;
+        return;
+      case 'npcs': {
+        // An NPC that appeared after the map was drawn, as one a quest calls up.
+        if (this.map?.id !== p.c.map) return;
+        const npcs = this.npcList();
+        if (npcs.every((n) => this.map.npcs.some((old) => old.id === n.id))) return;
+        this.map.npcs = npcs;
+        return this.send({ type: 'npcs', npcs });
+      }
+      case 'closed':
+        if (Date.now() - this.noticedAt > 100) this.notice('This passage is closed.');
+        return;
+      case 'notice':
+        return this.notice(signal.text);
+      case 'megaphone': {
+        const { text, world } = signal;
+        return this.send({ type: 'megaphone', text, world: !!world, ...world });
+      }
+      case 'say':
+        return this.send({
+          type: 'chat',
+          id: signal.id,
+          name: p.field.players.get(signal.id)?.c.name ?? 'Player',
+          text: signal.text,
+        });
+      case 'whisper':
+        return this.send({ type: 'chat', name: signal.from, text: signal.text, channel: 'whispered' });
+      case 'whispered': {
+        const { name, text, found } = signal;
+        if (!found) return this.notice(name + ' is not online.');
+        return this.send({ type: 'chat', name, text, channel: 'whisper' });
+      }
+      case 'clock':
+        return this.countdown(signal.seconds);
+      case 'music':
+        this.tune = signal.name;
+        return this.send(signal);
+      case 'weather': {
+        const info = p.data.items.get(signal.item);
+        const event = {
+          type: 'weather' as const,
+          item: signal.item,
+          text: info?.Weather ? signal.text : '',
+          art: info?.Weather ?? '',
+          float: (info?.Weather && info.WeatherFloat) || 0,
+          ms: info?.Weather ? Math.max(0, p.field.weatherUntil - p.channel.now()) : 0,
+        };
+        this.weather = event.ms ? { event, until: Date.now() + event.ms } : undefined;
+        return this.send(event);
+      }
+      case 'rock':
+        if (signal.result === 'changed') return this.rocks();
+        return this.notice(rockProblems[signal.result]);
+      case 'dialogue':
+        return this.page(signal.npc, signal.prompt);
+      case 'shop':
+        return this.send({
+          type: 'shop',
+          npc: signal.npc,
+          name: names.Npcs[signal.npc] ?? 'Shop',
+          offers: (p.shop ?? [])
+            .map((o, index) => {
+              const ref = p.data.items.get(o.MapleId);
+              return {
+                id: o.MapleId,
+                name: names.Items[o.MapleId] ?? 'Item',
+                price: o.Price ?? 0,
+                index,
+                stack: ref?.IsRechargeable ? 1 : (ref?.MaxPerStack ?? 1),
+              };
+            })
+            .filter((o) => o.price > 0),
+          recharge: (p.shop ?? []).flatMap((o) => {
+            const ref = p.data.items.get(o.MapleId);
+            return o.UnitRechargeRate && ref?.IsRechargeable
+              ? [{ id: o.MapleId, full: ref.MaxPerStack ?? 1, rate: o.UnitRechargeRate }]
+              : [];
+          }),
+        });
+      case 'shopResult':
+        this.notice(shopResults[signal.result]);
+        return this.send({ type: 'sound', name: 'Game/PickUpItem' });
+      case 'storage':
+        if (signal.npc !== undefined) this.storageNpc = signal.npc;
+        if (signal.problem) this.notice(storageProblems[signal.problem]);
+        return this.sendStorage();
+      default:
+        // The rest reach the page just as the game says them.
+        return this.send(signal);
     }
+  }
+  /** Show a page of a conversation. */
+  private page(npc: number, prompt: Prompt) {
+    this.asked = true;
+    const { type } = prompt;
+    const options =
+      type === 4
+        ? prompt.options.map((o) => plain(this.names(o)))
+        : type === 1
+          ? ['No', 'Yes']
+          : [type === 0 && prompt.next ? 'Next' : 'OK'];
+    // Some pages list their options in the text too. Without them, colour codes and
+    // blank lines left at the end would only pad the box.
+    const text = this.names(prompt.text.replace(/#L\d+#.*?#l/gs, ''))
+      .replace(/[ \t]+\n/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .replace(/(\s|#[bkrdgen])+$/, '')
+      .trim();
+    this.send({
+      type: 'dialogue',
+      name: this.p.data.names.Npcs[npc] ?? 'Guide',
+      npc,
+      options,
+      text,
+      range: type === 3 ? [prompt.min, prompt.max] : undefined,
+    });
   }
   private storageNpc = 0;
   private sendStorage() {
@@ -502,11 +391,18 @@ export class Adventure {
       slots: 16,
       meso: vault.meso,
       items: vault.items.map((i) => ({
+        uid: i.uid,
         id: i.id,
         quantity: i.quantity,
         name: data.names.Items[i.id] ?? 'Item ' + i.id,
       })),
     });
+  }
+  private readonly reports = new Reports();
+  /** Send a report, or what changed in it since the last one. */
+  private report(event: Report) {
+    const encoded = this.reports.encode(event);
+    if (encoded) this.send(event, encoded);
   }
   private stats() {
     const { c, data } = this.p;
@@ -536,7 +432,7 @@ export class Adventure {
     }
     // A skill a book must teach stays out of the window until it does.
     const shown = this.skillIds.filter((id) => skillCap(c, data, id) > 0);
-    this.send({
+    this.report({
       type: 'stats',
       skills: shown.map((id) => {
         const levels = data.skills.get(id)!;
@@ -594,31 +490,65 @@ export class Adventure {
         },
       }),
       ...(this.p.admin && { admin: { ...this.tools.flags } }),
-      items: c.items.map(({ id, slot, quantity, bonus, slots, successes, pet, serial }) => ({
-        id,
-        slot,
-        quantity,
-        ...(pet && { pet: { ...pet, out: !!serial && this.p.companions.petSerial === serial } }),
-        ...(bonus && Object.values(bonus).some(Boolean) && { bonus }),
-        ...(slots !== undefined && { slots }),
-        ...(successes && { successes }),
-        name: data.names.Items[id] ?? 'Item ' + id,
-        usable:
-          tab(id) <= 2 || !!pet || permits.includes(id) || gameSets.includes(id) || specials.has(id),
-        ...(slot > 0 && data.items.get(id)?.SalePrice ? { price: data.items.get(id)!.SalePrice } : {}),
-      })),
+      items: c.items.map((item) => {
+        const { uid, id, slot, quantity, bonus, successes, pet } = item;
+        const slots = item.slots ?? (slotsLeft(data, item) || undefined);
+        return {
+          uid,
+          id,
+          slot,
+          quantity,
+          ...(pet && { pet: { ...pet, out: this.p.companions.petUid === uid } }),
+          ...(bonus && Object.values(bonus).some(Boolean) && { bonus }),
+          ...(slots !== undefined && { slots }),
+          ...(successes && { successes }),
+          name: data.names.Items[id] ?? 'Item ' + id,
+          usable:
+            tab(id) <= 2 ||
+            !!pet ||
+            permits.includes(id) ||
+            gameSets.includes(id) ||
+            specials.has(id) ||
+            !!data.items.get(id)?.Chair ||
+            faceOf(id) !== undefined,
+          ...(slot > 0 && data.items.get(id)?.SalePrice ? { price: data.items.get(id)!.SalePrice } : {}),
+        };
+      }),
     });
     this.statsDirty = false;
-    const log = JSON.stringify({ type: 'quests', ...journal(this.p) });
-    if (log !== this.lastJournal) {
-      this.lastJournal = log;
-      this.send(JSON.parse(log) as Event, log);
-    }
+    this.report({ type: 'quests', ...journal(this.p) });
   }
-  private lastJournal = '';
   private lastCarnival = '';
   private carnivalAt = 0;
   private lastQuiz = '';
+  private lastCoconut = '';
+  private lastShip?: boolean;
+  /** The ship at a station's dock, told of as it comes and goes. */
+  private ship() {
+    const { p } = this;
+    if (!p.field.info.HasShip) return;
+    const here = docked(p.channel.now());
+    if (here === this.lastShip) return;
+    this.lastShip = here;
+    this.send({ type: 'ship', docked: here });
+  }
+  private lastSnowball = '';
+  /** Snowball's lanes, sent when they change. */
+  private snowball() {
+    const view = this.p.channel.events.snowballView(this.p);
+    const text = JSON.stringify({ type: 'snowball', view });
+    if (text === this.lastSnowball || (!view && !this.lastSnowball)) return;
+    this.lastSnowball = view ? text : '';
+    this.send({ type: 'snowball', view }, text);
+  }
+  /** Coconut Harvest's score bar and coconuts, sent when they change. */
+  private coconut() {
+    const view = this.p.channel.events.coconutView(this.p);
+    const text = JSON.stringify({ type: 'coconut', view });
+    if (text === this.lastCoconut || (!view && !this.lastCoconut)) return;
+    this.lastCoconut = view ? text : '';
+    this.send({ type: 'coconut', view }, text);
+  }
   /** The OX Quiz's question card, sent when it changes. */
   private quiz() {
     const view = this.p.channel.events.quizView(this.p);
@@ -716,7 +646,6 @@ export class Adventure {
   }
   // Party, buddies, nearby players and trade go out when they change. Buddies
   // come from the database, so they are read every two seconds or after a change.
-  private lastCommunity = '';
   private buddies: Community['buddies'] = [];
   private buddiesAt = 0;
   private community() {
@@ -798,11 +727,7 @@ export class Adventure {
         },
       }),
     };
-    const encoded = JSON.stringify(view);
-    if (encoded !== this.lastCommunity) {
-      this.lastCommunity = encoded;
-      this.send(view, encoded);
-    }
+    this.report(view);
   }
   private guildView(): Pick<Community, 'guild' | 'guildInvite' | 'founding'> {
     const { p } = this;
@@ -860,29 +785,27 @@ export class Adventure {
     else if (q === this.p) return void this.notice("That's you!");
     return q;
   }
-  /** The last whisper sent, echoed once the server finds its recipient. */
-  private whispered?: { name: string; text: string };
   /** Chat to the map, or to the party, guild, buddies or one player. */
   private talk(msg: Extract<Command, { type: 'chat' }>) {
     const { p } = this;
     const to = msg.to ?? 'all';
     if (to === 'all' || msg.text.startsWith(p.config.CommandIndicator))
-      return this.packet(In.PlayerChat, new Writer().string(msg.text));
+      return p.act(() => p.chat(msg.text), 'nothing');
     const left = p.mutedUntil - Date.now();
     if (left > 0) return this.notice(`You are muted for ${Math.ceil(left / 60000)} more minutes.`);
     if (!p.ready('chat', 250)) return this.notice('You are chatting too fast.');
     const { social } = p;
-    const group = (mode: number, list: Player[]) => {
-      const w = new Writer(Out.GroupMessage).u8(mode).string(p.c.name).string(msg.text);
-      for (const q of new Set([p, ...list])) q.send(w);
+    const group = (channel: 'party' | 'buddy', list: Player[]) => {
+      for (const q of new Set([p, ...list]))
+        q.send({ type: 'chat', channel, name: p.c.name, text: msg.text });
     };
     switch (to) {
       case 'party':
         if (!social.party(p)) return this.notice('You are not in a party.');
-        return group(1, social.members(p));
+        return group('party', social.members(p));
       case 'buddy':
         return group(
-          0,
+          'buddy',
           p.store.contacts(p.c.id).flatMap((b) => (b.accepted ? (social.online.get(b.id) ?? []) : [])),
         );
       case 'guild': {
@@ -891,10 +814,10 @@ export class Adventure {
         return;
       }
       case 'whisper': {
-        if (!msg.name) return this.notice('Whisper to whom?');
-        if (msg.name.toLowerCase() === p.c.name.toLowerCase()) return this.notice("That's you!");
-        this.whispered = { name: msg.name, text: msg.text };
-        return this.packet(In.CommandWhisperFind, new Writer().u8(6).string(msg.name).string(msg.text));
+        const { name, text } = msg;
+        if (!name) return this.notice('Whisper to whom?');
+        if (name.toLowerCase() === p.c.name.toLowerCase()) return this.notice("That's you!");
+        return p.act(() => p.whisper(name, text), 'nothing');
       }
     }
   }
@@ -1012,47 +935,49 @@ export class Adventure {
     });
   }
   private party(op: Extract<Command, { type: 'party' }>) {
-    const { social } = this.p;
-    const w = () => new Writer();
+    const { p } = this,
+      { social } = p;
     switch (op.op) {
       case 'create':
-        return this.packet(In.PartyCreate, w().u8(1));
+        return p.act(() => social.startParty(p));
       case 'leave':
-        return this.packet(In.PartyCreate, w().u8(2));
+        return p.act(() => social.leaveParty(p));
       case 'accept': {
-        const invite = social.invitation(this.p);
+        const invite = social.invitation(p);
         if (!invite) return this.notice('That invitation has expired.');
-        return this.packet(In.PartyCreate, w().u8(3).i32(invite.id));
+        return p.act(() => social.acceptParty(p, invite.id));
       }
       case 'decline':
-        return this.packet(In.PartyMessage, w().u8(21));
+        return p.act(() => social.declineParty(p));
       case 'invite': {
         const q = this.someone(op.id, op.name);
         if (!q) return;
         if (social.party(q)) return this.notice(q.c.name + ' is already in a party.');
         // Inviting without a party starts one, as later clients do.
-        if (!social.party(this.p)) this.packet(In.PartyCreate, w().u8(1));
-        const g = social.party(this.p);
-        if (g?.leader !== this.p.c.id) return this.notice('Only the party leader can invite.');
-        this.packet(In.PartyCreate, w().u8(4).i32(q.c.id));
+        if (!social.party(p)) p.act(() => social.startParty(p));
+        if (social.party(p)?.leader !== p.c.id) return this.notice('Only the party leader can invite.');
+        p.act(() => social.inviteToParty(p, q));
         return this.notice('Invited ' + q.c.name + ' to your party.');
       }
-      case 'kick':
-        if (op.id !== undefined) this.packet(In.PartyCreate, w().u8(5).i32(op.id));
+      case 'kick': {
+        const { id } = op;
+        if (id !== undefined) p.act(() => social.kickFromParty(p, id));
         return;
+      }
     }
   }
-  private buddy(op: Extract<Command, { type: 'buddy' }>) {
+  private buddy({ op, id, name: typed }: Extract<Command, { type: 'buddy' }>) {
+    const { p } = this,
+      { social } = p;
     this.buddiesAt = 0;
-    if (op.op === 'add') {
-      const name =
-        op.name ?? (op.id !== undefined ? this.p.social.online.get(op.id)?.c.name : undefined);
+    if (op === 'add') {
+      const name = typed ?? (id !== undefined ? social.online.get(id)?.c.name : undefined);
       if (!name) return this.notice('Type a name to add.');
-      if (name.toLowerCase() === this.p.c.name.toLowerCase()) return this.notice("That's you!");
-      return this.packet(In.Buddy, new Writer().u8(1).string(name));
+      if (name.toLowerCase() === p.c.name.toLowerCase()) return this.notice("That's you!");
+      return p.act(() => social.buddy(p, { add: name }));
     }
-    if (op.id !== undefined)
-      this.packet(In.Buddy, new Writer().u8(op.op === 'accept' ? 2 : 3).i32(op.id));
+    if (id !== undefined)
+      p.act(() => social.buddy(p, op === 'accept' ? { accept: id } : { remove: id }));
     // The other side's list refreshes on its next read.
   }
   private minigame(op: Extract<Command, { type: 'game' }>) {
@@ -1105,132 +1030,145 @@ export class Adventure {
         return;
     }
   }
+  // The messenger is its own window, usable while trading or minding a stall.
   private messenger(op: Extract<Command, { type: 'messenger' }>) {
-    const { p } = this;
-    const go = (x: Writer) => this.packet(In.CuiMessenger, x);
-    const room = p.social.messengerView(p);
+    const { p } = this,
+      { social } = p;
+    const go = (work: () => void) => p.act(work, 'life');
+    const room = social.messengerView(p);
     switch (op.op) {
       case 'open':
-        if (!room) go(new Writer().u8(0).i32(0));
+        if (!room) go(() => social.openMessenger(p));
         return;
       case 'invite': {
         if (!op.name) return;
-        if (!room) go(new Writer().u8(0).i32(0));
-        if ((p.social.messengerView(p)?.members.length ?? 3) >= 3)
+        if (!room) go(() => social.openMessenger(p));
+        if ((social.messengerView(p)?.members.length ?? 3) >= 3)
           return this.notice('The messenger holds three people.');
-        const q = p.social.named(op.name);
+        const q = social.named(op.name);
         if (!q || q === p) return this.notice(op.name + ' is not online.');
-        if (p.social.messengerView(q))
-          return this.notice(q.c.name + ' is already chatting with others.');
-        go(new Writer().u8(3).string(q.c.name));
+        if (social.messengerView(q)) return this.notice(q.c.name + ' is already chatting with others.');
+        go(() => social.inviteToMessenger(p, q));
         return this.notice('Invited ' + q.c.name + ' to chat.');
       }
       case 'accept': {
-        const invite = p.social.messengerInvite(p);
+        const invite = social.messengerInvite(p);
         if (!invite) return this.notice('That invitation has expired.');
-        if (room) go(new Writer().u8(2));
-        go(new Writer().u8(0).i32(invite.id));
-        if (!p.social.messengerView(p)) this.notice('That chat is full or closed.');
+        if (room) go(() => social.leaveMessenger(p));
+        go(() => social.joinMessenger(p, invite.id));
+        if (!social.messengerView(p)) this.notice('That chat is full or closed.');
         return;
       }
       case 'decline':
-        return go(new Writer().u8(5));
-      case 'say':
-        if (room && op.text) go(new Writer().u8(6).string(op.text));
+        return go(() => social.declineMessenger(p));
+      case 'say': {
+        const { text } = op;
+        if (room && text) go(() => social.sayInMessenger(p, text));
         return;
+      }
       case 'leave':
-        if (room) go(new Writer().u8(2));
+        if (room) go(() => social.leaveMessenger(p));
         return;
     }
   }
   private stall(op: Extract<Command, { type: 'stall' }>) {
-    const { p } = this;
-    const w = (code: number) => new Writer().u8(code);
-    const go = (x: Writer) => this.packet(In.PlayerInteraction, x);
-    const mine = p.merchant?.owner === p ? p.merchant : undefined;
+    const { p } = this,
+      { merchant } = p;
+    const go = (work: () => void) => p.act(work, 'life');
+    const mine = merchant?.owner === p ? merchant : undefined;
     switch (op.op) {
       case 'open': {
-        if (p.merchant) return;
-        const refusal = stallRefusal(p);
+        if (merchant) return;
+        const refusal = stallRefusal(p),
+          title = op.text?.trim();
         if (refusal) return this.notice(refusal);
-        if (!op.text?.trim()) return this.notice('Give your stall a title.');
+        if (!title) return this.notice('Give your stall a title.');
         this.motion.dir = 0;
-        return go(w(0).u8(4).string(op.text.trim()));
+        return go(() => {
+          new Merchant(p, title);
+        });
       }
       case 'list': {
-        const item = op.index !== undefined ? p.c.items[op.index] : undefined;
-        if (!mine || mine.opened || !item || item.slot <= 0 || !op.price) return;
-        if (item.serial) return this.notice('Cash items cannot be sold in a stall.');
+        const item = held(p.c, op.uid),
+          { price } = op;
+        if (!mine || mine.opened || !item || !price) return;
+        if (item.cash) return this.notice('Cash items cannot be sold in a stall.');
         const each = Math.min(op.each ?? 1, item.quantity);
         const bundles = Math.max(1, Math.min(op.bundles ?? 1, Math.floor(item.quantity / each)));
-        return go(w(22).u8(tab(item.id)).i16(item.slot).i16(bundles).i16(each).i32(op.price));
+        return go(() => mine.list(p, item, bundles, each, price));
       }
-      case 'unlist':
-        if (mine && !mine.opened && op.index !== undefined) go(w(27).i16(op.index));
+      case 'unlist': {
+        const { uid } = op;
+        if (mine && !mine.opened && uid !== undefined) go(() => mine.unlist(p, uid));
         return;
+      }
       case 'start':
         if (!mine || mine.opened) return;
         if (!mine.view(p).listings.length) return this.notice('Put something up for sale first.');
-        go(w(30));
+        go(() => mine.start(p));
         return this.notice('Your stall is open. Shoppers can click your sign to come in.');
       case 'close':
-        if (p.merchant) go(w(10));
+        if (merchant) go(() => merchant.leave(p));
         return;
       case 'visit': {
         const stall = op.id !== undefined ? p.field.stalls.get(op.id) : undefined;
         if (!stall) return this.notice('That stall has closed.');
         if (p.busy) return this.notice('Finish what you are doing first.');
-        go(w(4).i32(op.id!));
+        go(() => stall.visit(p));
         if (!p.merchant) this.notice('That stall is full. Try again shortly.');
         return;
       }
       case 'buy': {
-        if (!p.merchant || mine || op.index === undefined) return;
-        const listing = p.merchant.view(p).listings[op.index];
+        if (!merchant || mine) return;
+        const listing = merchant.view(p).listings.find((l) => l.uid === op.uid);
         if (!listing) return;
         const n = Math.min(op.bundles ?? 1, listing.bundles);
         if (p.c.meso < n * listing.price) return this.notice("You don't have enough mesos.");
-        return go(w(23).u8(op.index).i16(n));
+        return go(() => merchant.buy(p, listing.uid, n));
       }
-      case 'chat':
-        if (p.merchant && op.text) go(w(6).string(op.text));
+      case 'chat': {
+        const { text } = op;
+        if (merchant && text) go(() => merchant.say(p, text));
         return;
+      }
     }
   }
   private trade(op: Extract<Command, { type: 'trade' }>) {
     const { p } = this;
-    const w = (code: number) => new Writer().u8(code);
-    const go = (x: Writer) => this.packet(In.PlayerInteraction, x);
+    if (op.op === 'invite') {
+      const q = op.id !== undefined ? p.field.players.get(op.id) : undefined;
+      if (!q || q === p) return this.notice('Stand on the same map to trade.');
+      if (q.busy) return this.notice(q.c.name + ' is busy right now.');
+      if (p.busy && !p.trade) return this.notice('Finish what you are doing first.');
+      p.act(() => (p.trade ?? new Trade(p)).invite(p, q), 'life');
+      return this.notice('Asked ' + q.c.name + ' to trade.');
+    }
+    const { trade } = p;
+    if (!trade) {
+      if (op.op === 'accept') this.notice('That trade is no longer open.');
+      return;
+    }
+    const go = (work: () => void) => p.act(work, 'life');
     switch (op.op) {
-      case 'invite': {
-        const q = op.id !== undefined ? p.field.players.get(op.id) : undefined;
-        if (!q || q === p) return this.notice('Stand on the same map to trade.');
-        if (q.busy) return this.notice(q.c.name + ' is busy right now.');
-        if (p.busy && !p.trade) return this.notice('Finish what you are doing first.');
-        if (!p.trade) go(w(0).u8(3));
-        go(w(2).i32(q.c.id));
-        return this.notice('Asked ' + q.c.name + ' to trade.');
-      }
       case 'accept':
-        return go(w(4));
+        return go(() => trade.accept(p));
       case 'decline':
-        return go(w(3));
       case 'cancel':
-        return go(w(10));
+        return go(() => trade.close());
       case 'confirm':
-        return go(w(17));
-      case 'meso':
-        if (op.amount) go(w(16).i32(op.amount));
+        return go(() => trade.confirm(p));
+      case 'meso': {
+        const { amount } = op;
+        if (amount) go(() => trade.addMesos(p, amount));
         return;
+      }
       case 'item': {
-        const item = op.index !== undefined ? p.c.items[op.index] : undefined;
-        const view = p.trade?.view(p);
-        if (!item || item.slot <= 0 || !view) return;
-        const taken = new Set(view.mine.items.map((i) => i.at));
-        const at = [1, 2, 3, 4, 5, 6, 7, 8, 9].find((n) => !taken.has(n));
-        if (!at) return this.notice('The trade window is full.');
+        const item = held(p.c, op.uid);
+        if (!item) return;
         const n = Math.min(item.quantity, op.quantity ?? item.quantity);
-        return go(w(15).u8(tab(item.id)).i16(item.slot).i16(n).u8(at));
+        return go(() => {
+          if (!trade.addItem(p, item, n)) this.notice('The trade window is full.');
+        });
       }
     }
   }
@@ -1318,21 +1256,16 @@ export class Adventure {
   private communityDirty = false;
   private reactorField?: Field;
   private reactorStamp = -1;
-  // Only the field's controller drives its monsters, so each moves once a tick.
-  private patrol() {
-    const p = this.p;
-    if (p.field.controller !== p) return;
-    const now = p.channel.now();
-    this.herd.step(p.field.mobs.values(), now, 1 / TICKS);
-    mobMind(p.field, now, (id) => this.client?.mobGait(id));
-  }
+  /** Move the player and what is theirs by one tick. The map's monsters have moved already. */
   step(now: number) {
-    this.patrol();
     this.autoLoot(now);
     if (now >= this.carnivalAt) {
       this.carnivalAt = now + 500;
       this.carnival();
       this.quiz();
+      this.coconut();
+      this.snowball();
+      this.ship();
     }
     const p = this.p,
       m = this.motion;
@@ -1358,48 +1291,33 @@ export class Adventure {
     }
     if (slow) m.speed = Math.max(20, Math.round((m.speed * (100 - slow.x)) / 100));
     m.step(1 / TICKS);
+    // Any move, wanted or not, gets the player up.
+    if (p.seat && (m.dir || m.vdir || m.climb || !m.floor || this.held || Math.round(m.x) !== p.seat.x))
+      p.seat = undefined;
     this.rest(now);
     p.companions.follow(1 / TICKS, this.map.lines);
     const pos = { x: Math.round(m.x), y: Math.round(m.y) },
-      stance = m.climb
-        ? m.climb.rope
-          ? stances.rope
-          : stances.ladder
-        : (m.left ? 1 : 0) + (m.floor ? (m.dir ? 0 : m.vdir > 0 ? stances.prone : 2) : stances.jump);
+      stance = p.seat
+        ? stances.sit + (m.left ? 1 : 0)
+        : m.climb
+          ? m.climb.rope
+            ? stances.rope
+            : stances.ladder
+          : (m.left ? 1 : 0) + (m.floor ? (m.dir ? 0 : m.vdir > 0 ? stances.prone : 2) : stances.jump);
     if (
       pos.x !== p.body.position.x ||
       pos.y !== p.body.position.y ||
       stance !== p.body.stance ||
       m.floor !== p.body.foothold
     )
-      this.packet(
-        In.PlayerMovement,
-        new Writer()
-          .u8(this.seq)
-          .point(p.body.position)
-          .u8(1)
-          .u8(0)
-          .point(pos)
-          .zeros(4)
-          .i16(m.floor)
-          .u8(stance)
-          .i16(33),
-      );
+      p.act(() => p.move(pos, stance, m.floor), 'life');
     if (now - this.lastHit > 1500 && !(p.admin && this.tools.flags.godMode)) {
       const mob = nearest(p.field.mobs.values(), pos, (t) => t.position, 50);
       // Monsters without a body attack, such as Zakum's arms, don't hurt by touch.
       if (mob && !mob.friendly && mob.info.IsBodyAttack) {
         this.lastHit = now;
-        this.packet(
-          In.TakeDamage,
-          new Writer()
-            .u8(255)
-            .i32(mobDamage(p, mob, mob.info.WeaponAttack ?? 8, false))
-            .u8(0)
-            .i32(mob.oid)
-            .i32(mob.spawn.MapleId)
-            .u8(stance),
-        );
+        const amount = mobDamage(p, mob, mob.info.WeaponAttack ?? 8, false);
+        p.act(() => touched(p, mob, amount), 'life');
       }
     }
   }
@@ -1414,8 +1332,7 @@ export class Adventure {
     }
     if (now - this.restedAt < 10000) return;
     this.restedAt = now;
-    const { hp, mp } = recovery(c, p.data);
-    this.packet(In.HealOverTime, new Writer().i32(0).i16(hp).i16(mp));
+    p.act(() => p.rest());
   }
   // Administrators can have drops within reach collected as they land.
   private autoLoot(now: number) {
@@ -1451,10 +1368,12 @@ export class Adventure {
       }
     }
     if (!best) return;
-    this.packet(In.DropPickup, new Writer().point(at).i32(best.oid));
-    if (p.field.drops.has(best.oid)) this.unreachable.set(best.oid, now + 3000);
+    const { oid } = best;
+    p.act(() => economy.pickUp(p, oid));
+    if (p.field.drops.has(oid)) this.unreachable.set(oid, now + 3000);
   }
   private strike(id = 0) {
+    this.p.seat = undefined;
     const { field, body, c, data } = this.p;
     if (this.motion.climb || !this.p.ready('browserSwing', 360)) return;
     const weapon = c.items.find((i) => i.slot === -11);
@@ -1496,13 +1415,13 @@ export class Adventure {
     }
     const targets = this.targets(mob, skill, reach);
     const hits = Math.min(15, skill?.HitCount ?? skill?.CostBullet ?? 1);
-    const swing = new Writer()
-      .u8(targets.length * 16 + (targets.length ? hits : 0))
-      .i32(id)
-      .u8(2)
-      .u8(this.motion.left ? 129 : 1)
-      .u8(0);
-    if (ammo) swing.i16(ammo.slot).u8(0);
+    const swing: Swing = {
+      skill: id,
+      style: magic ? 'magic' : ranged ? 'ranged' : 'melee',
+      left: this.motion.left,
+      ...(ammo && { ammo }),
+      targets: [],
+    };
     const before = new Map(targets.map((m) => [m, m.hp]));
     for (const mob of targets) {
       const { buffs } = this.p;
@@ -1521,28 +1440,30 @@ export class Adventure {
       const base =
         ((main * (skill?.MagicAttack ?? skill?.Damage ?? 100)) / 100) *
         (magic ? 1 : damageBonus(this.p, id));
-      swing.i32(mob.oid).zeros(14);
+      const rolls: Swing['targets'][number]['hits'] = [];
+      swing.targets.push({ mob, hits: rolls });
       const [least, high] = hitRoll;
       const low = Math.min(high, least + beholderMastery(this.p));
       if (id === snipe) {
-        swing.u32(195000 + Math.floor(this.p.channel.random() * 5000));
+        rolls.push({
+          damage: 195000 + Math.floor(this.p.channel.random() * 5000),
+          critical: false,
+        });
         continue;
       }
       // Sharp Eyes: some hits are critical, for its share more damage.
       const sharp = this.p.buffs.value(Effect.sharpEyes);
       for (let hit = 0; hit < hits; hit++) {
         const roll = Math.ceil(base * (low + this.p.channel.random() * (high - low)));
-        const critical = sharp && this.p.channel.random() * 100 < sharp >> 8;
-        swing.u32(critical ? (Math.ceil((roll * (sharp & 255)) / 100) | 0x80000000) >>> 0 : roll);
+        const critical = !!sharp && this.p.channel.random() * 100 < sharp >> 8;
+        rolls.push({ damage: critical ? Math.ceil((roll * (sharp & 255)) / 100) : roll, critical });
       }
     }
-    this.packet(
-      magic ? In.AttackMagic : ranged ? In.AttackRanged : In.AttackMelee,
-      swing.point(body.position),
-    );
+    this.p.act(() => attack(this.p, swing));
     if (this.p.admin && this.tools.flags.oneHit)
       for (const mob of targets) if (field.mobs.has(mob.oid)) damageMob(this.p, mob, mob.hp);
     field.reactors.strike(this.p, this.motion.left, magic || ranged ? REACH.ranged : REACH.melee);
+    this.p.channel.events.strike(this.p, this.motion.left, magic || ranged ? REACH.ranged : REACH.melee);
     this.send({
       type: 'strike',
       id: c.id,
@@ -1589,28 +1510,22 @@ export class Adventure {
       )
       .slice(0, count);
   }
-  /** Cash items that take a message, a destination or a choice, through the client's handler. */
+  /** Cash items that take a message, a destination or a choice. */
   private special(msg: Extract<Command, { type: 'special' }>) {
-    const { c } = this.p,
-      item = c.items[msg.index];
-    if (!item || item.slot <= 0 || !specials.has(item.id)) return;
-    const w = new Writer().i16(item.slot).i32(item.id),
-      kind = specialKind(item.id);
-    if (kind === 'rock') {
-      if (msg.map !== undefined) w.u8(0).i32(msg.map);
-      else if (msg.name) w.u8(1).string(msg.name);
-      else return this.notice('Choose a saved map or a player.');
-    } else if (kind === 'reset') {
-      if (!msg.add || !msg.subtract) return this.notice('Choose a stat to raise and one to lower.');
-      w.i32(statBits[msg.add]).i32(statBits[msg.subtract]);
-    } else if (kind === 'megaphone' || kind === 'channel' || kind === 'world' || kind === 'weather') {
+    const { p } = this,
+      item = held(p.c, msg.uid);
+    if (!item || !specials.has(item.id)) return;
+    const kind = specialKind(item.id);
+    if (kind === 'rock' && msg.map === undefined && !msg.name)
+      return this.notice('Choose a saved map or a player.');
+    if (kind === 'reset' && (!msg.add || !msg.subtract))
+      return this.notice('Choose a stat to raise and one to lower.');
+    if (kind === 'megaphone' || kind === 'channel' || kind === 'world' || kind === 'weather') {
       if (!msg.text) return this.notice('Write a message first.');
-      const left = this.p.mutedUntil - Date.now();
+      const left = p.mutedUntil - Date.now();
       if (left > 0) return this.notice(`You are muted for ${Math.ceil(left / 60000)} more minutes.`);
-      w.string(msg.text);
-      if (kind === 'world') w.u8(msg.whisper ? 1 : 0);
     }
-    this.packet(In.UseCashItem, w);
+    p.act(() => special(p, item, msg));
     this.statsDirty = true;
   }
   /** The Teleport Rock's saved maps, and whether this one can be saved. */
@@ -1624,18 +1539,90 @@ export class Adventure {
       here: { id: c.map, name: name(c.map), allowed: !(limit & 0x40) && !this.p.instance },
     });
   }
-  private use(index: number) {
-    const { c, data } = this.p,
-      item = c.items[index];
+  /** Sit down on a chair from the bag, or a seat of the map's within reach; or get up again. */
+  private sit(chair?: Item) {
+    const { p, motion: m } = this;
+    if (!p.c.hp || m.climb || !m.floor || this.held || this.wanted) return;
+    const old = p.seat;
+    p.seat = undefined;
+    if (old && old.chair === (chair?.id ?? old.chair)) return;
+    if (p.merchant || p.game) return this.notice('Finish what you are doing first.');
+    if (riding(p)) return this.notice('Get off your mount first.');
+    m.vx = 0;
+    if (chair) {
+      const need = p.data.items.get(chair.id)?.RequiredLevel ?? 0;
+      if (p.c.level < need) return this.notice(`You must be level ${need} to use this chair.`);
+      m.x = Math.round(m.x);
+      p.seat = { chair: chair.id, x: m.x, y: p.body.position.y };
+      return;
+    }
+    const taken = [...p.field.players.values()].flatMap((q) =>
+      q.seat && !q.seat.chair ? [q.seat] : [],
+    );
+    const spot = nearest(
+      p.field.info.Seats.map((s) => point(s.Position)).filter(
+        (s) => Math.abs(s.y - p.body.position.y) <= 40 && !taken.some((t) => t.x === s.x && t.y === s.y),
+      ),
+      p.body.position,
+      (s) => s,
+      80,
+    );
+    if (!spot) return this.notice('Stand by a seat, or use a chair from the Set-up tab of your bag.');
+    m.x = spot.x;
+    // Their browser cannot foresee being moved onto the seat.
+    this.pushes++;
+    p.seat = { chair: 0, ...spot };
+  }
+  /** Pull a face for everyone on the map to see; the cash ones need their item. */
+  private express(face: number) {
+    const { p } = this,
+      item = faceItem(face);
+    if (item && !p.c.items.some((i) => i.id === item && i.slot > 0))
+      return this.notice(`You need the ${p.data.names.Items[item] ?? 'cash item'} for that.`);
+    if (p.c.hp && p.ready('face', 500)) p.field.broadcast({ type: 'face', id: p.c.id, face });
+  }
+  /** Show another player's details. */
+  private profile(id: number) {
+    const q = this.someone(id);
+    if (!q) return;
+    const { c } = q,
+      pet = c.items.find((i) => i.uid === q.companions.petUid),
+      mount = c.items.find((i) => i.slot === mountSlot);
+    this.send({
+      type: 'profile',
+      id,
+      name: c.name,
+      level: c.level,
+      job: c.job,
+      fame: c.fame,
+      style: appearance(c),
+      look: lookKey(c),
+      ...(q.social.guilds.of(q) && { guild: q.social.guilds.of(q)!.name }),
+      ...(pet?.pet && {
+        pet: { id: pet.id, name: pet.pet.name, level: pet.pet.level, closeness: pet.pet.closeness },
+      }),
+      ...(mount && { mount: { id: mount.id, level: mountState(q).level } }),
+    });
+  }
+  private complain(msg: Extract<Command, { type: 'report' }>) {
+    const { p } = this,
+      q = this.someone(msg.id);
+    if (!q) return;
+    if (!p.ready('report', 60000)) return this.notice('You can send one report a minute.');
+    p.store.addReport(p.c.id, q.c.id, msg.reason, msg.text.trim());
+    this.notice(`Your report about ${q.c.name} was sent to the administrators.`);
+  }
+  private use(item: Item | undefined) {
+    const { p } = this,
+      { c, data } = p;
     if (!item) return;
     const ref = data.items.get(item.id);
     if (!ref) return;
-    if (tab(item.id) === 2)
-      this.packet(
-        ref.CMoveTo !== undefined ? In.UseReturnScroll : In.UseItem,
-        new Writer().i16(item.slot).i32(item.id),
-      );
-    else if (tab(item.id) === 5 && item.pet) this.packet(In.PetEnterField, new Writer().i16(item.slot));
+    const face = faceOf(item.id);
+    if (face) this.express(face);
+    else if (ref.Chair) this.sit(item);
+    else if (tab(item.id) === 2) p.act(() => economy.useItem(p, item));
+    else if (tab(item.id) === 5 && item.pet) p.act(() => p.companions.toggle(item));
     else if (tab(item.id) === 1) {
       const slots = bodySlots(ref);
       if (!slots.length) return;
@@ -1646,7 +1633,7 @@ export class Adventure {
               (n) => !c.items.some((t) => tab(t.id) === 1 && t.slot === n),
             )
           : (slots.find((s) => !c.items.some((t) => t.slot === s)) ?? slots[0]);
-      if (to) this.packet(In.InventoryChangeSlot, new Writer().u8(1).i16(item.slot).i16(to).i16(1));
+      if (to) p.act(() => economy.moveItem(p, item, to));
     }
   }
   input(msg: Command) {
@@ -1666,7 +1653,7 @@ export class Adventure {
         return;
       case 'unbuff':
         // Only what is yours to call off: a potion or a skill, not a monster's hold.
-        if (p.buffs.active(msg.id)) this.packet(In.SkillStop, new Writer().i32(msg.id));
+        if (p.buffs.active(msg.id)) p.act(() => p.stopSkill(msg.id));
         return;
       case 'npc':
         if (
@@ -1674,12 +1661,12 @@ export class Adventure {
             (n) => n.id === msg.id && Math.hypot(n.x - body.position.x, n.y - body.position.y) <= reach,
           )
         )
-          this.packet(In.NpcSelect, new Writer().i32(msg.id));
+          p.act(() => p.selectNpc(msg.id));
         else this.notice('Move closer to that villager.');
         return;
       case 'learn': {
         const before = c.sp;
-        this.packet(In.DistributeSp, new Writer().i32(msg.id));
+        p.act(() => p.learn(msg.id));
         if (c.sp === before) this.notice('Check skill prerequisites and remaining points.');
         return;
       }
@@ -1700,45 +1687,78 @@ export class Adventure {
           msg.id === snipe
         )
           return this.strike(msg.id);
+        p.seat = undefined;
         const mp = c.mp;
-        this.packet(In.SkillUse, new Writer().i32(msg.id).u8(level));
+        p.act(() => cast(p, msg.id, level));
         if (c.mp !== mp) this.send({ type: 'sound', name: `Skill/${msg.id}/Use` });
         return;
       }
       case 'stat':
-        return this.packet(In.DistributeAp, new Writer().i32(statBits[msg.key]));
+        return p.act(() => p.ability(msg.key));
       case 'chat':
         return this.talk(msg);
       case 'guild':
         this.communityDirty = true;
         return this.guild(msg);
       case 'item':
-        return this.use(msg.index);
+        return this.use(c.items.find((i) => i.uid === msg.uid));
+      case 'scroll': {
+        const paper = held(c, msg.uid),
+          gear = c.items.find((i) => i.uid === msg.gear && tab(i.id) === 1);
+        if (!paper || !gear) return;
+        const white = msg.white ? c.items.find((i) => i.id === whiteScroll && i.slot > 0) : undefined;
+        if (msg.white && !white) return this.notice('You have no White Scroll left.');
+        return p.act(() => scroll(p, paper, gear, white));
+      }
+      case 'moveItem': {
+        const item = held(c, msg.uid);
+        if (item) p.act(() => economy.moveItem(p, item, msg.to));
+        return;
+      }
+      case 'recharge': {
+        const item = held(c, msg.uid);
+        if (p.shop && item) p.act(() => economy.recharge(p, item));
+        return;
+      }
+      case 'express':
+        return this.express(msg.face);
+      case 'fame': {
+        const q = this.someone(msg.id);
+        if (!q) return;
+        return p.act(() => {
+          const refusal = p.social.fame(p, q, msg.up);
+          this.notice(refusal ?? `You ${msg.up ? 'raised' : 'lowered'} ${q.c.name}'s fame.`);
+        }, 'life');
+      }
+      case 'profile':
+        return this.profile(msg.id);
+      case 'report':
+        return this.complain(msg);
       case 'dropItem': {
-        const item = c.items[msg.index];
-        if (!item || item.slot <= 0 || !c.hp) return;
-        if (item.serial) return this.notice('Cash items cannot be dropped.');
+        const item = held(c, msg.uid);
+        if (!item || !c.hp) return;
+        if (item.cash) return this.notice('Cash items cannot be dropped.');
         const n = Math.min(msg.quantity, item.quantity);
-        return this.packet(
-          In.InventoryChangeSlot,
-          new Writer().u8(tab(item.id)).i16(item.slot).i16(0).i16(n),
-        );
+        return p.act(() => economy.dropItem(p, item, n));
       }
       case 'dropMeso':
         if (!c.hp) return;
         if (c.meso < msg.amount) return this.notice('You do not have that many mesos.');
-        return this.packet(In.MesoDrop, new Writer().i32(msg.amount));
+        return p.act(() => economy.dropMeso(p, msg.amount));
       case 'use': {
-        const i = c.items.findIndex((item) => item.id === msg.id && item.slot > 0);
-        if (i < 0) return this.notice(`No ${p.data.names.Items[msg.id] ?? 'items'} left.`);
-        return this.use(i);
+        const item = c.items.find((i) => i.id === msg.id && i.slot > 0);
+        if (!item) return this.notice(`No ${p.data.names.Items[msg.id] ?? 'items'} left.`);
+        return this.use(item);
       }
       case 'special':
         return this.special(msg);
       case 'rock':
         if (msg.op === 'list') return this.rocks();
-        if (msg.op === 'save') return this.packet(In.TeleportRockUse, new Writer().u8(1));
-        if (msg.map !== undefined) this.packet(In.TeleportRockUse, new Writer().u8(0).i32(msg.map));
+        if (msg.op === 'save') return p.act(() => saveMap(p));
+        {
+          const { map } = msg;
+          if (map !== undefined) p.act(() => forgetMap(p, map));
+        }
         return;
       case 'admin':
         this.tools.handle(msg);
@@ -1762,14 +1782,14 @@ export class Adventure {
         // A stack at most per purchase, like the client's quantity box.
         const ref = p.data.items.get(offer.MapleId);
         const n = Math.min(msg.quantity ?? 1, ref?.IsRechargeable ? 1 : (ref?.MaxPerStack ?? 1));
-        this.packet(In.NpcShop, new Writer().u8(0).i16(msg.index).i32(offer.MapleId).i16(n));
+        p.act(() => economy.buy(p, msg.index, n));
         return;
       }
       case 'sell': {
-        const item = c.items[msg.index];
-        if (!p.shop || !item || item.slot <= 0) return;
+        const item = held(c, msg.uid);
+        if (!p.shop || !item) return;
         const n = Math.min(msg.quantity ?? item.quantity, item.quantity);
-        this.packet(In.NpcShop, new Writer().u8(1).i16(item.slot).i32(item.id).i16(n));
+        p.act(() => economy.sell(p, item, n));
         return;
       }
       case 'mod': {
@@ -1785,7 +1805,7 @@ export class Adventure {
       case 'cash': {
         if (msg.op !== 'open') {
           if (p.busy || !c.hp) return this.notice('Finish what you are doing first.');
-          shopCommand(p, msg.op, String(msg.n ?? 0), msg.name);
+          shopCommand(p, msg.op, String((msg.op === 'claim' ? msg.uid : msg.n) ?? 0), msg.name);
           this.statsDirty = true;
         }
         return this.send({ type: 'cash', ...cashView(p, msg.op === 'open') });
@@ -1807,13 +1827,7 @@ export class Adventure {
         let refusal: string | undefined;
         if (msg.op !== 'open') {
           if (p.busy || !c.hp) return this.notice('Finish what you are doing first.');
-          if (msg.op === 'sell')
-            refusal = sell(
-              p,
-              msg.index !== undefined ? c.items[msg.index] : undefined,
-              msg.quantity ?? 1,
-              msg.price ?? 0,
-            );
+          if (msg.op === 'sell') refusal = sell(p, held(c, msg.uid), msg.quantity ?? 1, msg.price ?? 0);
           else if (msg.id === undefined) return;
           else refusal = msg.op === 'buy' ? buy(p, msg.id) : settle(p, msg.id);
           if (refusal) this.notice(refusal);
@@ -1840,39 +1854,23 @@ export class Adventure {
         return;
       case 'vault': {
         if (p.storageFee === undefined) return;
-        const w = new Writer();
         if (msg.op === 'put') {
-          const item = c.items[msg.index ?? -1];
-          if (!item || item.slot <= 0) return;
-          w.u8(4)
-            .i16(item.slot)
-            .i32(item.id)
-            .i16(Math.min(msg.quantity ?? item.quantity, item.quantity));
-        } else if (msg.op === 'take') {
-          // The server counts storage items per inventory tab.
-          const item = p.vault.items[msg.index ?? -1];
+          const item = held(c, msg.uid);
           if (!item) return;
-          const type = tab(item.id);
-          w.u8(3)
-            .u8(type)
-            .u8(p.vault.items.filter((i) => tab(i.id) === type).indexOf(item));
-        } else w.u8(5).i32(msg.amount ?? 0);
-        this.packet(In.NpcStorage, w);
+          const n = Math.min(msg.quantity ?? item.quantity, item.quantity);
+          p.act(() => economy.deposit(p, item, n));
+        } else if (msg.op === 'take') {
+          const item = p.vault.items.find((i) => i.uid === msg.uid);
+          if (!item) return;
+          p.act(() => economy.withdraw(p, item));
+        } else p.act(() => economy.moveMesos(p, msg.amount ?? 0));
         this.statsDirty = true;
         return;
       }
-      case 'reply': {
-        if (this.prompt === undefined) return;
-        const kind = this.prompt;
-        this.prompt = undefined;
-        return this.packet(
-          In.NpcChat,
-          new Writer()
-            .u8(kind)
-            .u8(msg.answer < 0 ? 255 : kind === 1 ? (msg.answer === 1 ? 1 : 0) : 1)
-            .i32(msg.answer),
-        );
-      }
+      case 'reply':
+        if (!this.asked) return;
+        this.asked = false;
+        return p.act(() => p.advanceDialogue(msg.answer));
       case 'action':
         break;
       default:
@@ -1881,14 +1879,14 @@ export class Adventure {
     switch (msg.key) {
       case 'cancel':
         p.closeInteraction();
-        this.prompt = undefined;
+        this.asked = false;
         break;
       case 'talk': {
         const nearby = this.map.npcs.filter((n) => Math.abs(n.y - body.position.y) < 80);
         const npc =
           nearest(nearby, body.position, (n) => n, 480) ??
           nearest(this.map.npcs, body.position, (n) => n, 480);
-        if (npc) this.packet(In.NpcSelect, new Writer().i32(npc.id));
+        if (npc) p.act(() => p.selectNpc(npc.id));
         else this.notice('Move closer to a villager.');
         break;
       }
@@ -1914,26 +1912,29 @@ export class Adventure {
         const t = nearest(this.map.portals, body.position, (v) => v, 100);
         if (t) {
           const map = c.map;
-          this.packet(In.ChangeField, new Writer().u8(this.seq).i32(-1).string(t.name));
+          p.act(() => p.enterPortal(t.name), 'nothing');
           if (c.map !== map) this.send({ type: 'sound', name: 'Game/Portal' });
         } else if (!this.motion.climb) this.notice('Stand beside a glowing portal.');
         break;
       }
       case 'town':
-        this.packet(In.PlayerChat, new Writer().string(p.config.CommandIndicator + 'town'));
+        p.act(() => p.chat(p.config.CommandIndicator + 'town'), 'nothing');
         break;
       case 'revive':
-        if (!c.hp) this.packet(In.ChangeField, new Writer().u8(this.seq).i32(0).string(''));
+        if (!c.hp) p.act(() => p.revive(), 'nothing');
         break;
       case 'potion': {
-        const i = c.items.findIndex((item) => item.id === 2000000);
-        if (i < 0) this.notice('No Red Potions left.');
-        else if (c.hp < c.maxHp) this.use(i);
+        const potion = c.items.find((i) => i.id === 2000000);
+        if (!potion) this.notice('No Red Potions left.');
+        else if (c.hp < c.maxHp) this.use(potion);
         else this.notice('HP is full.');
         break;
       }
       case 'loot':
         if (p.c.hp) this.pickUp();
+        break;
+      case 'sit':
+        this.sit();
         break;
     }
   }
