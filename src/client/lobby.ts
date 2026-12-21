@@ -4,6 +4,8 @@
 // camera pans between them. The HTML controls in #stage share the camera, so
 // they line up with the signboards they sit on.
 import * as art from './art.ts';
+import { figures } from './kept.ts';
+import { fitWindow } from './screen.ts';
 import { hero } from './sprites.ts';
 import { music } from './sound.ts';
 
@@ -80,13 +82,7 @@ export class Lobby {
       music(s.bgm);
     }
     const c = this.ctx,
-      dpr = Math.min(devicePixelRatio, 2);
-    const cw = Math.round(innerWidth * dpr),
-      ch = Math.round(innerHeight * dpr);
-    if (this.canvas.width !== cw || this.canvas.height !== ch) {
-      this.canvas.width = cw;
-      this.canvas.height = ch;
-    }
+      dpr = fitWindow(this.canvas);
     // Fill the window, but always keep 560 field units of height and the
     // signboards' width in view.
     // Never zoom out past the edges of the backdrop.
@@ -116,7 +112,7 @@ export class Lobby {
     cam.x = Math.min(backdrop.right - w / 2, Math.max(backdrop.left + w / 2, middle));
     const ox = Math.round((w / 2 - cam.x) * zoom * dpr) / (zoom * dpr),
       oy = Math.round((h / 2 - cam.y) * zoom * dpr) / (zoom * dpr);
-    art.pixelGrid(zoom * dpr);
+    figures.pixelGrid(zoom * dpr);
     const t = now - this.opened;
     c.setTransform(zoom * dpr, 0, 0, zoom * dpr, 0, 0);
     c.imageSmoothingEnabled = false;

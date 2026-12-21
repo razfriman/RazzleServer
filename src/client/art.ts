@@ -2,8 +2,7 @@
 // optional: until an asset arrives, or when no client archive is installed,
 // callers fall back to the built-in pixel sprites.
 import type { Look, LookFrame, MapScene, SkillArt, Sprite } from '../wz/assets.ts';
-import { forget, keep, snap } from './kept.ts';
-export { pixelGrid } from './kept.ts';
+import { figures } from './kept.ts';
 export type { Look, MapScene, SkillArt, Sprite };
 type Pen = CanvasRenderingContext2D;
 
@@ -41,7 +40,7 @@ export function setArtMode(next: ArtMode) {
     // The choice lasts for this visit.
   }
   images.clear();
-  forget();
+  figures.forget();
   for (const f of listeners) f();
 }
 export const onArtMode = (f: () => void) => listeners.add(f);
@@ -139,11 +138,11 @@ export function draw(c: Pen, s: Sprite, x: number, y: number, flip = false, alph
   if (alpha !== 1) c.globalAlpha = alpha;
   if (flip) {
     c.save();
-    c.translate(snap(x), snap(y));
+    c.translate(figures.snap(x), figures.snap(y));
     c.scale(-1, 1);
     c.drawImage(img, s.x, s.y, s.w + seam, s.h + seam);
     c.restore();
-  } else c.drawImage(img, snap(x + s.x), snap(y + s.y), s.w + seam, s.h + seam);
+  } else c.drawImage(img, figures.snap(x + s.x), figures.snap(y + s.y), s.w + seam, s.h + seam);
   if (alpha !== 1) c.globalAlpha = 1;
   return true;
 }
@@ -313,7 +312,7 @@ export function drawLook(
   ] as const) {
     const frame = lookFrame(l, name, time, loop);
     if (!frame || !frame.parts.map((p) => image(p.src)).every(Boolean)) continue;
-    if (kept && frame.parts.length) keep(c, frame, x, y, () => figure(frame), right);
+    if (kept && frame.parts.length) figures.keep(c, frame, x, y, () => figure(frame), right);
     else for (const p of frame.parts) draw(c, p, x, y, right);
     return true;
   }

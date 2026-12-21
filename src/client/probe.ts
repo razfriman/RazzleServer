@@ -265,7 +265,15 @@ function state() {
 function shot() {
   const canvas = document.getElementById('world') as HTMLCanvasElement | null;
   if (!canvas) throw new Error('No field canvas');
-  return canvas.toDataURL('image/png');
+  const whole = document.createElement('canvas');
+  // At the finer canvas's size, so neither loses anything.
+  const words = document.getElementById('words') as HTMLCanvasElement;
+  whole.width = Math.max(canvas.width, words.width);
+  whole.height = Math.max(canvas.height, words.height);
+  const c = whole.getContext('2d')!;
+  c.imageSmoothingEnabled = false;
+  for (const layer of [canvas, words]) c.drawImage(layer, 0, 0, whole.width, whole.height);
+  return whole.toDataURL('image/png');
 }
 
 /** A message short enough to read in a result: a field by its id and name, anything long by its keys. */

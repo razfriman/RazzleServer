@@ -8,7 +8,7 @@
 //
 // Everything is reached over HTTP under /debug, from this machine only:
 //   GET    /debug                  every client, in brief
-//   POST   /debug/spawn            start headless clients: { count, name, admin, map, headful, width, height }
+//   POST   /debug/spawn            start headless clients: { count, name, admin, map, headful, width, height, scale }
 //   GET    /debug/server/:name     the server's own view of a character and its map
 //   GET    /debug/:id              one client's whole state; ?only=field,ui for some of it
 //   GET    /debug/:id/events       what the server sent it: ?since=n&types=stats,notice&limit=50
@@ -62,6 +62,8 @@ export interface SpawnOptions {
   headful?: boolean;
   width?: number;
   height?: number;
+  /** Device pixels for each CSS pixel, as 2 on a Retina screen. */
+  scale?: number;
 }
 
 const loopback = (address = '') =>
@@ -253,6 +255,7 @@ export class ProbeHub {
       const browser = await this.browser(!!options.headful);
       const context = await browser.newContext({
         viewport: { width: options.width ?? 1280, height: options.height ?? 800 },
+        deviceScaleFactor: Math.min(4, Math.max(1, options.scale ?? 1)),
       });
       const page = await context.newPage();
       this.pages.set(id, page);

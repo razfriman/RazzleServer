@@ -14,6 +14,13 @@ test('a smooth screen keeps every pixel', () => {
     2,
   );
 });
+test('the densest screens and zoomed pages get every pixel too', () => {
+  for (const density of [2.2, 3, 4])
+    assert.equal(
+      play(new Sharpness(), density, () => 16.7),
+      density,
+    );
+});
 test('a device that cannot fill its screen in time draws fewer pixels until it can', () => {
   assert.equal(
     play(new Sharpness(), 2, (d) => 10 * d * d),
@@ -50,5 +57,5 @@ test('one slow stretch, a hidden tab or a field loading changes nothing', () => 
     s.rest();
     play(s, 2, () => 40, 150);
   }
-  assert.equal(s.cap, 2);
+  assert.equal(Math.min(2, s.cap), 2);
 });

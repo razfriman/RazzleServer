@@ -2,7 +2,8 @@ import type { Actor, Companion, Frame, MapView, Point, ReactorView } from '../br
 import type { SnowballView } from '../game/gmevents.ts';
 import { hero, monster, treasure } from './sprites.ts';
 import * as art from './art.ts';
-import { keep, measure } from './kept.ts';
+import { figures, measure, words } from './kept.ts';
+import { fitWindow } from './screen.ts';
 import { Sharpness } from './sharpness.ts';
 import { Turf } from './turf.ts';
 import { music, sfx } from './sound.ts';
@@ -23,7 +24,7 @@ function ailments(c: Pen, list: [number, number][], x: number, y: number, now: n
 }
 type Pen = CanvasRenderingContext2D;
 function label(c: Pen, text: string, x: number, y: number, fg = '#fff', bg = '#152538dc') {
-  keep(c, 'label' + fg + bg + text, x, y, () => {
+  words.keep(c, 'label' + fg + bg + text, x, y, () => {
     const font = '900 14px Nunito, sans-serif';
     const width = Math.ceil(measure(font, text)) + 16;
     return {
@@ -46,7 +47,7 @@ function label(c: Pen, text: string, x: number, y: number, fg = '#fff', bg = '#1
 }
 // The original client's small square name tag below a character.
 function tag(c: Pen, text: string, x: number, y: number, fg = '#fff') {
-  keep(c, 'tag' + fg + text, x, y, () => {
+  words.keep(c, 'tag' + fg + text, x, y, () => {
     const font = '700 12px Nunito, sans-serif';
     const width = Math.ceil(measure(font, text)) + 8;
     return {
@@ -84,7 +85,7 @@ function stallSign(
   const w = text + iconW + (game && inside >= 3 ? 74 : 52),
     h = 30;
   const key = ['sign', !!icon && !!art.image(icon.src), permit, inside, game, title].join();
-  keep(c, key, x, y, () => ({
+  words.keep(c, key, x, y, () => ({
     left: -w / 2 - 2,
     top: -h - 2,
     width: w + 4,
@@ -147,7 +148,7 @@ function paintSign(
 }
 /** A guild's name under a member's, with its emblem to the left as the client shows it. */
 function guildTag(c: Pen, g: NonNullable<Actor['guild']>, x: number, y: number) {
-  keep(c, 'guild' + g.join(), x, y, () => {
+  words.keep(c, 'guild' + g.join(), x, y, () => {
     const [name, shape, back, mark, colour] = g;
     const font = '700 12px Nunito, sans-serif';
     const emblem = shape !== undefined && back && mark !== undefined && colour;
@@ -175,7 +176,7 @@ function guildTag(c: Pen, g: NonNullable<Actor['guild']>, x: number, y: number) 
 function questMark(c: Pen, mark: 'new' | 'busy' | 'ready', x: number, y: number, now: number) {
   const r = 13,
     out = r * 2.2;
-  keep(c, 'quest' + mark, x, y + Math.sin(now / 260) * 3, () => ({
+  words.keep(c, 'quest' + mark, x, y + Math.sin(now / 260) * 3, () => ({
     left: -out,
     top: -out,
     width: out * 2,
@@ -235,7 +236,7 @@ function hpBar(c: Pen, x: number, y: number, frac: number, width = 54) {
     c.roundRect(-width / 2, 0, fill, 5, 2.5);
     c.fill();
   };
-  keep(c, ['hp', tone, fill, width].join(), x, y, () => ({ ...box, paint }));
+  words.keep(c, ['hp', tone, fill, width].join(), x, y, () => ({ ...box, paint }));
 }
 /** Combo orbs circle the warrior: the skill's own orb art, else a golden glow. */
 function comboOrbs(c: Pen, n: number, x: number, y: number, now: number) {
@@ -261,7 +262,7 @@ function comboOrbs(c: Pen, n: number, x: number, y: number, now: number) {
   c.globalAlpha = 1;
 }
 function shadow(c: Pen, x: number, y: number) {
-  keep(c, 'shadow', x, y, () => ({
+  figures.keep(c, 'shadow', x, y, () => ({
     left: -23,
     top: -5,
     width: 46,
@@ -333,7 +334,7 @@ const tickMs = 1000 / 30,
 const balloonTime = 5000;
 /** A line of chat over a player's head, in the client's style: a rounded box with a tail. */
 function balloon(c: Pen, lines: string[], x: number, y: number, mine: boolean) {
-  keep(c, 'say' + mine + lines.join('\n'), x, y, () => {
+  words.keep(c, 'say' + mine + lines.join('\n'), x, y, () => {
     const font = '700 13px Nunito, sans-serif';
     const width = Math.ceil(Math.max(28, ...lines.map((l) => measure(font, l)))) + 18,
       height = lines.length * 16 + 11,
@@ -366,7 +367,7 @@ function balloon(c: Pen, lines: string[], x: number, y: number, mine: boolean) {
 }
 /** A number or word that jumps off whoever was hit. */
 function popup(c: Pen, text: string, color: string, x: number, y: number) {
-  keep(c, 'pop' + color + text, x, y, () => {
+  words.keep(c, 'pop' + color + text, x, y, () => {
     const font = '1000 25px Nunito';
     const width = Math.ceil(measure(font, text)) + 8;
     return {
@@ -423,6 +424,9 @@ function timed(hat: Sprite[], pet: Sprite[]) {
 export class Scene {
   private canvas: HTMLCanvasElement;
   private ctx: Pen;
+  /** The canvas for words and bars, above the art's and always as fine as the screen. */
+  private readonly inked: HTMLCanvasElement;
+  private readonly ink: Pen;
   private backdrop = new Image();
   private field?: MapView;
   /** Drawn each frame with everyone's position, when present. */
@@ -542,7 +546,9 @@ export class Scene {
   /** How late messages have lately come after the fastest, and how far behind the view runs for it. */
   private jitter = 0;
   private delay = leastDelay;
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, inked: HTMLCanvasElement) {
+    this.inked = inked;
+    this.ink = inked.getContext('2d')!;
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d', { alpha: false })!;
   }
@@ -865,14 +871,14 @@ export class Scene {
     if (m.kind === 'stall') {
       this.signs.set(
         'stall:' + Math.floor(m.id / 4),
-        stallSign(c, m.name, m.template, Number(m.act), x, y - 92),
+        stallSign(this.ink, m.name, m.template, Number(m.act), x, y - 92),
       );
       return;
     }
     if (m.kind === 'game') {
       this.signs.set(
         'game:' + (-m.id - 1),
-        stallSign(c, m.name, m.template, Number(m.act), x, y - 92, true),
+        stallSign(this.ink, m.name, m.template, Number(m.act), x, y - 92, true),
       );
       return;
     }
@@ -919,7 +925,7 @@ export class Scene {
       const worn = art.frames(hat + m.act) ?? art.frames(hat + 'stand0');
       if (worn?.length) art.animate(c, timed(worn, frames), now + m.id * 131, x, y, !m.left);
     }
-    if (m.kind === 'pet' && m.name) tag(c, m.name, x, y + 2, '#fff4c8');
+    if (m.kind === 'pet' && m.name) tag(this.ink, m.name, x, y + 2, '#fff4c8');
   }
   /**
    * Everything the field shows right now, as drawn: positions are the
@@ -1079,15 +1085,13 @@ export class Scene {
       frame = this.frame;
     if (!field || !frame) return;
     const c = this.ctx,
-      canvas = this.canvas,
-      dpr = Math.min(devicePixelRatio, this.sharpness.cap);
-    const cw = Math.round(innerWidth * dpr),
-      ch = Math.round(innerHeight * dpr);
-    if (canvas.width !== cw || canvas.height !== ch) {
-      canvas.width = cw;
-      canvas.height = ch;
-    }
-    const scale = dpr * Math.max(0.66, Math.min(innerWidth / 980, innerHeight / 620, 1.75));
+      ink = this.ink,
+      dpr = fitWindow(this.canvas, this.sharpness.cap),
+      fine = fitWindow(this.inked);
+    const { width: cw, height: ch } = this.canvas;
+    const zoom = Math.max(0.66, Math.min(innerWidth / 980, innerHeight / 620, 1.75)),
+      scale = dpr * zoom,
+      inkScale = fine * zoom;
     const w = cw / scale,
       h = ch / scale;
     this.sharpness.frame(now - this.last, devicePixelRatio);
@@ -1134,8 +1138,12 @@ export class Scene {
     // Offsets land on whole device pixels so the camera glides in 1-pixel steps.
     const ox = Math.round((w / 2 - center.x) * scale) / scale,
       oy = Math.round((h * anchor - center.y) * scale) / scale;
-    art.pixelGrid(scale);
-    this.transform = { ox, oy, zoom: scale / dpr };
+    figures.pixelGrid(scale);
+    words.pixelGrid(inkScale);
+    this.transform = { ox, oy, zoom };
+    ink.setTransform(1, 0, 0, 1, 0, 0);
+    ink.clearRect(0, 0, this.inked.width, this.inked.height);
+    ink.setTransform(inkScale, 0, 0, inkScale, Math.round(ox * inkScale), Math.round(oy * inkScale));
     c.setTransform(scale, 0, 0, scale, 0, 0);
     c.imageSmoothingEnabled = false;
     c.fillStyle = s ? '#000' : '#87d6e7';
@@ -1187,7 +1195,8 @@ export class Scene {
     if (s)
       for (const p of s.portals) {
         if (!art.animate(c, s.portal, t, p.x, p.y)) continue;
-        if (Math.hypot(p.x - me.x, p.y - me.y) < 90) label(c, '↑', p.x, p.y - 100, '#633719', '#ffe17b');
+        if (Math.hypot(p.x - me.x, p.y - me.y) < 90)
+          label(ink, '↑', p.x, p.y - 100, '#633719', '#ffe17b');
       }
     else
       for (const { x, y, name, hidden } of field.portals) {
@@ -1204,7 +1213,7 @@ export class Scene {
           c.stroke();
         }
         c.restore();
-        label(c, '↑ ' + name, x, y - 81);
+        label(ink, '↑ ' + name, x, y - 81);
       }
     for (const r of this.reactors.values()) {
       if (r.x + ox < -260 || r.x + ox > w + 260 || r.y + oy < -260 || r.y + oy > h + 260) continue;
@@ -1223,12 +1232,12 @@ export class Scene {
       const anim = art.life('npc', n.template);
       const frames = anim?.stand ?? (anim && Object.values(anim)[0]);
       if (frames && art.animate(c, frames, t + n.id * 97, n.x, n.y, n.flip)) {
-        tag(c, n.name, n.x, n.y + 4, '#ffdd76');
+        tag(ink, n.name, n.x, n.y + 4, '#ffdd76');
         const top = art.top(frames);
         const mark = this.marks[n.template];
-        if (mark) questMark(c, mark, n.x, n.y + top - 18, now);
+        if (mark) questMark(ink, mark, n.x, n.y + top - 18, now);
         else if (Math.hypot(me.x - n.x, me.y - n.y) < 480)
-          label(c, 'E', n.x, n.y + top - 12 + Math.sin(now / 220) * 3, '#633719', '#ffe17b');
+          label(ink, 'E', n.x, n.y + top - 12 + Math.sin(now / 220) * 3, '#633719', '#ffe17b');
         continue;
       }
       shadow(c, n.x, n.y);
@@ -1237,10 +1246,10 @@ export class Scene {
       c.scale(2.6, 2.6);
       hero(c, 3, me.x < n.x, 0, 0, true);
       c.restore();
-      label(c, n.name, n.x, n.y + 17, '#ffdd76');
+      label(ink, n.name, n.x, n.y + 17, '#ffdd76');
       const mark = this.marks[n.template];
-      if (mark) questMark(c, mark, n.x, n.y - 100, now);
-      else label(c, 'E', n.x, n.y - 93 + Math.sin(now / 220) * 3, '#633719', '#ffe17b');
+      if (mark) questMark(ink, mark, n.x, n.y - 100, now);
+      else label(ink, 'E', n.x, n.y - 93 + Math.sin(now / 220) * 3, '#633719', '#ffe17b');
     }
     this.dying = this.dying.filter((d) => now - d.start < 900);
     for (const d of this.dying) {
@@ -1298,8 +1307,8 @@ export class Scene {
         !m.boss &&
         (now - state.hit < 5000 || m.hp < m.max || Math.hypot(me.x - mx, me.y - my) < 130)
       ) {
-        tag(c, m.name, mx, my + 2);
-        hpBar(c, mx, my + top, m.hp / m.max);
+        tag(ink, m.name, mx, my + 2);
+        hpBar(ink, mx, my + top, m.hp / m.max);
       }
     }
     for (const d of frame.drops) {
@@ -1359,8 +1368,8 @@ export class Scene {
         if (art.drawLook(c, look, action, time, x, y, !p.left, !attacking, true)) {
           if (p.orbs) comboOrbs(c, p.orbs, x, y, now);
           if (p.ailments) ailments(c, p.ailments, x, y, now);
-          tag(c, p.name, x, y + 4, p.id === me.id ? '#fff' : '#94f3ff');
-          if (p.guild) guildTag(c, p.guild, x, y + 22);
+          tag(ink, p.name, x, y + 4, p.id === me.id ? '#fff' : '#94f3ff');
+          if (p.guild) guildTag(ink, p.guild, x, y + 22);
           continue;
         }
       }
@@ -1383,8 +1392,8 @@ export class Scene {
       c.scale(2.6, 2.6);
       hero(c, p.style, p.left, moving ? Math.round(Math.sin(now / 68) * 2) : 0, attacking ? swing : 0);
       c.restore();
-      label(c, p.name, x, y + 18, p.id === me.id ? '#fff' : '#94f3ff');
-      if (p.guild) guildTag(c, p.guild, x, y + 26);
+      label(ink, p.name, x, y + 18, p.id === me.id ? '#fff' : '#94f3ff');
+      if (p.guild) guildTag(ink, p.guild, x, y + 26);
     }
     if (s) {
       c.translate(-ox, -oy);
@@ -1400,9 +1409,9 @@ export class Scene {
       const left = b.start + balloonTime - now;
       if (left <= 0) this.balloons.delete(id);
       else if (at) {
-        c.globalAlpha = Math.min(1, left / 250);
-        balloon(c, b.lines, at.x, at.y - 78, id === me.id);
-        c.globalAlpha = 1;
+        ink.globalAlpha = Math.min(1, left / 250);
+        balloon(ink, b.lines, at.x, at.y - 78, id === me.id);
+        ink.globalAlpha = 1;
       }
     }
     this.drawEffects(c, now);
@@ -1410,9 +1419,9 @@ export class Scene {
     for (const pop of this.pops) {
       const t = (now - pop.start) / 900;
       if (t < 0) continue;
-      c.globalAlpha = Math.min(1, 3 * (1 - t));
-      popup(c, pop.text, pop.color, pop.at.x, pop.at.y - 66 - t * 55);
-      c.globalAlpha = 1;
+      ink.globalAlpha = Math.min(1, 3 * (1 - t));
+      popup(ink, pop.text, pop.color, pop.at.x, pop.at.y - 66 - t * 55);
+      ink.globalAlpha = 1;
     }
     // A boss's HP runs across the top of the screen, and the clock moves down below it.
     if (!!boss !== this.bossShown) {
@@ -1420,21 +1429,21 @@ export class Scene {
       document.body.classList.toggle('boss-bar', this.bossShown);
     }
     if (boss) {
-      c.setTransform(scale, 0, 0, scale, 0, 0);
+      ink.setTransform(inkScale, 0, 0, inkScale, 0, 0);
       const bw = Math.min(520, w * 0.46),
         bx = w / 2,
         by = 20;
-      c.fillStyle = '#0b1424e6';
-      c.beginPath();
-      c.roundRect(bx - bw / 2 - 10, by - 6, bw + 20, 40, 10);
-      c.fill();
-      c.font = '900 13px Nunito, sans-serif';
-      c.textAlign = 'center';
-      c.fillStyle = '#ffd66b';
+      ink.fillStyle = '#0b1424e6';
+      ink.beginPath();
+      ink.roundRect(bx - bw / 2 - 10, by - 6, bw + 20, 40, 10);
+      ink.fill();
+      ink.font = '900 13px Nunito, sans-serif';
+      ink.textAlign = 'center';
+      ink.fillStyle = '#ffd66b';
       // Bosses have millions of HP, so show hundredths, rounded down: a hit always shows.
       const share = Math.max(0, Math.floor((boss.hp / boss.max) * 10000) / 100);
-      c.fillText(boss.name + '  ·  ' + (share >= 100 ? '100' : share.toFixed(2)) + '%', bx, by + 9);
-      hpBar(c, bx, by + 17, boss.hp / boss.max, bw);
+      ink.fillText(boss.name + '  ·  ' + (share >= 100 ? '100' : share.toFixed(2)) + '%', bx, by + 9);
+      hpBar(ink, bx, by + 17, boss.hp / boss.max, bw);
     }
   };
 }

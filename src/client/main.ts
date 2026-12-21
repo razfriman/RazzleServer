@@ -36,7 +36,7 @@ const dialog = document.querySelector('dialog')!,
   message = el<HTMLInputElement>('message');
 const game = el('game'),
   home = el('home'),
-  scene = new Scene(el('world'));
+  scene = new Scene(el('world'), el('words'));
 /** Expands the server's compact frames. */
 const wire = new Expander();
 const lobby = new Lobby(el<HTMLCanvasElement>('lobby'), el('stage'));

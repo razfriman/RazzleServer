@@ -94,7 +94,8 @@ svg {
 }
 #home,
 #game,
-#world {
+#world,
+#words {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -303,6 +304,10 @@ dialog .error {
 }
 #world {
   touch-action: none;
+}
+/* Names, balloons, numbers and bars, always at the screen's full resolution. */
+#words {
+  pointer-events: none;
 }
 #where {
   left: 20px;
