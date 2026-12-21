@@ -59,6 +59,8 @@ export interface Ailment {
   /** Where the monster that seduced the player stands. */
   from?: number;
 }
+/** How much more a seat of the map's gives back. The client's data has no figure; players measured this one. */
+const mapSeatRest = 1.5;
 export class Player {
   readonly companions = new Companions(this);
   /** Show the player their summon's hit; set by the browser session. */
@@ -125,6 +127,8 @@ export class Player {
   body: Body = { position: { x: 0, y: 0 }, stance: 2, foothold: 0 };
   dirty = false;
   vaultDirty = false;
+  /** Where the player sits: a chair of their own by item id, or one of the map's (0). */
+  seat?: { chair: number; x: number; y: number };
   merchant?: Merchant;
   /** The Omok or Match Cards room you sit in. */
   game?: MiniGame;
@@ -169,7 +173,22 @@ export class Player {
   get data() {
     return this.channel.data;
   }
-  join() {
+  /** What a player takes along to another channel, beyond their character. */
+  baggage() {
+    return {
+      cooldown: new Map(this.cooldown),
+      cooldowns: new Map(this.cooldowns),
+      ailments: new Map(this.ailments),
+      buffs: this.buffs.running(),
+    };
+  }
+  /** Come into the world, or with baggage from another channel. */
+  join(baggage?: ReturnType<Player['baggage']>) {
+    if (baggage) {
+      for (const key of ['cooldown', 'cooldowns', 'ailments'] as const)
+        for (const [k, v] of baggage[key]) (this[key] as Map<unknown, unknown>).set(k, v);
+      this.buffs.carry(baggage.buffs);
+    }
     if (recoverTrip(this.c.map) !== this.c.map) {
       this.c.map = recoverTrip(this.c.map);
       this.c.portal = 0;
@@ -187,9 +206,10 @@ export class Player {
     }
     this.channel.online.set(this.c.name.toLowerCase(), this);
     this.warp(this.c.map, this.c.portal, true);
-    this.social.join(this);
+    this.social.join(this, !!baggage);
     const ticker = this.channel.world.TickerMessage;
     if (ticker) this.send({ type: 'ticker', text: ticker });
+    if (baggage) return this.notice(`You are now on channel ${this.channel.index + 1}.`);
     this.notice(
       'Welcome to ' +
         this.channel.world.Name +
@@ -309,6 +329,7 @@ export class Player {
       field.info.Portals[0];
     if (!portal) return false;
     this.closeInteraction();
+    this.seat = undefined;
     if (!initial) this.field.leave(this);
     this.field = field;
     this.c.map = map;
@@ -452,7 +473,8 @@ export class Player {
     if (!text.startsWith(prefix)) {
       const left = this.mutedUntil - this.channel.now();
       if (left > 0) return this.notice(`You are muted for ${Math.ceil(left / 60000)} more minutes.`);
-      return this.field.broadcast({ type: 'say', id: this.c.id, text });
+      this.field.broadcast({ type: 'say', id: this.c.id, text });
+      return this.companions.hear(text);
     }
     const [cmd, arg, count] = text.slice(1).split(/\s+/);
     if (
@@ -518,10 +540,25 @@ export class Player {
   move(position: Point, stance: number, foothold: number) {
     Object.assign(this.body, { position, stance, foothold });
   }
-  /** Get back some HP and MP from standing still. */
+  /** Why the player can't move to another channel now, if they can't. */
+  stuckHere() {
+    if (!this.c.hp) return 'You cannot change channels while you are down.';
+    if (this.busy) return 'Finish what you are doing first.';
+    if (this.instance || this.inTransit || this.field.info.IsUnableToChangeChannel)
+      return 'You cannot change channels here.';
+  }
+  /**
+   * Get back some HP and MP from ten seconds' rest. A chair adds its own, a
+   * seat of the map's makes it half as much again, and a sauna multiplies the HP.
+   */
   rest() {
     const { c, buffs } = this;
-    const { hp, mp } = recovery(c, this.data);
+    const { seat } = this,
+      chair = seat && this.data.items.get(seat.chair)?.Chair,
+      ease = seat && !seat.chair ? mapSeatRest : 1;
+    const rest = recovery(c, this.data);
+    const hp = Math.floor(rest.hp * ease * (this.field.info.RecoveryHp ?? 1)) + (chair?.Hp ?? 0),
+      mp = Math.floor(rest.mp * ease) + (chair?.Mp ?? 0);
     const before = [c.hp, c.mp];
     if (hp > 0 && this.ready('hp', 2000)) c.hp = Math.min(buffs.maxHp, c.hp + hp);
     if (mp > 0 && this.ready('mp', 2000)) c.mp = Math.min(buffs.maxMp, c.mp + mp);

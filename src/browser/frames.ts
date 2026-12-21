@@ -55,7 +55,7 @@ export interface FieldFrame {
   companions: Entry[];
 }
 // Climbing and prone stances follow the later client numbering.
-export const stances = { ladder: 14, rope: 16, prone: 10, jump: 6 } as const;
+export const stances = { ladder: 14, rope: 16, prone: 10, jump: 6, sit: 20 } as const;
 function playerAct(stance: number, alive: boolean) {
   if (!alive) return 5;
   const s = stance & ~1;
@@ -67,7 +67,9 @@ function playerAct(stance: number, alive: boolean) {
         ? 3
         : s === stances.prone
           ? 4
-          : 0;
+          : s === stances.sit
+            ? 6
+            : 0;
 }
 const mobCode = (stance: number) => mobActs.indexOf(mobAct(stance));
 
@@ -88,6 +90,11 @@ function mobInfo(m: Mob, data: Data) {
   }
   return info;
 }
+/** Leave off the zeros at the end. */
+function trim(list: unknown[]) {
+  while (list.at(-1) === 0) list.pop();
+  return list;
+}
 const cache = new WeakMap<Field, FieldFrame>();
 /** The field's entries for this tick, built on first use. A stamp below 0 always rebuilds. */
 export function fieldFrame(field: Field, data: Data, stamp: number): FieldFrame {
@@ -97,7 +104,8 @@ export function fieldFrame(field: Field, data: Data, stamp: number): FieldFrame 
   const players: Entry[] = [];
   for (const q of field.players.values()) {
     const { body: b, c } = q;
-    const { x, y } = b.position;
+    const { x } = b.position,
+      y = q.seat?.y ?? b.position.y;
     // A guild member wears the guild's name, and its emblem when it has one.
     const g = q.social.guilds.byCharacter(c.id);
     const e = g?.emblem;
@@ -113,11 +121,7 @@ export function fieldFrame(field: Field, data: Data, stamp: number): FieldFrame 
       y,
       row: [x, y, playerAct(b.stance, c.hp > 0), b.stance & 1, Math.max(0, orbs)],
       info: JSON.stringify(
-        ailing.length
-          ? [c.name, appearance(c), look, guild ?? 0, ailing]
-          : guild
-            ? [c.name, appearance(c), look, guild]
-            : [c.name, appearance(c), look],
+        trim([c.name, appearance(c), look, guild ?? 0, ailing.length ? ailing : 0, q.seat?.chair ?? 0]),
       ),
     });
   }

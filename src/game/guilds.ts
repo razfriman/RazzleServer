@@ -256,6 +256,25 @@ export class Guilds {
     this.byMember.delete(id);
     this.version++;
   }
+  /** Take a character about to be deleted out of their guild, or say why they can't go yet. */
+  release(store: Store, world: number, id: number): Result {
+    this.load(store, world);
+    const g = this.byMember.get(id);
+    if (!g) return done();
+    if (g.leader !== id) {
+      const name = g.members.get(id)?.name;
+      this.drop(store, g, id);
+      this.tell(g, `${name} left the guild.`);
+    } else if (g.members.size > 1)
+      return fail(`Hand ${g.name} to another member, or disband it, before deleting its master.`);
+    else {
+      store.deleteGuild(g.id);
+      this.byId.delete(g.id);
+      this.byMember.delete(id);
+      this.version++;
+    }
+    return done();
+  }
   leave(p: Player): Result {
     const g = this.of(p);
     if (!g) return fail('You are not in a guild.');

@@ -7,7 +7,6 @@ import { scripts } from '../src/scripts/npcs.ts';
 import { townNpc } from '../src/scripts/towns.ts';
 import { partyNpc } from '../src/scripts/partyquests.ts';
 import { catalogue } from '../src/game/shop.ts';
-import { scrollRule } from '../src/game/equipment.ts';
 import { service } from '../src/scripts/services.ts';
 import { specialNpc } from '../src/game/travel.ts';
 import { Player } from '../src/game/player.ts';
@@ -115,7 +114,7 @@ console.log(
       missingPortalDestinations: [...missing],
       monsters: monsters.size,
       items: data.items.size,
-      scrollRules: [...data.items.keys()].filter((id) => scrollRule(data, id)).length,
+      scrollRules: [...data.items.values()].filter((i) => i.Scroll).length,
       quests: { all: data.quests.size, withPlacedNpc: questsPlaced },
       npcs: {
         placed: placed.size,

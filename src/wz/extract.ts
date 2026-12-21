@@ -482,6 +482,41 @@ function equip(id: number, info: Props): Json {
   for (const [from, to] of equipStats) out[to] = num(info, from) || undefined;
   return clean(out);
 }
+/** The equipment stats an item adds, by the names the game uses. */
+function gains(info: Props) {
+  const out: Record<string, number> = {};
+  for (const [from, to] of equipStats) {
+    const n = num(info, from);
+    if (n) out[to] = n;
+  }
+  return out;
+}
+/**
+ * What a pet can be told to do: the words that ask for it, the pet levels that
+ * know it, its chance and the closeness it earns, and how the pet answers.
+ */
+function petCommands(node: Props, words: Props) {
+  return numbered(node).flatMap((c) => {
+    const said = text(words, text(c, 'command') ?? '');
+    if (!said) return [];
+    const answers = (key: string) =>
+      numbered(props(c.get(key))).map((a) => ({
+        Act: text(a, 'act') ?? 'stand0',
+        Says: [...a].filter(([k]) => /^\d+$/.test(k)).flatMap(([, v]) => text(words, String(v)) ?? []),
+      }));
+    return [
+      {
+        Words: said.split('|').map((w) => w.trim()),
+        From: num(c, 'l0') ?? 1,
+        To: num(c, 'l1') ?? 30,
+        Chance: num(c, 'prob') ?? 0,
+        Inc: num(c, 'inc') ?? 0,
+        Done: answers('success'),
+        Refused: answers('fail'),
+      },
+    ];
+  });
+}
 function item(id: number, node: Props): Json {
   const info = props(node.get('info')),
     spec = props(node.get('spec'));
@@ -490,7 +525,7 @@ function item(id: number, node: Props): Json {
     MapleId: id,
     SalePrice: num(info, 'price'),
     MaxPerStack: num(info, 'slotMax') ?? (Math.floor(id / 1000000) === 5 ? 1 : 100),
-    Summons: numbered(props(spec.get('mob'))).map((m) => ({
+    Summons: numbered(props(node.get('mob'))).map((m) => ({
       MobId: num(m, 'id'),
       Chance: num(m, 'prob'),
     })),
@@ -523,6 +558,20 @@ function item(id: number, node: Props): Json {
         Success: num(info, 'success') ?? 100,
       };
   }
+  // Upgrade scrolls: the chance they work, the chance a failure destroys the
+  // equipment, and what they add.
+  if (kind === 204)
+    out.Scroll = clean({
+      Success: num(info, 'success') ?? 100,
+      Cursed: num(info, 'cursed') || undefined,
+      Gains: gains(info),
+    });
+  // Chairs: what ten seconds on one gives back.
+  if (kind === 301)
+    out.Chair = clean({
+      Hp: num(info, 'recoveryHP') || undefined,
+      Mp: num(info, 'recoveryMP') || undefined,
+    });
   // Mount food: how much tiredness it takes away.
   if (kind === 226) out.MountFood = -(num(spec, 'incFatigue') ?? 0) || undefined;
   // A catching item: the monster it takes, the item it turns into, and its reach.
@@ -624,6 +673,10 @@ function items(a: WzSource) {
   for (const image of a.list('Item/Pet')?.images ?? []) {
     const id = idOf(image);
     const info = props(a.get(`Item/Pet/${image}/info`));
+    const commands = petCommands(
+      props(a.get(`Item/Pet/${image}/interact`)),
+      props(a.get(`String/Pet.img/${id}`)),
+    );
     out[id] = clean({
       MapleId: id,
       IsCash: true,
@@ -632,6 +685,7 @@ function items(a: WzSource) {
       SalePrice: num(info, 'price'),
       // Fullness lost a minute while out.
       PetHunger: num(info, 'hungry'),
+      PetCommands: commands.length ? commands : undefined,
     });
   }
   return out;

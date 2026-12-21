@@ -2,7 +2,7 @@
 // Any key outside the fixed movement and system keys can hold an action, a
 // window, a skill or an item such as a potion.
 
-export type ActKey = 'attack' | 'jump' | 'loot' | 'talk' | 'map';
+export type ActKey = 'attack' | 'jump' | 'loot' | 'talk' | 'sit' | 'map';
 export type WinKey =
   | 'items'
   | 'equip'
@@ -25,13 +25,16 @@ export type Binding =
   | { t: 'win'; k: WinKey }
   | { t: 'skill'; id: number }
   | { t: 'item'; id: number; name?: string }
-  | { t: 'macro'; n: number };
+  | { t: 'macro'; n: number }
+  /** An expression, by its number in faces.ts. */
+  | { t: 'face'; n: number };
 
 export const actNames: Record<ActKey, string> = {
   attack: 'Attack',
   jump: 'Jump',
   loot: 'Pick up',
   talk: 'Talk',
+  sit: 'Sit',
   map: 'Minimap',
 };
 export const winNames: Record<WinKey, string> = {
@@ -76,6 +79,7 @@ export const defaults: Record<string, Binding> = {
   KeyZ: { t: 'act', k: 'loot' },
   KeyE: { t: 'act', k: 'talk' },
   KeyM: { t: 'act', k: 'map' },
+  KeyR: { t: 'act', k: 'sit' },
   KeyH: { t: 'item', id: 2000000, name: 'Red Potion' },
   KeyJ: { t: 'item', id: 2000003, name: 'Blue Potion' },
   KeyI: { t: 'win', k: 'items' },
@@ -89,6 +93,8 @@ export const defaults: Record<string, Binding> = {
   KeyB: { t: 'win', k: 'keys' },
   Backquote: { t: 'win', k: 'admin' },
   F1: { t: 'win', k: 'help' },
+  // The client's row of expressions, one along: F1 is Help here.
+  ...Object.fromEntries([2, 3, 4, 5, 6, 7, 1].map((n, i) => [`F${i + 2}`, { t: 'face', n } as Binding])),
 };
 
 /** The eight keys shown in the quick slot beside the status bar. */
@@ -96,6 +102,7 @@ export const dock = ['KeyH', 'KeyJ', 'KeyV', 'KeyF', 'Digit1', 'Digit2', 'Digit3
 
 /** The Key setting window's keyboard, row by row. */
 export const layout: string[][] = [
+  Array.from({ length: 12 }, (_, i) => `F${i + 1}`),
   ['Backquote', ...'1234567890'.split('').map((d) => 'Digit' + d), 'Minus', 'Equal'],
   [...'QWERTYUIOP'.split('').map((k) => 'Key' + k), 'BracketLeft', 'BracketRight'],
   [...'ASDFGHJKL'.split('').map((k) => 'Key' + k), 'Semicolon', 'Quote'],
@@ -137,12 +144,10 @@ export class Keymap {
       const saved = localStorage.getItem('razzle.keys.v1.' + owner);
       if (saved) {
         this.map = JSON.parse(saved) as Record<string, Binding>;
-        // Windows and actions added since the save get their default key when it is free.
-        const bound = new Set(
-          Object.values(this.map).map((b) => (b.t === 'win' || b.t === 'act' ? b.k : '')),
-        );
+        // Windows, actions and expressions added since the save get their default key when it is free.
+        const held = Object.values(this.map);
         for (const [code, b] of Object.entries(defaults))
-          if ((b.t === 'win' || b.t === 'act') && !bound.has(b.k) && !this.map[code]) this.map[code] = b;
+          if (b.t !== 'item' && !held.some((h) => same(h, b)) && !this.map[code]) this.map[code] = b;
       }
     } catch {
       // Keep the defaults when storage is unavailable or the save is damaged.

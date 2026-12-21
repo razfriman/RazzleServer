@@ -10,6 +10,7 @@ import { music, sfx } from './sound.ts';
 import type { Minimap } from './minimap.ts';
 import { drawEmblem } from './emblem.ts';
 import type { Predictor } from './predict.ts';
+import { faceTime } from './faces.ts';
 import type { Sprite } from '../wz/assets.ts';
 import type { MobShow } from '../game/mobai.ts';
 const mobSound = (template: number, kind: string) => `Mob/${String(template).padStart(7, '0')}/${kind}`;
@@ -490,6 +491,32 @@ export class Scene {
   /** Moves this player's own character ahead of the server, when the page has one running. */
   predictor?: Predictor;
   private balloons = new Map<number, { lines: string[]; start: number }>();
+  /** Faces being pulled, by player. */
+  private expressions = new Map<number, { face: string; start: number }>();
+  /** What a pet does and says in answer to its owner, by the pet's id. */
+  private answers = new Map<number, { act: string; lines: string[]; start: number }>();
+  /** Whether the station's ship is in, and since when, if that was seen to happen. */
+  private ship?: { docked: boolean; since: number };
+  setShip(docked: boolean) {
+    this.ship = { docked, since: this.ship ? performance.now() : -Infinity };
+  }
+  express(id: number, face: string) {
+    this.expressions.set(id, { face, start: performance.now() });
+  }
+  /** Someone tried an upgrade scroll: the client's burst over them, and its sound. */
+  scrolled(id: number, success: boolean) {
+    const at = this.positions.get(id);
+    if (!at) return;
+    const name = success ? 'Success' : 'Failure';
+    sfx('Game/Enchant' + name);
+    void art.framesReady('Effect/BasicEff.img/Enchant/' + name).then((frames) => {
+      if (frames.length)
+        this.effects.push({ frames, start: performance.now(), at, follow: id, flip: false });
+    });
+  }
+  petSays(owner: number, act: string, text: string) {
+    this.answers.set(owner * 4, { act, lines: this.wrap(text), start: performance.now() });
+  }
   private pops: { text: string; at: Point; start: number; color: string }[] = [];
   private camera?: Point;
   /** Draw a coconut someone has hit, unless it hangs still again. True when nothing more is to be drawn. */
@@ -597,6 +624,9 @@ export class Scene {
     this.snaps = [];
     this.offset = Infinity;
     this.balloons.clear();
+    this.expressions.clear();
+    this.answers.clear();
+    this.ship = undefined;
     this.swings.clear();
     this.mobs.clear();
     this.acts.clear();
@@ -720,8 +750,8 @@ export class Scene {
         this.mobs.delete(id);
       }
   }
-  /** Show what a player said over their head. */
-  say(id: number, text: string) {
+  /** Break what someone says into the lines of a balloon. */
+  private wrap(text: string) {
     const c = this.ctx;
     c.save();
     c.font = '700 13px Nunito, sans-serif';
@@ -737,6 +767,11 @@ export class Scene {
     c.restore();
     if (line) lines.push(line);
     if (lines.length > 6) lines.splice(6, Infinity, '…');
+    return lines;
+  }
+  /** Show what a player said over their head. */
+  say(id: number, text: string) {
+    const lines = this.wrap(text);
     if (lines.length) this.balloons.set(id, { lines, start: performance.now() });
   }
   pickup(id: number, by: number) {
@@ -917,6 +952,25 @@ export class Scene {
       art.frames(base + 'stand');
     // The art faces left; mirror it to face right.
     const loop = m.act !== 'attack1' && m.act !== 'summoned';
+    // A pet answering its owner acts it out once, unless it has to run after them.
+    const answer = m.kind === 'pet' ? this.answers.get(m.id) : undefined;
+    if (answer) {
+      const played = art.frames(base + answer.act),
+        since = now - answer.start;
+      const left = balloonTime - since;
+      if (left <= 0) this.answers.delete(m.id);
+      else if (answer.lines.length) {
+        this.ink.globalAlpha = Math.min(1, left / 250);
+        balloon(this.ink, answer.lines, x, y - (frames?.[0] ? -frames[0].y : 40) - 8, false);
+        this.ink.globalAlpha = 1;
+      }
+      const still = m.act !== 'move' && m.act !== 'jump' && m.act !== 'hang';
+      if (still && played?.length && since < Math.max(1500, art.length(played))) {
+        art.animate(c, played, since, x, y, !m.left);
+        if (m.name) tag(this.ink, m.name, x, y + 2, '#fff4c8');
+        return;
+      }
+    }
     if (frames?.length)
       art.animate(c, frames, loop ? now + m.id * 131 : Math.min(t, 1500), x, y, !m.left);
     // A pet's hat has a frame for each of the pet's, without their timing.
@@ -969,6 +1023,10 @@ export class Scene {
         look: p.look,
         ...(p.orbs && { orbs: p.orbs }),
         ...(p.ailments && { ailments: p.ailments }),
+        ...(p.chair && { chair: p.chair }),
+        ...(now - (this.expressions.get(p.id)?.start ?? -Infinity) < faceTime && {
+          face: this.expressions.get(p.id)!.face,
+        }),
       })),
       mobs: (v?.mobs ?? []).map(({ p, x, y }) => ({
         id: p.id,
@@ -994,8 +1052,10 @@ export class Scene {
         template: p.template,
         name: p.name,
         act: p.act,
+        ...(this.answers.has(p.id) && { says: this.answers.get(p.id)!.lines.join(' ') }),
         ...at(x, y),
       })),
+      ...(this.ship && { ship: this.ship.docked ? 'docked' : 'away' }),
       npcs: field.npcs.map((n) => ({
         id: n.id,
         template: n.template,
@@ -1101,8 +1161,9 @@ export class Scene {
     const mine = view?.players.find((v) => v.p.id === field.self);
     if (!view || !mine) return;
     // Your own character answers your keys at once instead of waiting for the server.
+    // Seated, you stay where the server sat you until you move.
     const own = this.predictor?.at(now);
-    if (own) {
+    if (own && (mine.p.act !== 'sit' || own.moving || own.climbing || own.act !== 'stand')) {
       mine.x = own.x;
       mine.y = own.y;
       mine.vx = own.moving ? 1 : 0;
@@ -1170,6 +1231,13 @@ export class Scene {
       if (this.sceneryOf !== s) {
         this.sceneryOf = s;
         this.scenery = art.scenery(s);
+      }
+      if (s.ship && this.ship) {
+        // The ship sails in and out over the seconds the map gives it.
+        const { frames, x, from, y, seconds, flip } = s.ship;
+        const k = Math.min(1, (now - this.ship.since) / (seconds * 1000));
+        const out = this.ship.docked ? 1 - k : k;
+        if (out < 1) art.animate(c, frames, t, x + (from - x) * out, y, flip, 1);
       }
       for (const p of this.scenery) {
         if (p.nut && this.shaken(c, s, p, now)) continue;
@@ -1352,8 +1420,8 @@ export class Scene {
               ? (posed ?? look.attack)
               : p.act === 'ladder' || p.act === 'rope'
                 ? p.act
-                : p.act === 'jump'
-                  ? 'jump'
+                : p.act === 'jump' || (p.act === 'sit' && look.actions.sit)
+                  ? p.act
                   : p.act === 'prone'
                     ? 'prone'
                     : moving
@@ -1365,7 +1433,22 @@ export class Scene {
           : (p.act === 'ladder' || p.act === 'rope') && !climbing
             ? 0
             : now + p.id * 53;
-        if (art.drawLook(c, look, action, time, x, y, !p.left, !attacking, true)) {
+        const pulled = this.expressions.get(p.id);
+        let face: art.Sprite | undefined;
+        if (pulled) {
+          const since = now - pulled.start,
+            shown = p.look && art.faces(p.look)?.[pulled.face];
+          if (since > faceTime) this.expressions.delete(p.id);
+          else if (shown) face = art.frameAt(shown, since).frame;
+        }
+        // A chair hangs from the brow of whoever sits on it, and stands behind them.
+        const brow = action === 'sit' && p.chair ? look.actions.sit?.[0]?.face : undefined;
+        if (brow) {
+          const chair = art.frames(`Item/Install/0301.img/0${p.chair}/effect`);
+          if (chair?.length)
+            art.animate(c, chair, now, x + (p.left ? brow[1] : -brow[1]), y + brow[2], !p.left);
+        }
+        if (art.drawLook(c, look, action, time, x, y, !p.left, !attacking, true, face)) {
           if (p.orbs) comboOrbs(c, p.orbs, x, y, now);
           if (p.ailments) ailments(c, p.ailments, x, y, now);
           tag(ink, p.name, x, y + 4, p.id === me.id ? '#fff' : '#94f3ff');

@@ -15,6 +15,7 @@ import {
 import { pngLater } from './png.ts';
 import { readReactorKind, readReactors } from './reactors.ts';
 import type { ReactorSpawn } from '../game/reactors.ts';
+import { faces } from '../client/faces.ts';
 
 export interface SkillArt {
   action?: string;
@@ -81,10 +82,14 @@ export interface MapScene {
   nuts?: Record<string, NutLook>;
   /** Snowball's giant snowball and its snowman, standing and fallen, from the map's snowBall node. */
   snow?: { ball: Sprite[]; man: Sprite[]; fallen: Sprite[] };
+  /** The ship that calls here: where it docks, where it comes from and how many seconds that takes. */
+  ship?: { frames: Sprite[]; x: number; from: number; y: number; seconds: number; flip: boolean };
 }
 export interface LookFrame {
   delay: number;
   parts: Sprite[];
+  /** Which part is the face, when it shows, and where its brow is: an expression goes there instead. */
+  face?: [part: number, x: number, y: number];
 }
 export interface Look {
   stand: string;
@@ -522,8 +527,25 @@ export class ClientAssets {
         ladders: id ? this.ladders(id) : [],
         ...(Object.keys(nuts).length ? { nuts } : {}),
         ...this.snowArt(props(img.get('snowBall'))),
+        ...this.shipArt(props(img.get('shipObj'))),
       };
     });
+  }
+
+  /** A station's ship. Aboard one, the same node is the ship that attacks it, which this server has not. */
+  private shipArt(node: Props | undefined): Pick<MapScene, 'ship'> {
+    const frames = node && !num(node, 'shipKind') ? this.frames(str(node, 'shipObj') ?? '') : [];
+    if (!frames.length) return {};
+    return {
+      ship: {
+        frames,
+        x: num(node, 'x'),
+        from: num(node, 'x0'),
+        y: num(node, 'y'),
+        seconds: num(node, 'tMove', 10),
+        flip: num(node, 'f') === 1,
+      },
+    };
   }
 
   /** Animations for a monster or NPC template, following template links. */
@@ -625,6 +647,29 @@ export class ClientAssets {
     return { zmap: this.zmap, smap: this.smap! };
   }
 
+  /** A face's expressions by name, each frame placed from the brow. */
+  faces(id: number): Record<string, Sprite[]> | undefined {
+    return this.cached('face/' + id, () => {
+      const path = `Character/Face/${pad(id, 8)}.img`,
+        img = this.archive.image(path);
+      if (!img) return;
+      const out: Record<string, Sprite[]> = {};
+      for (const name of faces) {
+        const node = props(img.get(name));
+        const frames = numeric(node ?? new Map()).flatMap((n) => {
+          const sprite = this.sprite(`${path}/${name}/${n}/face`);
+          const canvas = this.archive.get(`${path}/${name}/${n}/face`);
+          const brow = isCanvas(canvas) ? props(canvas.children.get('map'))?.get('brow') : undefined;
+          if (!sprite || !isVector(brow)) return [];
+          const delay = num(props(node!.get(n)), 'delay', 100);
+          return [{ ...sprite, x: sprite.x - brow.x, y: sprite.y - brow.y, delay }];
+        });
+        if (frames.length) out[name] = frames;
+      }
+      return out;
+    });
+  }
+
   /** Compose a character from skin, face, hair and equipped item IDs. */
   look(skin: number, face: number, hair: number, equips: number[]): Look | undefined {
     const key = ['look', skin, face, hair, ...equips].join('/');
@@ -717,6 +762,7 @@ export class ClientAssets {
           const anchors = new Map<string, { x: number; y: number }>();
           const placed: Sprite[] = [];
           const order: number[] = [];
+          let shown: Sprite | undefined;
           // A ridden mount stands on the ground: its origin, not the rider's feet, is the frame's.
           let ground: { x: number; y: number } | undefined;
           let pending = layers.slice();
@@ -726,6 +772,7 @@ export class ClientAssets {
               if (!anchors.has(k)) anchors.set(k, { x: ox + v.x, y: oy + v.y });
             placed.push({ ...l.sprite, x: ox + l.sprite.x, y: oy + l.sprite.y });
             order.push(zmap.get(l.z) ?? zmap.get('body') ?? 0);
+            if (l.sprite.src.startsWith(faceImg)) shown = placed.at(-1);
             if (!ground && /amingMob(Mid|Front|Rear)?$/.test(l.z)) ground = { x: ox, y: oy };
           };
           if (start >= 0) place(pending.splice(start, 1)[0]!, 0, 0);
@@ -743,12 +790,20 @@ export class ClientAssets {
             });
           }
           if (ground) for (const s of placed) Object.assign(s, { x: s.x - ground.x, y: s.y - ground.y });
+          const brow = anchors.get('brow');
           const parts = placed
             .map((s, i) => ({ s, z: order[i]! }))
             .sort((a, b) => b.z - a.z)
             .map((p) => p.s);
           const timing = steed && riddenAs[action] ? props(steed.get(f)) : meta;
-          frames.push({ delay: Math.abs(num(timing, 'delay', 200)) || 200, parts });
+          frames.push({
+            delay: Math.abs(num(timing, 'delay', 200)) || 200,
+            parts,
+            ...(shown &&
+              brow && {
+                face: [parts.indexOf(shown), brow.x - (ground?.x ?? 0), brow.y - (ground?.y ?? 0)],
+              }),
+          });
         }
         if (frames.length) actions[action] = frames;
       }

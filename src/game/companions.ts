@@ -216,6 +216,42 @@ export class Companions {
     p.stats();
     return true;
   }
+  /**
+   * The pet hears what its owner says aloud. A word it knows at its level, as
+   * "sit" or "good boy", it may obey, which brings the two closer.
+   */
+  hear(text: string) {
+    const p = this.p,
+      item = this.petItem(),
+      pet = item?.pet;
+    if (!pet) return;
+    const said = text.toLowerCase().match(/[a-z]+/g) ?? [];
+    // The words are stored without spaces: "bad girl" is "badgirl".
+    const heard = new Set(
+      said.flatMap((_, i) => [1, 2, 3, 4].map((n) => said.slice(i, i + n).join(''))),
+    );
+    const command = p.data.items
+      .get(item.id)
+      ?.PetCommands?.find(
+        (c) => c.From <= pet.level && pet.level <= c.To && c.Words.some((w) => heard.has(w)),
+      );
+    if (!command || !p.ready('pet', 5000)) return;
+    const obeys = p.channel.random() * 100 < command.Chance;
+    if (obeys) {
+      this.grow(command.Inc);
+      p.dirty = true;
+      p.stats();
+    }
+    const pick = <T>(list: T[]) => list[Math.floor(p.channel.random() * list.length)];
+    const answer = pick(obeys ? command.Done : command.Refused);
+    if (!answer) return;
+    p.field.broadcast({
+      type: 'petSays',
+      owner: p.c.id,
+      act: answer.Act,
+      text: pick(answer.Says) ?? '',
+    });
+  }
   /** Change the pet's closeness, announcing a new level. */
   private grow(by: number) {
     const pet = this.petItem()?.pet;

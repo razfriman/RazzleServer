@@ -115,6 +115,9 @@ export const skill = (id: number) => load<SkillArt>(`/wz/skill/${id}.json`);
 export const length = (frames: { delay?: number }[]) =>
   frames.reduce((n, f) => n + Math.max(30, f.delay ?? 100), 0);
 export const look = (key: string) => load<Look>(`/wz/look/${key}.json`);
+/** The expressions of the face in a look's key, each placed from the brow. */
+export const faces = (key: string) =>
+  load<Record<string, Sprite[]>>(`/wz/face/${key.split('.')[1]!.padStart(5, '0')}.json`);
 
 const totals = new WeakMap<object, number>();
 /** Pick the frame of a looping animation at time t, in milliseconds. */
@@ -264,6 +267,21 @@ const warmed = new WeakSet<Look>();
 export function warm(l: Look, action: string) {
   for (const f of l.actions[action] ?? []) for (const p of f.parts) image(p.src);
 }
+// A frame of a look with each expression on it, made once so it can be kept as a picture.
+const expressive = new WeakMap<LookFrame, Map<Sprite, LookFrame>>();
+/** The same frame pulling another face, when it shows one at all. */
+function withFace(frame: LookFrame, face: Sprite) {
+  if (!frame.face) return frame;
+  let made = expressive.get(frame);
+  if (!made) expressive.set(frame, (made = new Map()));
+  let out = made.get(face);
+  if (!out) {
+    const [at, x, y] = frame.face;
+    const parts = frame.parts.map((p, i) => (i === at ? { ...face, x: x + face.x, y: y + face.y } : p));
+    made.set(face, (out = { ...frame, parts }));
+  }
+  return out;
+}
 function figure({ parts }: LookFrame) {
   const left = Math.min(...parts.map((p) => p.x)),
     top = Math.min(...parts.map((p) => p.y));
@@ -288,6 +306,7 @@ export function drawLook(
   right: boolean,
   loop = true,
   kept = false,
+  face?: Sprite,
 ) {
   if (!warmed.has(l)) {
     warmed.add(l);
@@ -310,7 +329,9 @@ export function drawLook(
     [action, t],
     [l.stand, 0],
   ] as const) {
-    const frame = lookFrame(l, name, time, loop);
+    let frame = lookFrame(l, name, time, loop);
+    // Until the expression's picture has loaded, the everyday face stays on.
+    if (frame && face && image(face.src)) frame = withFace(frame, face);
     if (!frame || !frame.parts.map((p) => image(p.src)).every(Boolean)) continue;
     if (kept && frame.parts.length) figures.keep(c, frame, x, y, () => figure(frame), right);
     else for (const p of frame.parts) draw(c, p, x, y, right);

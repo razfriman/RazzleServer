@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { settingKeys, type SettingsView } from '../server/settings.ts';
 import { moderationOps, type online } from '../game/moderation.ts';
 import type { cashView } from '../game/shop.ts';
+import { faces } from '../client/faces.ts';
 import type { AuditEntry, ReportEntry } from '../server/store.ts';
 
 export const creationKeys = [
@@ -30,6 +31,8 @@ const line = (max: number) =>
     .string()
     .max(max)
     .regex(/^[^\x00-\x09\x0b-\x1f\x7f]*$/);
+/** What a player can be reported for. */
+export const reportReasons = ['Other', 'Hacking', 'Abuse', 'Scamming', 'Botting'] as const;
 export const guildOps = [
   'create',
   'invite',
@@ -105,6 +108,10 @@ export const command = z.discriminatedUnion('type', [
     stats: z.tuple([z.int(), z.int(), z.int(), z.int()]).optional(),
   }),
   z.object({ type: z.literal('enter'), id, channel: z.int().min(0).max(49) }),
+  /** Delete a character from the roster; its name, typed out, confirms it. */
+  z.object({ type: z.literal('delete'), id, name: z.string().max(12) }),
+  /** Carry on with this character on another channel, from 0. */
+  z.object({ type: z.literal('channel'), channel: z.int().min(0).max(49) }),
   /** Pick up a game whose connection dropped, with the ticket it was given on entering. */
   z.object({ type: z.literal('resume'), ticket: z.string().regex(/^[\w-]{32}$/) }),
   // Movement carries the browser's own count of its inputs, which the server
@@ -135,6 +142,7 @@ export const command = z.discriminatedUnion('type', [
       'potion',
       'town',
       'cancel',
+      'sit',
     ]),
   }),
   z.object({ type: z.literal('reply'), answer: z.int().min(-1).max(2147483647) }),
@@ -157,6 +165,28 @@ export const command = z.discriminatedUnion('type', [
   z.object({ type: z.literal('carnival'), tab: z.int().min(0).max(2), index: z.int().min(0).max(31) }),
   z.object({ type: z.literal('npc'), id }),
   z.object({ type: z.literal('item'), uid }),
+  /** Try an upgrade scroll on a piece of equipment, with a White Scroll to guard its slot or without. */
+  z.object({ type: z.literal('scroll'), uid, gear: uid, white: z.boolean().optional() }),
+  /** Move an item to another place in its tab of the bag. */
+  z.object({ type: z.literal('moveItem'), uid, to: z.int().min(1).max(96) }),
+  /** Fill a set of throwing stars up again at a shop. */
+  z.object({ type: z.literal('recharge'), uid }),
+  /** Pull a face, by its number in client/faces.ts. */
+  z.object({ type: z.literal('express'), face: z.int().min(1).max(faces.length) }),
+  /** Raise or lower another player's fame. */
+  z.object({ type: z.literal('fame'), id, up: z.boolean() }),
+  /** Look at another player's details. */
+  z.object({ type: z.literal('profile'), id }),
+  /** Report a player to the administrators. */
+  z.object({
+    type: z.literal('report'),
+    id,
+    reason: z
+      .int()
+      .min(0)
+      .max(reportReasons.length - 1),
+    text: line(200),
+  }),
   /** Drop some of a stack in the bag onto the field, as dragging it out of the window does. */
   z.object({ type: z.literal('dropItem'), uid, quantity: z.int().min(1).max(32767) }),
   /** Drop mesos onto the field: 10 to 50,000 at a time, as in the client. */
@@ -359,7 +389,7 @@ export interface Ladder {
   y2: number;
   rope: boolean;
 }
-export type Act = 'stand' | 'jump' | 'ladder' | 'rope' | 'prone' | 'dead';
+export type Act = 'stand' | 'jump' | 'ladder' | 'rope' | 'prone' | 'dead' | 'sit';
 export type GuildTag = [string, number?, string?, number?, string?];
 export interface Actor extends Point {
   id: number;
@@ -374,6 +404,8 @@ export interface Actor extends Point {
   orbs?: number;
   /** Monster skills holding the player, as [mob skill, level]: their art plays over them. */
   ailments?: [number, number][];
+  /** The chair they sit on, by item id; none for a seat of the map's. */
+  chair?: number;
 }
 /** A monster's action, as the client names its animations. */
 export type MobActName =
@@ -482,8 +514,8 @@ export interface FrameWire {
   y?: OwnWire;
   /** Players: id, x, y, act code, facing left (1) or right (0), and any combo orbs. */
   p?: [number, number, number, number, 0 | 1, number?][];
-  /** New or changed players: name, hair style, look key and, for a guild member, [guild name, emblem shape, back, mark, colour]. */
-  pi?: Record<number, [string, number, string, (GuildTag | 0)?, [number, number][]?]>;
+  /** New or changed players: name, hair style, look key, for a guild member [guild name, emblem shape, back, mark, colour], what ails them and their chair. */
+  pi?: Record<number, [string, number, string, (GuildTag | 0)?, ([number, number][] | 0)?, number?]>;
   px?: number[];
   /** Monsters: id, x, y, HP, act code, facing left (1) or right (0). */
   m?: [number, number, number, number, number, 0 | 1][];
@@ -660,6 +692,8 @@ export type Event =
       npc: number;
       name: string;
       offers: { id: number; name: string; price: number; index: number; stack: number }[];
+      /** What it fills up again: the item, how many a full set holds, and the mesos for each missing. */
+      recharge: { id: number; full: number; rate: number }[];
     }
   | {
       type: 'storage';
@@ -677,6 +711,28 @@ export type Event =
       /** Each monster hit, with the damage it took. */
       targets: { at: Point; damage: number }[];
       skill?: number;
+    }
+  /** Someone tried an upgrade scroll. */
+  | { type: 'scrolled'; id: number; success: boolean }
+  /** Someone pulled a face. */
+  | { type: 'face'; id: number; face: number }
+  /** A pet answered its owner. */
+  | { type: 'petSays'; owner: number; act: string; text: string }
+  /** Whether this map's ship stands at the dock. */
+  | { type: 'ship'; docked: boolean }
+  /** Another player's details, as asked for. */
+  | {
+      type: 'profile';
+      id: number;
+      name: string;
+      level: number;
+      job: number;
+      fame: number;
+      style: number;
+      look: string;
+      guild?: string;
+      pet?: { id: number; name: string; level: number; closeness: number };
+      mount?: { id: number; level: number };
     }
   /** Your summon hit a monster at this point. */
   | { type: 'summonHit'; at: Point; damage: number; skill: number }

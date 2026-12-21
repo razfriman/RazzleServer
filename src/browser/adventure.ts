@@ -28,7 +28,10 @@ import { apRange, hitRoll, skillCap, rangedWeapon, requirements, weaponBase } fr
 import { journal } from '../game/quests.ts';
 import { Motion, TICKS } from '../client/physics.ts';
 import { terrain, walls } from '../game/terrain.ts';
-import { equipped } from '../game/equipment.ts';
+import { equipped, scroll, slotsLeft } from '../game/equipment.ts';
+import { whiteScroll } from '../client/scrolls.ts';
+import { docked } from '../game/travel.ts';
+import { faceItem, faceOf } from '../client/faces.ts';
 import type {
   Command,
   Community,
@@ -194,6 +197,7 @@ export class Adventure {
     // The browser forgets the reactors with each new map, even one entered again from inside it.
     this.reactorField = undefined;
     this.lastOwn = '';
+    this.lastShip = undefined;
   }
   /** The connection dropped: stand still, and end what cannot wait for it to come back. */
   pause() {
@@ -330,6 +334,12 @@ export class Adventure {
               };
             })
             .filter((o) => o.price > 0),
+          recharge: (p.shop ?? []).flatMap((o) => {
+            const ref = p.data.items.get(o.MapleId);
+            return o.UnitRechargeRate && ref?.IsRechargeable
+              ? [{ id: o.MapleId, full: ref.MaxPerStack ?? 1, rate: o.UnitRechargeRate }]
+              : [];
+          }),
         });
       case 'shopResult':
         this.notice(shopResults[signal.result]);
@@ -480,20 +490,30 @@ export class Adventure {
         },
       }),
       ...(this.p.admin && { admin: { ...this.tools.flags } }),
-      items: c.items.map(({ uid, id, slot, quantity, bonus, slots, successes, pet }) => ({
-        uid,
-        id,
-        slot,
-        quantity,
-        ...(pet && { pet: { ...pet, out: this.p.companions.petUid === uid } }),
-        ...(bonus && Object.values(bonus).some(Boolean) && { bonus }),
-        ...(slots !== undefined && { slots }),
-        ...(successes && { successes }),
-        name: data.names.Items[id] ?? 'Item ' + id,
-        usable:
-          tab(id) <= 2 || !!pet || permits.includes(id) || gameSets.includes(id) || specials.has(id),
-        ...(slot > 0 && data.items.get(id)?.SalePrice ? { price: data.items.get(id)!.SalePrice } : {}),
-      })),
+      items: c.items.map((item) => {
+        const { uid, id, slot, quantity, bonus, successes, pet } = item;
+        const slots = item.slots ?? (slotsLeft(data, item) || undefined);
+        return {
+          uid,
+          id,
+          slot,
+          quantity,
+          ...(pet && { pet: { ...pet, out: this.p.companions.petUid === uid } }),
+          ...(bonus && Object.values(bonus).some(Boolean) && { bonus }),
+          ...(slots !== undefined && { slots }),
+          ...(successes && { successes }),
+          name: data.names.Items[id] ?? 'Item ' + id,
+          usable:
+            tab(id) <= 2 ||
+            !!pet ||
+            permits.includes(id) ||
+            gameSets.includes(id) ||
+            specials.has(id) ||
+            !!data.items.get(id)?.Chair ||
+            faceOf(id) !== undefined,
+          ...(slot > 0 && data.items.get(id)?.SalePrice ? { price: data.items.get(id)!.SalePrice } : {}),
+        };
+      }),
     });
     this.statsDirty = false;
     this.report({ type: 'quests', ...journal(this.p) });
@@ -502,6 +522,16 @@ export class Adventure {
   private carnivalAt = 0;
   private lastQuiz = '';
   private lastCoconut = '';
+  private lastShip?: boolean;
+  /** The ship at a station's dock, told of as it comes and goes. */
+  private ship() {
+    const { p } = this;
+    if (!p.field.info.HasShip) return;
+    const here = docked(p.channel.now());
+    if (here === this.lastShip) return;
+    this.lastShip = here;
+    this.send({ type: 'ship', docked: here });
+  }
   private lastSnowball = '';
   /** Snowball's lanes, sent when they change. */
   private snowball() {
@@ -1235,6 +1265,7 @@ export class Adventure {
       this.quiz();
       this.coconut();
       this.snowball();
+      this.ship();
     }
     const p = this.p,
       m = this.motion;
@@ -1260,14 +1291,19 @@ export class Adventure {
     }
     if (slow) m.speed = Math.max(20, Math.round((m.speed * (100 - slow.x)) / 100));
     m.step(1 / TICKS);
+    // Any move, wanted or not, gets the player up.
+    if (p.seat && (m.dir || m.vdir || m.climb || !m.floor || this.held || Math.round(m.x) !== p.seat.x))
+      p.seat = undefined;
     this.rest(now);
     p.companions.follow(1 / TICKS, this.map.lines);
     const pos = { x: Math.round(m.x), y: Math.round(m.y) },
-      stance = m.climb
-        ? m.climb.rope
-          ? stances.rope
-          : stances.ladder
-        : (m.left ? 1 : 0) + (m.floor ? (m.dir ? 0 : m.vdir > 0 ? stances.prone : 2) : stances.jump);
+      stance = p.seat
+        ? stances.sit + (m.left ? 1 : 0)
+        : m.climb
+          ? m.climb.rope
+            ? stances.rope
+            : stances.ladder
+          : (m.left ? 1 : 0) + (m.floor ? (m.dir ? 0 : m.vdir > 0 ? stances.prone : 2) : stances.jump);
     if (
       pos.x !== p.body.position.x ||
       pos.y !== p.body.position.y ||
@@ -1337,6 +1373,7 @@ export class Adventure {
     if (p.field.drops.has(oid)) this.unreachable.set(oid, now + 3000);
   }
   private strike(id = 0) {
+    this.p.seat = undefined;
     const { field, body, c, data } = this.p;
     if (this.motion.climb || !this.p.ready('browserSwing', 360)) return;
     const weapon = c.items.find((i) => i.slot === -11);
@@ -1502,13 +1539,89 @@ export class Adventure {
       here: { id: c.map, name: name(c.map), allowed: !(limit & 0x40) && !this.p.instance },
     });
   }
+  /** Sit down on a chair from the bag, or a seat of the map's within reach; or get up again. */
+  private sit(chair?: Item) {
+    const { p, motion: m } = this;
+    if (!p.c.hp || m.climb || !m.floor || this.held || this.wanted) return;
+    const old = p.seat;
+    p.seat = undefined;
+    if (old && old.chair === (chair?.id ?? old.chair)) return;
+    if (p.merchant || p.game) return this.notice('Finish what you are doing first.');
+    if (riding(p)) return this.notice('Get off your mount first.');
+    m.vx = 0;
+    if (chair) {
+      const need = p.data.items.get(chair.id)?.RequiredLevel ?? 0;
+      if (p.c.level < need) return this.notice(`You must be level ${need} to use this chair.`);
+      m.x = Math.round(m.x);
+      p.seat = { chair: chair.id, x: m.x, y: p.body.position.y };
+      return;
+    }
+    const taken = [...p.field.players.values()].flatMap((q) =>
+      q.seat && !q.seat.chair ? [q.seat] : [],
+    );
+    const spot = nearest(
+      p.field.info.Seats.map((s) => point(s.Position)).filter(
+        (s) => Math.abs(s.y - p.body.position.y) <= 40 && !taken.some((t) => t.x === s.x && t.y === s.y),
+      ),
+      p.body.position,
+      (s) => s,
+      80,
+    );
+    if (!spot) return this.notice('Stand by a seat, or use a chair from the Set-up tab of your bag.');
+    m.x = spot.x;
+    // Their browser cannot foresee being moved onto the seat.
+    this.pushes++;
+    p.seat = { chair: 0, ...spot };
+  }
+  /** Pull a face for everyone on the map to see; the cash ones need their item. */
+  private express(face: number) {
+    const { p } = this,
+      item = faceItem(face);
+    if (item && !p.c.items.some((i) => i.id === item && i.slot > 0))
+      return this.notice(`You need the ${p.data.names.Items[item] ?? 'cash item'} for that.`);
+    if (p.c.hp && p.ready('face', 500)) p.field.broadcast({ type: 'face', id: p.c.id, face });
+  }
+  /** Show another player's details. */
+  private profile(id: number) {
+    const q = this.someone(id);
+    if (!q) return;
+    const { c } = q,
+      pet = c.items.find((i) => i.uid === q.companions.petUid),
+      mount = c.items.find((i) => i.slot === mountSlot);
+    this.send({
+      type: 'profile',
+      id,
+      name: c.name,
+      level: c.level,
+      job: c.job,
+      fame: c.fame,
+      style: appearance(c),
+      look: lookKey(c),
+      ...(q.social.guilds.of(q) && { guild: q.social.guilds.of(q)!.name }),
+      ...(pet?.pet && {
+        pet: { id: pet.id, name: pet.pet.name, level: pet.pet.level, closeness: pet.pet.closeness },
+      }),
+      ...(mount && { mount: { id: mount.id, level: mountState(q).level } }),
+    });
+  }
+  private complain(msg: Extract<Command, { type: 'report' }>) {
+    const { p } = this,
+      q = this.someone(msg.id);
+    if (!q) return;
+    if (!p.ready('report', 60000)) return this.notice('You can send one report a minute.');
+    p.store.addReport(p.c.id, q.c.id, msg.reason, msg.text.trim());
+    this.notice(`Your report about ${q.c.name} was sent to the administrators.`);
+  }
   private use(item: Item | undefined) {
     const { p } = this,
       { c, data } = p;
     if (!item) return;
     const ref = data.items.get(item.id);
     if (!ref) return;
-    if (tab(item.id) === 2) p.act(() => economy.useItem(p, item));
+    const face = faceOf(item.id);
+    if (face) this.express(face);
+    else if (ref.Chair) this.sit(item);
+    else if (tab(item.id) === 2) p.act(() => economy.useItem(p, item));
     else if (tab(item.id) === 5 && item.pet) p.act(() => p.companions.toggle(item));
     else if (tab(item.id) === 1) {
       const slots = bodySlots(ref);
@@ -1574,6 +1687,7 @@ export class Adventure {
           msg.id === snipe
         )
           return this.strike(msg.id);
+        p.seat = undefined;
         const mp = c.mp;
         p.act(() => cast(p, msg.id, level));
         if (c.mp !== mp) this.send({ type: 'sound', name: `Skill/${msg.id}/Use` });
@@ -1588,6 +1702,38 @@ export class Adventure {
         return this.guild(msg);
       case 'item':
         return this.use(c.items.find((i) => i.uid === msg.uid));
+      case 'scroll': {
+        const paper = held(c, msg.uid),
+          gear = c.items.find((i) => i.uid === msg.gear && tab(i.id) === 1);
+        if (!paper || !gear) return;
+        const white = msg.white ? c.items.find((i) => i.id === whiteScroll && i.slot > 0) : undefined;
+        if (msg.white && !white) return this.notice('You have no White Scroll left.');
+        return p.act(() => scroll(p, paper, gear, white));
+      }
+      case 'moveItem': {
+        const item = held(c, msg.uid);
+        if (item) p.act(() => economy.moveItem(p, item, msg.to));
+        return;
+      }
+      case 'recharge': {
+        const item = held(c, msg.uid);
+        if (p.shop && item) p.act(() => economy.recharge(p, item));
+        return;
+      }
+      case 'express':
+        return this.express(msg.face);
+      case 'fame': {
+        const q = this.someone(msg.id);
+        if (!q) return;
+        return p.act(() => {
+          const refusal = p.social.fame(p, q, msg.up);
+          this.notice(refusal ?? `You ${msg.up ? 'raised' : 'lowered'} ${q.c.name}'s fame.`);
+        }, 'life');
+      }
+      case 'profile':
+        return this.profile(msg.id);
+      case 'report':
+        return this.complain(msg);
       case 'dropItem': {
         const item = held(c, msg.uid);
         if (!item || !c.hp) return;
@@ -1786,6 +1932,9 @@ export class Adventure {
       }
       case 'loot':
         if (p.c.hp) this.pickUp();
+        break;
+      case 'sit':
+        this.sit();
         break;
     }
   }

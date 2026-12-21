@@ -1,3 +1,4 @@
+import { scrollFits, whiteScroll } from '../client/scrolls.ts';
 import { newUid, tab, type Item } from './character.ts';
 import type { Bonus, Data } from './data.ts';
 import { remove } from './inventory.ts';
@@ -17,84 +18,75 @@ export function equipped(p: Player, key: Bonus) {
     if (i.slot < 0) total += (p.data.items.get(i.id)?.[key] ?? 0) + (i.bonus?.[key] ?? 0);
   return total;
 }
-// The cache retains English type names but omits success and curse rates.
-// Keep the server's balancing rules separate from inventory mutation.
-const attributes: Record<string, Bonus> = {
-  DEX: 'Dexterity',
-  LUK: 'Luck',
-  INT: 'Intelligence',
-  STR: 'Strength',
-  HP: 'Health',
-  MP: 'Mana',
-  Jump: 'Jump',
-  Speed: 'Speed',
-};
-export function scrollRule(data: Data, id: number) {
-  if (Math.trunc(id / 10000) !== 204 || !data.items.has(id)) return;
-  const kind = Math.floor(id / 100) % 100;
-  const title = data.names.Items[id] ?? data.names.Items[id - (id % 100)] ?? '';
-  if (!title || kind === 80) return;
-  const stat: Bonus =
-    attributes[title.split(' ').at(-1)!] ??
-    (/magic def/i.test(title)
-      ? 'MagicDefense'
-      : /magic att/i.test(title)
-        ? 'MagicAttack'
-        : /att/i.test(title)
-          ? 'WeaponAttack'
-          : 'WeaponDefense');
-  const index = id % 100;
-  const curseStarts = kind === 10 ? 26 : kind === 7 ? 12 : [0, 5, 8].includes(kind) ? 8 : 4;
-  const cursed = index >= curseStarts;
-  const grade = cursed ? 1 + ((index - curseStarts) % 2) : index % 3;
-  const chance = cursed ? (grade === 1 ? 70 : 30) : [100, 60, 10][grade]!;
-  const increase = (
-    stat === 'Health' || stat === 'Mana'
-      ? [5, 10, 30]
-      : stat.endsWith('Defense')
-        ? [1, 2, 5]
-        : stat === 'WeaponAttack' && kind === 8
-          ? [1, 2, 3]
-          : [1, 2, 3]
-  )[grade]!;
-  return { kind: 100 + kind, stat, chance, increase, cursed };
+/** Why this scroll can't go on this piece of equipment, if it can't. */
+function scrollRefusal(p: Player, paper: Item, gear: Item) {
+  if (!p.data.items.get(paper.id)?.Scroll) return 'That is not an upgrade scroll.';
+  if (gear.cash || !scrollFits(paper.id, gear.id)) return 'That scroll does not go on this item.';
+  if (!slotsLeft(p.data, gear)) return 'This item has no upgrades left.';
 }
-/** Try an upgrade scroll on a piece of equipment, worn or in the bag. */
-export function scroll(p: Player, paper: Item, gear: Item) {
-  const rule = scrollRule(p.data, paper.id);
-  if (!rule || Math.floor(gear.id / 10000) !== rule.kind || gear.cash) return p.stats();
-  const slots = gear.slots ?? p.data.items.get(gear.id)?.UpgradesAvailable ?? 0;
-  if (!slots) return p.stats();
-  const success = p.channel.random() * 100 < rule.chance;
-  const destroyed = !success && rule.cursed && p.channel.random() < 0.5;
+/** How many more scrolls a piece of equipment takes. */
+export const slotsLeft = (data: Data, gear: Item) =>
+  gear.cash ? 0 : (gear.slots ?? data.items.get(gear.id)?.UpgradesAvailable ?? 0);
+/**
+ * Try an upgrade scroll on a piece of equipment, worn or in the bag. A failure
+ * takes the slot too, unless a White Scroll goes with it, and a cursed scroll's
+ * may destroy the item.
+ */
+export function scroll(p: Player, paper: Item, gear: Item, white?: Item) {
+  const refusal = scrollRefusal(p, paper, gear);
+  if (refusal) {
+    p.notice(refusal);
+    return p.stats();
+  }
+  const rule = p.data.items.get(paper.id)!.Scroll!;
+  const guarded = white?.id === whiteScroll;
+  const rolls = (chance: number) => p.channel.random() * 100 < chance;
+  const success = rolls(rule.Success);
+  const destroyed = !success && !!rule.Cursed && rolls(rule.Cursed);
   remove(p.c, paper, 1);
+  if (guarded) remove(p.c, white, 1);
   if (destroyed) remove(p.c, gear, 1);
   else {
-    gear.slots = slots - 1;
+    if (success || !guarded) gear.slots = slotsLeft(p.data, gear) - 1;
     if (success) {
       const bonus = (gear.bonus ??= {});
       gear.successes = (gear.successes ?? 0) + 1;
-      bonus[rule.stat] = (bonus[rule.stat] ?? 0) + rule.increase;
+      for (const [stat, n] of Object.entries(rule.Gains) as [Bonus, number][])
+        bonus[stat] = (bonus[stat] ?? 0) + n;
     }
   }
   p.dirty = true;
   p.stats();
+  p.field.broadcast({ type: 'scrolled', id: p.c.id, success });
   p.notice(
-    destroyed ? 'The curse destroyed the item.' : success ? 'Upgrade successful!' : 'The scroll failed.',
+    destroyed
+      ? 'The curse destroyed the item.'
+      : success
+        ? 'Upgrade successful!'
+        : guarded
+          ? 'The scroll failed, but the White Scroll kept the upgrade slot.'
+          : 'The scroll failed.',
   );
 }
-const bags = new Map<number, number[]>([
-  [2100000, [100100, 100101, 130101]],
-  [2100001, [210100, 1110100]],
-  [2100002, [1210100, 1210101]],
-]);
+/** Maps whose FieldLimit has this bit take no summoning sacks. */
+const noSummons = 4;
 /** Open a summoning sack: its monsters appear where the player stands. */
 export function sack(p: Player, item: Item) {
-  const mobs = bags.get(item.id);
-  if (!mobs || p.field.info.IsTown || p.instance || !p.ready('sack', 5000)) return p.stats();
-  if (!p.field.summon(mobs[0]!, p.body.position, p.body.foothold)) return p.stats();
+  const mobs = p.data.items.get(item.id)?.Summons ?? [];
+  const { info } = p.field;
+  const refuse = (text: string) => {
+    p.notice(text);
+    p.stats();
+  };
+  if (info.IsTown || p.instance || (info.FieldLimit ?? 0) & noSummons)
+    return refuse('You cannot summon monsters here.');
+  if (!p.ready('sack', 5000)) return refuse('Wait a moment before opening another sack.');
+  let came = false;
+  for (const { MobId, Chance } of mobs)
+    if (p.channel.random() * 100 < Chance)
+      came = !!p.field.summon(MobId, p.body.position, p.body.foothold) || came;
+  if (!came) return refuse('No monsters came. This map may be full.');
   remove(p.c, item, 1);
   p.dirty = true;
   p.stats();
-  for (const mob of mobs.slice(1)) p.field.summon(mob, p.body.position, p.body.foothold);
 }

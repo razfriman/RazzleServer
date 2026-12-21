@@ -2855,10 +2855,10 @@ body.binding .cap:not(.fixed) {
   justify-content: center;
   gap: 5px;
 }
-.w-keys .board .row:nth-child(2) {
+.w-keys .board .row:nth-child(3) {
   padding-left: 18px;
 }
-.w-keys .board .row:nth-child(3) {
+.w-keys .board .row:nth-child(4) {
   padding-left: 30px;
 }
 .w-keys .cap,
@@ -4223,6 +4223,63 @@ body.binding .cap:not(.fixed) {
   min-width: 96px;
 }
 
+/* What else to do about the clicked player. */
+.pmenu .row {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+.pmenu .row .cb {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+.w.w-profile {
+  width: 330px;
+}
+.w-profile .cols {
+  display: grid;
+  grid-template-columns: 120px 1fr;
+  gap: 12px;
+  align-items: center;
+}
+.w-profile .portrait {
+  width: 120px;
+  height: 150px;
+  border: 1px solid #c3cfdf;
+  border-radius: 9px;
+  background: linear-gradient(#dff1ff, #f7fbff);
+}
+.w-profile dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 10px;
+  margin: 0;
+  color: #22304a;
+  font-size: 13px;
+}
+.w-profile dt {
+  color: #59647a;
+  font-weight: 700;
+}
+.w-profile dd {
+  margin: 0;
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+.w-profile footer {
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+}
+.w-profile footer .cb {
+  flex: 1;
+  min-width: 0;
+  padding: 0 8px;
+}
+
 /* Trade: each side's nine slots and mesos above your own items. */
 .w.w-swap {
   width: 460px;
@@ -4837,7 +4894,9 @@ body.binding .cap:not(.fixed) {
   display: flex;
   gap: 8px;
 }
-.amount-row input.amount {
+.amount-row input.amount,
+.win-amount #content > input,
+.win-amount #content > select {
   flex: 1;
   min-width: 0;
   height: 40px;
@@ -4852,9 +4911,17 @@ body.binding .cap:not(.fixed) {
     sans-serif;
   text-align: right;
 }
-.amount-row input.amount:focus {
+.amount-row input.amount:focus,
+.win-amount #content > input:focus,
+.win-amount #content > select:focus {
   border-color: #ffb357;
   outline: 3px solid #ffb3573d;
+}
+.win-amount #content > input,
+.win-amount #content > select {
+  width: 100%;
+  font-size: 14px;
+  text-align: left;
 }
 .amount-row .cb {
   height: 40px;
@@ -5622,7 +5689,8 @@ svg.emblem {
   color: #59647a;
   font-weight: 800;
 }
-.spform .check input {
+.spform .check input,
+.w-special .check input {
   flex: none;
   width: 18px;
   height: 18px;
@@ -6887,4 +6955,59 @@ body.boss-bar #quiz-card {
   #touch {
     bottom: calc(204px * var(--ui, 1));
   }
+}
+
+/* Upgrade scrolls, and what a slot shows while something is held over it. */
+.slot.over {
+  outline: 2px solid #f0a24a;
+  outline-offset: -2px;
+}
+.w-special .slots.gear {
+  display: grid;
+  grid-template-columns: repeat(6, 44px);
+  gap: 6px;
+  padding: 4px;
+  max-height: 200px;
+  margin: 8px 0;
+  overflow: auto;
+}
+.w-special .slot[aria-pressed='true'] {
+  outline: 2px solid #f08a24;
+  outline-offset: -2px;
+}
+.w-special .slot.worn {
+  background: #fff4dc;
+}
+.cap img.expression,
+.pic img.expression {
+  max-width: 82%;
+  image-rendering: pixelated;
+}
+.petwords {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 8px;
+}
+.petwords small {
+  width: 100%;
+  color: #59647a;
+  font-weight: 700;
+}
+.petwords .chip,
+.petwords .chip:hover,
+.petwords .chip:active {
+  padding: 3px 9px;
+  border: 1px solid #c3cfdf;
+  border-radius: 11px;
+  background: #fff;
+  box-shadow: none;
+  color: #22304a;
+  font:
+    800 11.5px Nunito,
+    sans-serif;
+  text-shadow: none;
+}
+.petwords .chip:hover {
+  border-color: #f0a24a;
 }

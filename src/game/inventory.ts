@@ -1,3 +1,4 @@
+import { faceOf } from '../client/faces.ts';
 import { bagSize, newUid, tab, type Character, type Item } from './character.ts';
 import { permits, specials, type Data, type ItemInfo } from './data.ts';
 
@@ -24,6 +25,7 @@ export function grant(c: Character, data: Data, id: number, quantity: number, so
     (!canTrade(ref) &&
       !specials.has(id) &&
       !permits.includes(id) &&
+      faceOf(id) === undefined &&
       !source?.cash &&
       !(id >= 5000000 && id <= 5000002)) ||
     !Number.isInteger(quantity) ||

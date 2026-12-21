@@ -194,7 +194,9 @@ export class Store {
   start() {
     if (this.path === ':memory:') return;
     const mine = (on: boolean) => this.db.exec(`PRAGMA wal_autocheckpoint=${on ? 1000 : 0}`);
-    const worker = new Worker(new URL('./checkpoint.ts', import.meta.url), { workerData: this.path });
+    // Built, both files end in .js.
+    const file = import.meta.url.endsWith('.ts') ? './checkpoint.ts' : './checkpoint.js';
+    const worker = new Worker(new URL(file, import.meta.url), { workerData: this.path });
     this.checkpoints = worker;
     worker.unref();
     worker.once('online', () => this.checkpoints && mine(false));
@@ -648,6 +650,12 @@ export class Store {
     });
   }
   /** Delete a character for good, with everything they carry and have for sale. */
+  /** Whether this character still has something at the Trading Post. */
+  trading(id: number) {
+    return !!this.prepare(
+      "SELECT 1 FROM market WHERE seller=? AND status IN ('open','sold','returned') LIMIT 1",
+    ).get(id);
+  }
   delete(account: number, world: number, id: number) {
     this.commit();
     this.bags.delete(id);

@@ -14,7 +14,7 @@ import type {
 import { ByteReader } from './bytes.ts';
 
 /** Action codes in a wire frame: the index into these lists. The server encodes with them too. */
-export const playerActs = ['stand', 'jump', 'ladder', 'rope', 'prone', 'dead'] as const;
+export const playerActs = ['stand', 'jump', 'ladder', 'rope', 'prone', 'dead', 'sit'] as const;
 export const mobActs = [
   'stand',
   'move',
@@ -54,6 +54,7 @@ function player([id, x, y, act, left, orbs]: PlayerRow, info: PlayerInfo): Frame
     left: left === 1,
     ...(orbs && { orbs }),
     ...(info[4] && { ailments: info[4] }),
+    ...(info[5] && { chair: info[5] }),
   };
 }
 function mob([id, x, y, hp, act, left]: MobRow, info: MobInfo): Frame['mobs'][number] {

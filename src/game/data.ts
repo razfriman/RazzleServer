@@ -52,7 +52,10 @@ export interface MapInfo {
   Portals: Portal[];
   Npcs: Spawn[];
   SpawnPoints: Spawn[];
-  Seats: unknown[];
+  /** Seats built into the map, such as benches. */
+  Seats: { Position?: Coordinates }[];
+  /** How many times more HP resting here gives back, as in a sauna. */
+  RecoveryHp?: number;
   Footholds: { Id: number; Line: { Start: Coordinates; End: Coordinates }; DragForce?: number }[];
   /** The map's music, as Bgm00/FloralLife. */
   Bgm?: string;
@@ -206,12 +209,30 @@ export const bonuses = [
   'Jump',
 ] as const;
 export type Bonus = (typeof bonuses)[number];
+/** Something a pet can be told to do, for pets from one level to another. */
+export interface PetCommand {
+  Words: string[];
+  From: number;
+  To: number;
+  /** The % chance it obeys, and the closeness that earns. */
+  Chance: number;
+  Inc: number;
+  Done: { Act: string; Says: string[] }[];
+  Refused: { Act: string; Says: string[] }[];
+}
 export type ItemInfo = Partial<Record<(typeof bonuses)[number], number>> & {
   MapleId: number;
   Meso?: number;
-  /** For weather items, the art under Map/MapHelper.img/weather and how it drifts. */
   /** Pets: fullness lost a minute while out. */
   PetHunger?: number;
+  /** Pets: what they can be told to do. */
+  PetCommands?: PetCommand[];
+  /** Upgrade scrolls: the % chance they work, the % chance a failure destroys the gear, and what they add. */
+  Scroll?: { Success: number; Cursed?: number; Gains: Partial<Record<Bonus, number>> };
+  /** Chairs: the HP and MP ten seconds on one gives back. */
+  Chair?: { Hp?: number; Mp?: number };
+  /** Summoning sacks: each monster, and the % chance it comes. */
+  Summons?: { MobId: number; Chance: number }[];
   /** Skill and mastery books: the skills served, master level granted, level needed and % chance. */
   Book?: { Skills: number[]; Master: number; Required: number; Success: number };
   /** Pet hats: the pets they fit. */
@@ -237,6 +258,7 @@ export type ItemInfo = Partial<Record<(typeof bonuses)[number], number>> & {
   /** It works on the whole party. */
   Party?: boolean;
   PetFoodFor?: number[];
+  /** For weather items, the art under Map/MapHelper.img/weather and how it drifts. */
   Weather?: string;
   WeatherFloat?: number;
   SalePrice?: number;

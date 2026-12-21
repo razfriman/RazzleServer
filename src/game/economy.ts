@@ -3,6 +3,7 @@ import { canTrade, grant, move, remove } from './inventory.ts';
 import { readBook } from './jobs.ts';
 import { feedMount } from './mounts.ts';
 import { catchMob } from './catching.ts';
+import { sack } from './equipment.ts';
 import { maxMeso, split, type Item } from './character.ts';
 import type { ItemInfo, NpcInfo } from './data.ts';
 import { near, type Drop } from './field.ts';
@@ -67,6 +68,7 @@ export function useItem(p: Player, item: Item) {
   const { c, field, data } = p;
   const ref = data.items.get(item.id);
   if (!ref) return p.stats();
+  if (ref.Summons?.length) return sack(p, item);
   if (ref.CMoveTo === undefined) {
     if (consume(p, ref)) {
       remove(c, item, 1);

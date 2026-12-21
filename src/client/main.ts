@@ -28,6 +28,8 @@ import { Predictor, type MoveKind } from './predict.ts';
 import { Timers } from './timers.ts';
 import * as keyset from './keys.ts';
 import { isPermit, specialKind, type SpecialKind } from './cashitems.ts';
+import { faceOf, faces, freeFaces } from './faces.ts';
+import { isScroll, scrollFits, whiteScroll } from './scrolls.ts';
 import type { Binding, WinKey } from './keys.ts';
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -272,6 +274,10 @@ function signature(kind: string) {
       const item = specialItem && itemOf(specialItem.uid);
       return JSON.stringify([specialItem, item?.id, item?.quantity, rocksView]);
     }
+    case 'scroll':
+      return JSON.stringify([scrollPick, s.items.filter((i) => tabOf(i) < 3)]);
+    case 'profile':
+      return JSON.stringify(profileData);
     case 'cash':
       return JSON.stringify([cashData, s.meso]);
     case 'macros':
@@ -347,9 +353,24 @@ function menu() {
       close();
       action('town');
     }),
+    button('Change channel', channelPanel),
     button('Switch character', () => send({ type: 'roster' })),
     button('Sign out', () => location.reload(), 'link'),
   );
+}
+/** Carry on with the same character on another channel. */
+function channelPanel() {
+  panel('Change channel');
+  const here = field?.channel;
+  for (let i = 0; i < (hello?.channels ?? 0); i++) {
+    const b = button(`Channel ${i + 1}${i + 1 === here ? ' · you are here' : ''}`, () => {
+      close();
+      send({ type: 'channel', channel: i });
+    });
+    b.disabled = i + 1 === here;
+    content.append(b);
+  }
+  content.append(button('Back', menu, 'link'));
 }
 function help() {
   panel('How to play');
@@ -544,11 +565,45 @@ function pick(i: number) {
     value('world', hello?.world ?? '');
   }
   el<HTMLButtonElement>('bt-select').disabled = !c;
+  el<HTMLButtonElement>('bt-delete').disabled = !c;
   el<HTMLButtonElement>('bt-new').disabled = !roster?.create;
 }
 function enter() {
   const c = roster?.characters[selected];
   if (c) send({ type: 'enter', channel, id: c.id });
+}
+/** Delete the picked character, once its name is typed out. */
+function deletePanel() {
+  const c = roster?.characters[selected];
+  if (!c) return;
+  panel('Delete ' + c.name, 'amount');
+  const name = node('input', '', 'amount');
+  name.maxLength = 12;
+  name.autocomplete = 'off';
+  name.setAttribute('aria-label', 'Character name');
+  const go = clientButton('Delete', () => {
+    close();
+    send({ type: 'delete', id: c.id, name: name.value });
+  });
+  const matches = () => name.value.trim().toLowerCase() === c.name.toLowerCase();
+  go.disabled = true;
+  name.oninput = () => (go.disabled = !matches());
+  name.onkeydown = (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    go.click();
+  };
+  const actions = node('div', '', 'amount-actions');
+  actions.append(go, clientButton('Keep', close, 'blue'));
+  content.append(
+    node(
+      'p',
+      `${c.name}, level ${c.level}, goes for good with everything they carry. Type the name to delete it.`,
+    ),
+    name,
+    actions,
+  );
+  queueMicrotask(() => name.focus());
 }
 // Creation follows the client's eight rows, each cycling through the server's options.
 const rows = ['Faces', 'Hairs', 'HairColors', 'Skins', 'Tops', 'Bottoms', 'Shoes', 'Weapons'] as const;
@@ -667,6 +722,7 @@ el('bt-register').onclick = () => login(true);
 el('bt-guest').onclick = quickPlay;
 el('bt-goworld').onclick = enterWorld;
 el('bt-select').onclick = enter;
+el('bt-delete').onclick = deletePanel;
 el('bt-new').onclick = () => roster?.create && go('create');
 el('bt-start').onclick = () => location.reload();
 el('bt-wselect').onclick = () => go('world');
@@ -820,7 +876,11 @@ function describe(item: Item | undefined, label = '') {
             : item.usable
               ? tabOf(item) === 1
                 ? 'Double-click to equip'
-                : 'Double-click to use'
+                : isScroll(item.id)
+                  ? 'Double-click, or drag onto equipment, to upgrade it'
+                  : tabOf(item) === 3
+                    ? 'Double-click to sit'
+                    : 'Double-click to use'
               : '';
   const drop = item.slot > 0 && tabOf(item) !== 5 ? 'Drag out to drop' : '';
   const bound = boundKeys({ t: 'item', id: item.id });
@@ -898,7 +958,30 @@ function cell(item: Item | undefined, label = '') {
   }
   return b;
 }
+/** What a player can be reported for, by the server's numbers. */
+const reportTypes = ['Other', 'Hacking', 'Abuse', 'Scamming', 'Botting'];
 const itemDrag = 'application/x-razzle-item';
+/** Let go of a bag item on this slot: a scroll is tried on the gear in it, anything else moves there. */
+function dropOnto(b: HTMLElement, there: Item | undefined, slot?: number) {
+  b.addEventListener('dragover', (e) => {
+    if (!e.dataTransfer?.types.includes(itemDrag)) return;
+    e.preventDefault();
+    b.classList.add('over');
+  });
+  b.addEventListener('dragleave', () => b.classList.remove('over'));
+  b.addEventListener('drop', (e) => {
+    b.classList.remove('over');
+    const item = itemOf(Number(e.dataTransfer?.getData(itemDrag)));
+    if (!item) return;
+    e.preventDefault();
+    if (there && isScroll(item.id) && tabOf(there) === 1)
+      return scrollFits(item.id, there.id)
+        ? scrollWindow(item, there.uid)
+        : log(`${item.name} does not go on ${there.name}.`);
+    if (slot && slot !== item.slot && tabOf(item) === bagTab)
+      send({ type: 'moveItem', uid: item.uid, to: slot });
+  });
+}
 /** One of the player's items, by its identity, if they still have it. */
 const itemOf = (uid: number) => stats?.items.find((i) => i.uid === uid);
 /** Drop an item from the bag, asking how many when it is a stack. */
@@ -1052,6 +1135,10 @@ function equipWindow(s: Stats) {
       label,
     );
     c.style.gridArea = `${row} / ${col}`;
+    dropOnto(
+      c,
+      s.items.find((it) => it.slot === slot),
+    );
     doll.append(c);
   }
   const worn = slots.filter(([slot]) => s.items.some((it) => it.slot === slot)).length;
@@ -1072,8 +1159,23 @@ function equipWindow(s: Stats) {
       node('b', equipTab === 'pet' ? (pet?.pet?.name ?? 'No pet out') : 'Equipped'),
       node('output', `${worn} / ${slots.length}`, 'box'),
     );
-  equip.append(tabs, doll, summary);
+  equip.append(tabs, doll);
+  if (equipTab === 'pet' && pet?.pet) equip.append(petWords(pet.id, pet.pet));
+  equip.append(summary);
   return equip;
+}
+/** The words the pet knows at its level: saying one aloud may get it to do it. */
+function petWords(id: number, pet: NonNullable<Item['pet']>) {
+  const box = node('div', '', 'petwords');
+  void detail(id).then((d) => {
+    const known = new Set(
+      d?.commands?.flatMap((c) => (c.from <= pet.level && pet.level <= c.to ? [c.word] : [])),
+    );
+    for (const word of known)
+      box.append(button(word, () => send({ type: 'chat', text: `${pet.name}, ${word}` }), 'chip'));
+    if (known.size) box.prepend(node('small', 'Tell your pet'));
+  });
+  return box;
 }
 /** The worn mount standing, with its saddle when it fits. */
 function drawMount(canvas: HTMLCanvasElement, mount: number, saddle: number | undefined, attempt = 0) {
@@ -1128,7 +1230,10 @@ function inventoryWindow(s: Stats) {
   const slots = node('div', '', 'slots');
   slots.dataset.scroll = 'slots';
   for (let n = 1; n <= size; n++) {
-    slots.append(cell(s.items.find((it) => it.slot === n && tabOf(it) === bagTab)));
+    const there = s.items.find((it) => it.slot === n && tabOf(it) === bagTab);
+    const c = cell(there);
+    dropOnto(c, there, n);
+    slots.append(c);
   }
   info = node('div', '', 'info');
   describe(undefined);
@@ -1947,6 +2052,24 @@ function receive(msg: Message) {
     case 'reactors':
       scene.setReactors(msg.list);
       break;
+    case 'scrolled':
+      scene.scrolled(msg.id, msg.success);
+      break;
+    case 'face':
+      scene.express(msg.id, faces[msg.face - 1]!);
+      break;
+    case 'petSays':
+      scene.petSays(msg.owner, msg.act, msg.text);
+      break;
+    case 'ship':
+      scene.setShip(msg.docked);
+      break;
+    case 'profile':
+      profileData = msg;
+      signatures.set('profile', signature('profile'));
+      if (desk.has('profile')) desk.refresh('profile');
+      else desk.show('profile', { build: () => profileWindow(), at: [0.5, 0.3] });
+      break;
     case 'summonHit':
       scene.pop(String(msg.damage), '#ffce49', msg.at);
       break;
@@ -2225,9 +2348,11 @@ function run(b: Binding) {
       return send({ type: 'cast', id: b.id });
     case 'macro':
       return runMacro(b.n);
+    case 'face':
+      return send({ type: 'express', face: b.n });
     case 'item': {
       // Cash items that need a choice open their window, from the first stack.
-      if (specialKind(b.id)) {
+      if (specialKind(b.id) || isScroll(b.id)) {
         const item = stats?.items.find((i) => i.id === b.id && i.slot > 0);
         return item ? useItem(item) : log('None left.');
       }
@@ -2267,8 +2392,11 @@ function nameOf(b: Binding) {
       return stats?.items.find((i) => i.id === b.id)?.name ?? b.name ?? 'Item ' + b.id;
     case 'macro':
       return macroName(b.n);
+    case 'face':
+      return faceName(b.n);
   }
 }
+const faceName = (n: number) => faces[n - 1]!.replace(/^./, (l) => l.toUpperCase());
 function bound() {
   keyVersion++;
   refreshDock();
@@ -2340,10 +2468,21 @@ function face(b: Binding | undefined, into: HTMLElement) {
     into.classList.toggle('out', !n);
   } else if (b.t === 'skill') into.append(skillPicture(b.id));
   else if (b.t === 'macro') macroFace(b.n, into);
+  else if (b.t === 'face') faceFace(b.n, into);
   else
     into.append(
       node('em', b.t === 'act' ? keyset.actNames[b.k] : (shortWin[b.k] ?? keyset.winNames[b.k])),
     );
+}
+/** Your own face pulling an expression, for its key. */
+function faceFace(n: number, into: HTMLElement) {
+  const sprite = looks?.look && art.faces(looks.look)?.[faces[n - 1]!]?.[0];
+  if (!sprite) return into.append(node('em', faceName(n)));
+  const img = node('img', '', 'expression');
+  img.src = pngPath(sprite.src);
+  img.alt = '';
+  img.draggable = false;
+  into.append(img);
 }
 /** A key cap: shows and runs its binding, takes drops, and drags its binding away. */
 function keyCap(code: string, where: 'dock' | 'board') {
@@ -2481,6 +2620,18 @@ function keyWindow(s: Stats) {
           ]
         : [],
     ) as [Binding, string, (into: HTMLElement) => void][],
+  );
+  group(
+    'Expressions',
+    faces.flatMap((_, i) => {
+      const n = i + 1;
+      if (n > freeFaces && !s.items.some((it) => faceOf(it.id) === n)) return [];
+      return [[{ t: 'face', n } as Binding, faceName(n), (into: HTMLElement) => faceFace(n, into)]] as [
+        Binding,
+        string,
+        (into: HTMLElement) => void,
+      ][];
+    }),
   );
   const foot = node('footer');
   const picked = keyPick.code
@@ -2632,6 +2783,14 @@ function shopWindow(s: Stats) {
       note.append(mesos(item.price), item.quantity > 1 ? ' each · × ' + item.quantity : '');
     else note.append("Won't buy");
     const actions: HTMLElement[] = [];
+    const refill = shop.recharge.find((r) => r.id === item.id);
+    if (refill && item.quantity < refill.full) {
+      const cost = Math.ceil(refill.rate * (refill.full - item.quantity));
+      const go = clientButton('Refill', () => send({ type: 'recharge', uid: item.uid }), 'green');
+      go.title = `Back to ${refill.full.toLocaleString()} for ${cost.toLocaleString()} mesos`;
+      go.disabled = cost > s.meso;
+      actions.push(go);
+    }
     if (item.price) {
       const n = qtyBox(item.quantity, 'How many ' + item.name);
       n.value = String(item.quantity);
@@ -3012,7 +3171,14 @@ function playerMenu(id: number, x: number, y: number) {
   old?.remove();
   if (!m) return;
   const card = node('div', '', 'pmenu');
-  card.append(nearbyRow(m));
+  const more = node('div', '', 'row');
+  more.append(
+    clientButton('Info', () => send({ type: 'profile', id }), 'blue'),
+    clientButton('Fame +', () => send({ type: 'fame', id, up: true }), 'green'),
+    clientButton('Fame −', () => send({ type: 'fame', id, up: false }), 'orange'),
+    clientButton('Report', () => reportPanel(id, m.name), 'blue'),
+  );
+  card.append(nearbyRow(m), more);
   card.style.left = Math.max(10, Math.min(x - 195, innerWidth - 400)) + 'px';
   card.style.top = Math.max(10, y - 90) + 'px';
   document.body.append(card);
@@ -3027,6 +3193,133 @@ function playerMenu(id: number, x: number, y: number) {
     ),
   );
 }
+/** Another player's details, as the server sent them. */
+let profileData: Extract<Message, { type: 'profile' }> | undefined;
+function profileWindow() {
+  const d = profileData!;
+  const w = frame('w-profile', d.name);
+  const cols = node('div', '', 'cols');
+  const portrait = node('canvas', '', 'portrait');
+  portrait.width = 240;
+  portrait.height = 300;
+  drawPortrait(portrait, d);
+  const list = node('dl');
+  const row = (label: string, value: string) => list.append(node('dt', label), node('dd', value));
+  row('Level', String(d.level));
+  row('Job', jobName(d.job));
+  row('Fame', d.fame.toLocaleString());
+  row('Guild', d.guild ?? 'None');
+  if (d.pet) row('Pet', `${d.pet.name} · Lv. ${d.pet.level}`);
+  if (d.mount) row('Mount', `Lv. ${d.mount.level}`);
+  cols.append(portrait, list);
+  const { id } = d;
+  const foot = node('footer');
+  foot.append(
+    clientButton('Fame +', () => send({ type: 'fame', id, up: true }), 'green'),
+    clientButton('Fame −', () => send({ type: 'fame', id, up: false }), 'orange'),
+    clientButton('Report', () => reportPanel(id, d.name), 'blue'),
+  );
+  w.append(cols, foot);
+  return w;
+}
+/** Tell the administrators about a player. */
+function reportPanel(id: number, name: string) {
+  panel('Report ' + name, 'amount');
+  const reason = node('select');
+  reason.setAttribute('aria-label', 'Reason');
+  // Other comes first by number, and last to choose from.
+  for (const i of [...reportTypes.keys()].slice(1).concat(0)) {
+    const o = node('option', reportTypes[i]);
+    o.value = String(i);
+    reason.append(o);
+  }
+  const text = node('input', '', 'amount');
+  text.maxLength = 200;
+  text.placeholder = 'What happened?';
+  text.setAttribute('aria-label', 'What happened');
+  const actions = node('div', '', 'amount-actions');
+  actions.append(
+    clientButton('Send', () => {
+      if (!text.value.trim()) return text.focus();
+      send({ type: 'report', id, reason: Number(reason.value), text: text.value.trim() });
+      close();
+    }),
+    clientButton('Cancel', close, 'blue'),
+  );
+  content.append(node('p', 'The administrators will see your report.'), reason, text, actions);
+}
+// ---- Upgrade scrolls: pick the equipment to try one on. ----
+let scrollPick: { uid: number; id: number; gear?: number; white: boolean } | undefined;
+function scrollWindow(item: Item, gear?: number) {
+  scrollPick = { uid: item.uid, id: item.id, gear, white: scrollPick?.white ?? false };
+  signatures.set('scroll', signature('scroll'));
+  desk.show('scroll', { build: () => scrollBody(stats!), at: [0.5, 0.3] });
+}
+function scrollBody(s: Stats) {
+  const pick = scrollPick!;
+  // The stack in hand may be used up while another remains.
+  const paper = itemOf(pick.uid) ?? s.items.find((i) => i.id === pick.id && i.slot > 0);
+  const w = frame('w-special', paper?.name ?? 'Upgrade scroll');
+  if (!paper) {
+    w.append(node('p', 'That was the last one.', 'hint'));
+    return w;
+  }
+  const left = s.items
+    .filter((i) => i.id === paper.id && i.slot > 0)
+    .reduce((n, i) => n + i.quantity, 0);
+  const head = node('div', '', 'sphead');
+  const icon = node('span', '', 'icon');
+  iconOf(paper.id, icon);
+  attachTip(icon, paper, () => stats, iconOf);
+  head.append(icon, node('b', paper.name), node('small', left > 1 ? `${left} left` : 'Last one'));
+  const list = node('div', '', 'slots gear');
+  list.dataset.scroll = 'gear';
+  const fits = s.items
+    .filter((i) => tabOf(i) === 1 && scrollFits(paper.id, i.id) && i.slots)
+    .sort((a, b) => a.slot - b.slot);
+  if (!fits.some((i) => i.uid === pick.gear)) pick.gear = fits[0]?.uid;
+  for (const i of fits) {
+    const b = button('', () => {
+      pick.gear = i.uid;
+      refreshWindows('scroll');
+    });
+    b.className = 'slot';
+    b.setAttribute('aria-pressed', String(i.uid === pick.gear));
+    b.setAttribute('aria-label', `${i.name}, ${i.slots} upgrades left${i.slot < 0 ? ', worn' : ''}`);
+    iconOf(i.id, b);
+    attachTip(b, i, () => stats, iconOf);
+    b.append(node('span', String(i.slots), 'qty'));
+    if (i.slot < 0) b.classList.add('worn');
+    list.append(b);
+  }
+  w.append(head);
+  if (!fits.length)
+    w.append(node('p', 'You have nothing this scroll goes on with an upgrade left.', 'hint'));
+  else w.append(list);
+  const whites = s.items.filter((i) => i.id === whiteScroll).reduce((n, i) => n + i.quantity, 0);
+  if (!whites) pick.white = false;
+  else {
+    const lab = node('label', '', 'check');
+    const box = node('input');
+    box.type = 'checkbox';
+    box.checked = pick.white;
+    box.onchange = () => (pick.white = box.checked);
+    lab.append(box, node('span', `Use a White Scroll to keep the slot if it fails (${whites} left)`));
+    w.append(lab);
+  }
+  const foot = node('footer');
+  const go = clientButton('Upgrade', () => {
+    if (pick.gear)
+      send({ type: 'scroll', uid: paper.uid, gear: pick.gear, ...(pick.white && { white: true }) });
+  });
+  go.disabled = !pick.gear;
+  foot.append(
+    go,
+    clientButton('Close', () => desk.close('scroll'), 'blue'),
+  );
+  w.append(foot);
+  return w;
+}
 // ---- Cash items that need more than a click: megaphones, weather, the
 // Teleport Rock and AP reset each open a small window; sacks of mesos and the
 // congratulatory song work at once. ----
@@ -3038,6 +3331,8 @@ function useItem(item: Item | undefined) {
   const { uid } = item;
   if (isPermit(item.id)) return nameStall();
   if (isGameSet(item.id)) return nameRoom(item.id);
+  if (isScroll(item.id)) return scrollWindow(item);
+  if (item.id === whiteScroll) return log('Use an upgrade scroll and tick the White Scroll there.');
   const kind = specialKind(item.id);
   if (!kind) return send({ type: 'item', uid });
   if (kind === 'instant') return send({ type: 'special', uid });
@@ -5390,7 +5685,6 @@ const ago = (at: number) => {
         ? Math.floor(s / 3600) + 'h ago'
         : Math.floor(s / 86400) + 'd ago';
 };
-const reportTypes = ['Other', 'Hacking', 'Abuse', 'Scamming', 'Botting'];
 function logTab(): HTMLElement[] {
   const m = adminState.mod;
   if (!m) {

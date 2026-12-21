@@ -77,13 +77,13 @@ export class Social {
   nearby(p: Player) {
     return this.members(p).filter((q) => q.field === p.field && q.c.hp > 0);
   }
-  join(p: Player) {
+  join(p: Player, moved = false) {
     this.online.set(p.c.id, p);
     const guild = this.guilds.of(p);
     if (guild) {
       this.guilds.refresh(p);
       for (const q of this.guilds.present(guild))
-        if (q !== p) q.notice(`Guild member ${p.c.name} is online.`);
+        if (q !== p && !moved) q.notice(`Guild member ${p.c.name} is online.`);
     }
   }
   leave(p: Player, transfer: boolean) {

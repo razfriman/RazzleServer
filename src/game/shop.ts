@@ -4,6 +4,7 @@ import type { Data } from './data.ts';
 import { grant, remove } from './inventory.ts';
 import { permits, specials } from './data.ts';
 import type { Player } from './player.ts';
+import { faceOf } from '../client/faces.ts';
 
 export interface Wallet {
   points: number;
@@ -34,6 +35,7 @@ const sellable = (id: number) => {
   return (
     (tab(id) === 1 && ((kind >= 100 && kind <= 110) || kind === 180 || kind === 181)) ||
     specials.has(id) ||
+    faceOf(id) !== undefined ||
     permits.includes(id) ||
     (id >= 5000000 && id < 5010000) ||
     id === 5380000 ||

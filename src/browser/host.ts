@@ -7,7 +7,8 @@ import type { Duplex } from 'node:stream';
 import { WebSocketServer, WebSocket, type RawData } from 'ws';
 import type { Runtime } from '../server/runtime.ts';
 import type { Account } from '../server/store.ts';
-import { createCharacter } from '../game/character.ts';
+import { createCharacter, type Character } from '../game/character.ts';
+import type { Channel } from '../game/field.ts';
 import { Player } from '../game/player.ts';
 import { Adventure, appearance, lookKey } from './adventure.ts';
 import { command, creationKeys, type Command, type Event } from './messages.ts';
@@ -251,8 +252,9 @@ class BrowserSession {
       this.leave();
       return this.list();
     }
+    if (msg.type === 'channel' && this.player) return this.change(this.player, msg.channel);
     if (this.game) return this.game.input(msg);
-    const { store, data, config, channels } = this.runtime;
+    const { store, data, config } = this.runtime;
     const account = this.account;
     if (msg.type === 'create' && this.world.EnableCharacterCreation) {
       const look = {} as Record<(typeof creationKeys)[number], number>;
@@ -277,18 +279,54 @@ class BrowserSession {
       if (!c || !store.create(c)) return this.error('That name is unavailable or the roster is full.');
       return this.list();
     }
+    if (msg.type === 'delete') return this.erase(msg.id, msg.name);
     if (msg.type !== 'enter') return;
     const channel = this.runtime.channel(this.world.Id, msg.channel);
     const character = store.list(account.id, this.world.Id).find((c) => c.id === msg.id);
     if (!channel || !character) return this.error('Character or channel unavailable.');
+    this.start(channel, character, { admin: !!account.admin, muted: account.muted });
+  }
+  /** Delete a character, once its name is typed out and nothing of others hangs on it. */
+  private erase(id: number, name: string) {
+    const { store } = this.runtime,
+      { Id } = this.world;
+    const c = store.list(this.account!.id, Id).find((c) => c.id === id);
+    if (!c) return this.error('That character is gone already.');
+    if (c.name.toLowerCase() !== name.trim().toLowerCase())
+      return this.error("Type the character's name to delete it.");
+    if (store.trading(id))
+      return this.error(`Collect or take back what ${c.name} has at the Trading Post first.`);
+    const left = this.runtime.channel(Id, 0)!.social.guilds.release(store, Id, id);
+    if (!left.ok) return this.error(left.text);
+    store.delete(this.account!.id, Id, id);
+    this.list();
+  }
+  /** Carry on with the same character on another channel. */
+  private change(player: Player, index: number) {
+    const to = this.runtime.channel(this.world.Id, index);
+    if (!to || to === player.channel) return;
+    const refusal = player.stuckHere();
+    if (refusal) return this.send({ type: 'notice', text: refusal });
+    const baggage = player.baggage();
+    player.leave(true);
+    this.start(to, player.c, { admin: player.admin, muted: player.mutedUntil }, baggage);
+  }
+  /** Put a character into a channel and show it to the page. */
+  private start(
+    channel: Channel,
+    character: Character,
+    { admin, muted }: { admin: boolean; muted?: number },
+    baggage?: ReturnType<Player['baggage']>,
+  ) {
+    const { store, config, channels } = this.runtime;
     const worldChannels = channels.filter((ch) => ch.world === this.world);
     const player = new Player({
       store,
       config,
       channel,
       character,
-      admin: !!account.admin,
-      muted: account.muted,
+      admin,
+      muted,
       kick: (text) => {
         this.send({ type: 'kicked', text });
         this.socket.close(1008, 'Disconnected by an administrator');
@@ -309,7 +347,7 @@ class BrowserSession {
     this.player = player;
     this.game = new Adventure(player, this.send, this.runtime.client);
     this.issue();
-    player.join();
+    player.join(baggage);
     this.game.snapshot();
   }
   /** Move this player. */
@@ -374,6 +412,7 @@ async function clientAsset(
   if ((m = path.match(/^map\/(\d{1,9})\.json$/))) return json(client.map(Number(m[1])));
   if ((m = path.match(/^(mob|npc)\/(\d{1,7})\.json$/)))
     return json(client.life(m[1] as 'mob' | 'npc', Number(m[2])));
+  if ((m = path.match(/^face\/(\d{5})\.json$/))) return json(client.faces(Number(m[1])));
   if ((m = path.match(/^icon\/(\d{1,8})\.json$/))) return json(client.icon(Number(m[1])));
   if ((m = path.match(/^skill\/(\d{1,8})\.json$/))) {
     const skill = client.skillArt(Number(m[1]));

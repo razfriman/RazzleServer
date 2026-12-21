@@ -9,6 +9,8 @@ const routes = new Map<number, [number, number, number]>([
   [220000110, [220000111, 200090110, 200000100]],
 ]);
 const interval = 600000;
+/** Ships stand at the dock for the first half of every interval, while passengers board. */
+export const docked = (now: number) => now % interval < 300000;
 export function tickTravel(p: Player, now: number) {
   const trip = p.inTransit;
   if (!trip) return;

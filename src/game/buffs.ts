@@ -133,6 +133,14 @@ export class Buffs {
     }));
   }
   /** Each skill or item whose effects are on, once, with when it ends. */
+  /** Everything running, for a player moving to another channel. */
+  running() {
+    return new Map(this.effects);
+  }
+  /** Carry on with what ran on the last channel. */
+  carry(effects: Map<number, Effect>) {
+    for (const [bit, effect] of effects) this.effects.set(bit, effect);
+  }
   sources() {
     const out = new Map<number, { expires: number; duration: number }>();
     for (const { source, expires, duration } of this.effects.values())
