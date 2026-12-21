@@ -449,7 +449,7 @@ export class Player {
     if (!text.trim() || !this.ready('chat', 250)) return;
     const prefix = this.config.CommandIndicator;
     if (!text.startsWith(prefix)) {
-      const left = this.mutedUntil - Date.now();
+      const left = this.mutedUntil - this.channel.now();
       if (left > 0) return this.notice(`You are muted for ${Math.ceil(left / 60000)} more minutes.`);
       return this.field.broadcast({ type: 'say', id: this.c.id, text });
     }

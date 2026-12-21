@@ -6,7 +6,7 @@ import test from 'node:test';
 import { deflateSync, inflateSync } from 'node:zlib';
 import { settings } from '../src/config.ts';
 import { startBrowser } from '../src/browser/host.ts';
-import { Motion } from '../src/browser/physics.ts';
+import { Motion } from '../src/client/physics.ts';
 import { loadData, point } from '../src/game/data.ts';
 import { Runtime } from '../src/server/runtime.ts';
 import { Archive, isCanvas, pixels, WzError, type Props } from '../src/wz/archive.ts';

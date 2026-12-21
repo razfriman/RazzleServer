@@ -1,3 +1,4 @@
+import type { Dice } from './dice.ts';
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { canTrade } from './inventory.ts';
@@ -72,7 +73,7 @@ export function rollLoot(
   mob: number,
   rate: number,
   mesoRate: number,
-  random = Math.random,
+  random: Dice,
   wants: (quest: number, item: number) => boolean = () => false,
 ) {
   const drops: { item: number; quantity: number }[] = [];

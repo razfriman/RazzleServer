@@ -7,7 +7,7 @@ import type { Field, Mob } from '../game/field.ts';
 import type { Data } from '../game/data.ts';
 import { tab, type Character, type Item } from '../game/character.ts';
 import { mobActs } from '../client/wire.ts';
-import { act as mobAct } from './mobs.ts';
+import { act as mobAct } from '../game/herd.ts';
 import { Effect } from '../game/buffs.ts';
 import { riding } from '../game/mounts.ts';
 

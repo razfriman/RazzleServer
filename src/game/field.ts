@@ -11,8 +11,12 @@ import type { MiniGame } from './minigame.ts';
 import type { Player } from './player.ts';
 import type { World } from '../config.ts';
 import type { LootTable } from './loot.ts';
+import { TICKS } from '../client/physics.ts';
+import { dice, type Dice } from './dice.ts';
+import { gait, Herd } from './herd.ts';
+import { terrain, walls } from './terrain.ts';
 import { Reactors, type ReactorKind, type ReactorSpawn } from './reactors.ts';
-import type { Busy, MobShow } from './mobai.ts';
+import { mobMind, type Busy, type MobLook, type MobShow } from './mobai.ts';
 
 export const near = (a: Point, b: Point, radius: number) => Math.hypot(a.x - b.x, a.y - b.y) <= radius;
 /** Where something stands and how it is posed. */
@@ -28,7 +32,7 @@ export interface Mob extends Body {
   hp: number;
   damage: Map<number, number>;
   frozenUntil?: number;
-  /** When it was last hit and by which character, for the controller to react. */
+  /** When it was last hit and by which character, for it to react. */
   hitAt?: number;
   hitBy?: number;
   /** When a blow last hit hard enough to knock it back. */
@@ -113,7 +117,11 @@ export class Channel {
   reactors?: (map: number) => ReactorSpawn[];
   /** One reactor's kind by id, for reactors a quest places itself. */
   reactorKind?: (id: number) => ReactorKind | undefined;
+  /** How a monster moves and how long its actions last, from the client archive when one is installed. */
+  look: MobLook = () => undefined;
   readonly fields = new Map<number, Field>();
+  /** Every map with someone on it, private copies included: only these have monsters to move. */
+  readonly awake = new Set<Field>();
   readonly online = new Map<string, Player>();
   readonly world: World;
   readonly index: number;
@@ -124,7 +132,8 @@ export class Channel {
   readonly events: EventHost = new EventHost(this);
   readonly social: Social;
   readonly now: () => number;
-  readonly random: () => number;
+  /** Every roll made on this channel. */
+  readonly random: Dice;
   constructor(
     world: World,
     index: number,
@@ -132,7 +141,7 @@ export class Channel {
     loot: LootTable,
     social = new Social(),
     now = Date.now,
-    random = Math.random,
+    random = dice(),
   ) {
     this.social = social;
     this.now = now;
@@ -152,6 +161,11 @@ export class Channel {
     }
     return f;
   }
+  /** Move the monsters by one step of the clock, TICKS times a second. */
+  step(now: number) {
+    for (const f of [...this.awake]) this.guard(`Monsters on map ${f.id} failed`, () => f.step(now));
+  }
+  /** Once a second: events, respawns, ships and private copies of maps. */
   tick(now: number) {
     for (const instance of this.instances)
       if (!this.guard('Party quest or event run failed; ending it', () => instance.tick(now)))
@@ -197,7 +211,7 @@ export class Field {
   musicUntil = 0;
   weatherUntil = 0;
   emptySince: number;
-  controller?: Player;
+  private readonly herd: Herd;
   private next = 100000;
   /** A fresh object id, for something placed in the field. */
   oid() {
@@ -213,6 +227,19 @@ export class Field {
     this.id = id;
     for (const n of info.Npcs) this.npcs.set(this.next++, n);
     for (const s of info.SpawnPoints) this.spawn(s);
+    this.herd = new Herd(
+      terrain(info),
+      walls(info),
+      (mob) => {
+        const seen = channel.look(mob);
+        return seen ? gait(seen.speed, seen.flySpeed, seen.actions) : gait();
+      },
+      (player) => {
+        const p = this.players.get(player);
+        return p && p.c.hp > 0 ? p.body.position : undefined;
+      },
+      channel.random,
+    );
     this.reactors = new Reactors(this, id >= 0 ? (channel.reactors?.(id) ?? []) : [], () => this.next++);
   }
   broadcast(signal: Signal, except?: Player) {
@@ -221,13 +248,14 @@ export class Field {
   join(p: Player) {
     this.players.set(p.c.id, p);
     p.companions.arrive();
-    this.controller ??= p;
+    this.channel.awake.add(this);
   }
   leave(p: Player) {
     if (!this.players.delete(p.c.id)) return;
     for (const mob of this.mobs.values()) mob.damage.delete(p.c.id);
-    if (this.controller === p) this.controller = this.players.values().next().value;
-    if (!this.players.size) this.emptySince = this.channel.now();
+    if (this.players.size) return;
+    this.channel.awake.delete(this);
+    this.emptySince = this.channel.now();
   }
   /** Bring a monster here, unless the field is full; the monster, if it came. */
   summon(id: number, position: Point, foothold: number) {
@@ -349,6 +377,11 @@ export class Field {
   removeDrop(oid: number, picker = 0) {
     this.drops.delete(oid);
     if (picker) this.broadcast({ type: 'pickup', id: oid, by: picker });
+  }
+  /** Move the monsters, and let them attack. */
+  step(now: number) {
+    this.herd.step(this.mobs.values(), now, 1 / TICKS);
+    mobMind(this, now, this.channel.look);
   }
   tick(now: number) {
     this.reactors.tick(now);

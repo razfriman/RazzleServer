@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Mob } from '../src/game/field.ts';
 import type { MobInfo } from '../src/game/data.ts';
-import { Herd, act, gait } from '../src/browser/mobs.ts';
+import { dice } from '../src/game/dice.ts';
+import { Herd, act, gait } from '../src/game/herd.ts';
+import { world } from './world.ts';
 import type { Point } from '../src/browser/messages.ts';
 
 const floor = { x: 0, y: 0, x2: 400, y2: 0, id: 1 };
@@ -41,6 +43,7 @@ test('monsters alternate standing and walking at their own speed', () => {
     [],
     () => gait(-65),
     () => undefined,
+    dice(1),
   );
   const seen = new Set<string>();
   let fastest = 0,
@@ -63,6 +66,7 @@ test('monsters turn at the ends of their platform and at walls', () => {
     [{ x: 100, y1: -100, y2: 0 }],
     () => gait(100),
     () => undefined,
+    dice(1),
   );
   let low = Infinity,
     high = -Infinity;
@@ -82,6 +86,7 @@ test('a hit monster flinches, then follows its attacker', () => {
     [],
     () => gait(0),
     (id) => (id === 7 ? attacker : undefined),
+    dice(1),
   );
   let now = run(herd, [m], 0, 500);
   // A blow hard enough to knock it back.
@@ -102,6 +107,7 @@ test('a monster spawned above its platform settles onto it and walks', () => {
     [],
     () => gait(0),
     () => undefined,
+    dice(1),
   );
   let travel = 0,
     last = 200;
@@ -111,4 +117,44 @@ test('a monster spawned above its platform settles onto it and walks', () => {
   });
   assert.equal(m.position.y, 0);
   assert.ok(travel > 100, `only moved ${travel}`);
+});
+
+test("a map's monsters are its own: they carry on whoever leaves, and rest when nobody is there", async (t) => {
+  let now = 1000;
+  const { add, channel } = await world(t, ':memory:', () => now);
+  const a = await add('First'),
+    b = await add('Second');
+  for (const p of [a, b]) p.warp(104040000);
+  const { field } = a;
+  assert.deepEqual([...channel.awake], [field], 'only maps with players have monsters to move');
+  const at = () => [...field.mobs.values()].map((m) => m.position.x).join();
+  const run = (steps: number) => {
+    for (let i = 0; i < steps; i++) channel.step((now += 1000 / 30));
+  };
+  let before = at();
+  run(90);
+  assert.notEqual(at(), before, 'they walk');
+  a.warp(100000000);
+  before = at();
+  run(90);
+  assert.notEqual(at(), before, 'they still walk without the first player');
+  b.warp(100000000);
+  before = at();
+  run(90);
+  assert.equal(at(), before);
+  assert(!channel.awake.has(field));
+});
+
+test('the same dice play the same scene again', async (t) => {
+  const scene = async () => {
+    let now = 1000;
+    const { add, channel } = await world(t, ':memory:', () => now, dice(7));
+    const p = await add('Replay');
+    p.warp(104040000);
+    for (let i = 0; i < 300; i++) channel.step((now += 1000 / 30));
+    return [...p.field.mobs.values()].map((m) => [m.position, m.stance]);
+  };
+  assert.deepEqual(await scene(), await scene());
+  const rolls = dice();
+  assert.notEqual(rolls(), dice()(), 'without a seed, every channel rolls its own');
 });

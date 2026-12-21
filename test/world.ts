@@ -5,6 +5,7 @@ import { Store } from '../src/server/store.ts';
 import { loadData, point } from '../src/game/data.ts';
 import { createCharacter } from '../src/game/character.ts';
 import { loadLoot } from '../src/game/loot.ts';
+import { dice } from '../src/game/dice.ts';
 import { Channel } from '../src/game/field.ts';
 import { Player } from '../src/game/player.ts';
 import type { Signal } from '../src/game/signals.ts';
@@ -32,7 +33,7 @@ export const loot = loadLoot(config.CacheFolder, data);
 export function character(name: string, account = 1) {
   return createCharacter(creation(name), data, account, 0, 0, config.DefaultMapId)!;
 }
-export async function world(t: TestContext, db = ':memory:', now = Date.now, random = Math.random) {
+export async function world(t: TestContext, db = ':memory:', now = Date.now, random = dice(1)) {
   const store = new Store(db);
   t.after(() => store.close());
   const channel = new Channel({ ...config.Worlds[0]! }, 0, data, loot, undefined, now, random);

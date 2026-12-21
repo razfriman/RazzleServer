@@ -149,7 +149,7 @@ export function salon(p: Player, kind: Makeover, vip: boolean): Script {
         ))
       )
         return;
-      id = options[Math.floor(Math.random() * options.length)]!;
+      id = options[Math.floor(p.channel.random() * options.length)]!;
     }
     if (!p.money(-fee)) {
       yield say(`You need ${fee.toLocaleString('en-US')} mesos.`);

@@ -4,7 +4,7 @@ import test from 'node:test';
 import WebSocket from 'ws';
 import { settings } from '../src/config.ts';
 import { startBrowser } from '../src/browser/host.ts';
-import { Motion } from '../src/browser/physics.ts';
+import { Motion } from '../src/client/physics.ts';
 import { Runtime } from '../src/server/runtime.ts';
 import { connect, player } from './web.ts';
 

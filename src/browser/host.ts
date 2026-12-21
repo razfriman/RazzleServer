@@ -16,7 +16,7 @@ import { Portal } from '../server/portal.ts';
 import { Limiter, type Visitor } from '../server/visitors.ts';
 import { ProbeHub } from './probe.ts';
 import { Responder, Shelf, type Answer } from './responses.ts';
-import { TICKS } from './physics.ts';
+import { TICKS } from '../client/physics.ts';
 import { artModes, type ArtLibrary, type ArtMode } from '../server/art.ts';
 
 /** What sessions need of the host: finding and ending one another. */
@@ -311,7 +311,7 @@ class BrowserSession {
     player.join();
     this.game.snapshot();
   }
-  /** Move this player and, if it controls the field, its monsters. */
+  /** Move this player. */
   tick(frame: number, now: number) {
     if (frame % TICKS === 0) this.budget = 100;
     if (frame % (60 * TICKS) === 0) this.failures = 0;
@@ -702,12 +702,13 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
       frame++;
       moved = true;
       const now = Date.now();
+      runtime.step(now);
       each((session) => {
         if (session.until && session.until <= now) end(session);
         else session.tick(frame, now);
       });
     }
-    // Everyone moves first, then each field's frame is built once and sent.
+    // Everything moves first, then each field's frame is built once and sent.
     if (moved) {
       shown++;
       each((session) => session.snapshot(shown, due - step));

@@ -171,7 +171,7 @@ export class Guilds {
   /** The invitation waiting for this player, if it is still good. */
   invitation(p: Player) {
     const i = this.invites.get(p.c.id);
-    if (!i || i.until <= Date.now()) return;
+    if (!i || i.until <= p.channel.now()) return;
     const g = this.byId.get(i.guild);
     if (!g) return;
     return { guild: g.name, from: this.online.get(i.from)?.c.name ?? g.name };
@@ -214,14 +214,18 @@ export class Guilds {
     if (g.members.size >= g.capacity)
       return fail('Your guild is full. The master can make room for more.');
     if (this.invitation(q)) return fail(q.c.name + ' is considering another invitation.');
-    this.invites.set(q.c.id, { guild: g.id, from: p.c.id, until: Date.now() + guildRules.inviteFor });
+    this.invites.set(q.c.id, {
+      guild: g.id,
+      from: p.c.id,
+      until: p.channel.now() + guildRules.inviteFor,
+    });
     this.version++;
     return done(`Invited ${q.c.name} to ${g.name}.`);
   }
   accept(p: Player): Result {
     const i = this.invites.get(p.c.id);
     this.invites.delete(p.c.id);
-    const g = i && i.until > Date.now() ? this.byId.get(i.guild) : undefined;
+    const g = i && i.until > p.channel.now() ? this.byId.get(i.guild) : undefined;
     if (!g) return fail('That invitation has expired.');
     if (this.of(p)) return fail('You are already in a guild.');
     if (g.members.size >= g.capacity) return fail(g.name + ' is full.');
@@ -230,7 +234,7 @@ export class Guilds {
       id: p.c.id,
       name: p.c.name,
       rank: Rank.member,
-      joined: Date.now(),
+      joined: p.channel.now(),
       level: p.c.level,
       job: p.c.job,
     });

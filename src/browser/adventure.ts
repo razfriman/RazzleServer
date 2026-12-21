@@ -26,7 +26,8 @@ import { Trade } from '../game/trade.ts';
 import { canLearn } from '../game/jobs.ts';
 import { apRange, hitRoll, skillCap, rangedWeapon, requirements, weaponBase } from '../game/ability.ts';
 import { journal } from '../game/quests.ts';
-import { Motion, terrain, TICKS, walls } from './physics.ts';
+import { Motion, TICKS } from '../client/physics.ts';
+import { terrain, walls } from '../game/terrain.ts';
 import { equipped } from '../game/equipment.ts';
 import type {
   Command,
@@ -41,10 +42,9 @@ import type {
 import { hold } from '../client/predict.ts';
 import { appearance, fieldFrame, lookKey, stances, Viewer } from './frames.ts';
 import type { ClientAssets } from '../wz/assets.ts';
-import { Herd, gait } from './mobs.ts';
 import { AdminTools } from './admin.ts';
 import { attack, damageMob, shielded, touched, type Swing } from '../game/combat.ts';
-import { mobDamage, mobMind } from '../game/mobai.ts';
+import { mobDamage } from '../game/mobai.ts';
 import type { Field, Mob } from '../game/field.ts';
 import { REACH } from '../game/reactors.ts';
 import { moderate, online } from '../game/moderation.ts';
@@ -97,7 +97,6 @@ export class Adventure {
   private asked = false;
   private statsDirty = true;
   private lastHit = 0;
-  private herd!: Herd;
   /** The way the player is pressing to walk, and whether a monster's hold overrides it. */
   private wanted = 0;
   private held = false;
@@ -157,18 +156,6 @@ export class Adventure {
     const sides = walls(field.info);
     this.motion = new Motion(lines, body.position, ladders, sides);
     this.since = 0;
-    this.herd = new Herd(
-      lines,
-      sides,
-      (id) => {
-        const g = this.client?.mobGait(id);
-        return g ? gait(g.speed, g.flySpeed, g.actions) : gait();
-      },
-      (id) => {
-        for (const other of this.p.field.players.values())
-          if (other.c.id === id && other.c.hp > 0) return other.body.position;
-      },
-    );
     this.map = {
       type: 'field',
       id: c.map,
@@ -1237,16 +1224,8 @@ export class Adventure {
   private communityDirty = false;
   private reactorField?: Field;
   private reactorStamp = -1;
-  // Only the field's controller drives its monsters, so each moves once a tick.
-  private patrol() {
-    const p = this.p;
-    if (p.field.controller !== p) return;
-    const now = p.channel.now();
-    this.herd.step(p.field.mobs.values(), now, 1 / TICKS);
-    mobMind(p.field, now, (id) => this.client?.mobGait(id));
-  }
+  /** Move the player and what is theirs by one tick. The map's monsters have moved already. */
   step(now: number) {
-    this.patrol();
     this.autoLoot(now);
     if (now >= this.carnivalAt) {
       this.carnivalAt = now + 500;

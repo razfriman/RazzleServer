@@ -1,3 +1,4 @@
+import { TICKS } from '../client/physics.ts';
 import { Metrics } from './metrics.ts';
 import type { Config } from '../config.ts';
 import { loadData, type Data } from '../game/data.ts';
@@ -27,7 +28,7 @@ export class Runtime {
   /** Which connection holds each signed-in account, so an account plays once at a time. */
   private readonly owners = new Map<number, symbol>();
   readonly visitors: Visitors;
-  private timer?: NodeJS.Timeout;
+  private steps = 0;
   constructor(config: Config, data = loadData(config.CacheFolder)) {
     this.config = config;
     this.data = data;
@@ -53,6 +54,7 @@ export class Runtime {
     if (this.client)
       this.art = new ArtLibrary(this.client.archive, config.ReplacementFolder, data, this.store);
     for (const channel of this.channels) {
+      channel.look = (mob) => this.client?.mobGait(mob);
       channel.reactors = (map) => this.client?.reactors(map) ?? [];
       channel.reactorKind = (id) => this.client?.reactorKind(id);
     }
@@ -91,17 +93,23 @@ export class Runtime {
       })),
     };
   }
-  /** Start the world clock: channel events, respawns, ships and instances. */
   start() {
     this.metrics.start(this, this.config.MetricsIntervalSeconds);
-    this.timer = setInterval(() => {
-      const now = Date.now();
-      for (const channel of this.channels) channel.guard('Channel failed', () => channel.tick(now));
-    }, 1000);
     return this;
   }
+  /**
+   * One step of the world's clock, TICKS times a second. The once-a-second work
+   * is part of the same clock, with each channel taking a different step so that
+   * it doesn't all fall in one.
+   */
+  step(now: number) {
+    this.steps++;
+    this.channels.forEach((channel, i) => {
+      if ((this.steps + i * 7) % TICKS === 0) channel.guard('Channel failed', () => channel.tick(now));
+      channel.step(now);
+    });
+  }
   close() {
-    clearInterval(this.timer);
     this.metrics.stop();
     this.art?.close();
     this.store.close();

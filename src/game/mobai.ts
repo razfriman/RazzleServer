@@ -3,8 +3,8 @@
 // on sight) picks a skill when one is ready and worth using, or else an attack
 // whose range holds that player. It stands to play the action, and the blow or
 // spell lands when the client's attackAfter or effectAfter says. Run by the
-// field's controller, many times a second. Our own code, after v55's Mob.img
-// and Skill/MobSkill.img.
+// field, many times a second. Our own code, after v55's Mob.img and
+// Skill/MobSkill.img.
 import type { Field, Mob } from './field.ts';
 import type { Player } from './player.ts';
 import type { MobAttack, MobSkill } from './data.ts';
@@ -51,6 +51,16 @@ export interface MobShow {
 }
 /** A monster template's action lengths and art, from the client archive when it is there. */
 export type Look = (template: number) => { spans: Record<string, number>; art: string } | undefined;
+/** The same with how it moves. */
+export type MobLook = (template: number) =>
+  | {
+      spans: Record<string, number>;
+      art: string;
+      speed: number;
+      flySpeed: number;
+      actions: string[];
+    }
+  | undefined;
 
 type Box = {
   lt?: { X?: number; Y?: number };

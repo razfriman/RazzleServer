@@ -164,7 +164,7 @@ export class MiniGame {
       const pairs = this.count / 2;
       const deck = Array.from({ length: this.count }, (_, i) => i % pairs);
       for (let i = deck.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
+        const j = Math.floor(p.channel.random() * (i + 1));
         [deck[i], deck[j]] = [deck[j]!, deck[i]!];
       }
       this.faces = deck;
@@ -176,7 +176,7 @@ export class MiniGame {
     this.note('The game began.');
   }
   /** Place a piece, or turn a card. */
-  move(p: Player, index: number, now = Date.now()) {
+  move(p: Player, index: number, now = p.channel.now()) {
     const seat = this.seat(p);
     if (!this.playing || seat !== this.turn || !Number.isInteger(index)) return;
     this.tieOffer = undefined;
@@ -284,7 +284,7 @@ export class MiniGame {
     );
   }
   /** What one of the two players sees. */
-  view(p: Player, now = Date.now()) {
+  view(p: Player, now = p.channel.now()) {
     const seat = this.seat(p) ?? 1;
     const side = (q?: Player, ready = false) => q && { name: q.c.name, ready, ...record(q, this.kind) };
     const missed: number[] = this.missed && this.missed.until > now ? this.missed.cards : [];
@@ -333,6 +333,6 @@ export class MiniGame {
   }
   /** Whether a missed pair is still face up, so the view changes when it turns back. */
   get peeking() {
-    return !!this.missed && this.missed.until > Date.now();
+    return !!this.missed && this.missed.until > this.owner.channel.now();
   }
 }
