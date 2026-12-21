@@ -1,6 +1,9 @@
 import type { Actor, Companion, Frame, MapView, Point, ReactorView } from '../browser/messages.ts';
 import { hero, monster, treasure } from './sprites.ts';
 import * as art from './art.ts';
+import { keep, measure } from './kept.ts';
+import { Sharpness } from './sharpness.ts';
+import { Turf } from './turf.ts';
 import { music, sfx } from './sound.ts';
 import type { Minimap } from './minimap.ts';
 import { drawEmblem } from './emblem.ts';
@@ -19,25 +22,47 @@ function ailments(c: Pen, list: [number, number][], x: number, y: number, now: n
 }
 type Pen = CanvasRenderingContext2D;
 function label(c: Pen, text: string, x: number, y: number, fg = '#fff', bg = '#152538dc') {
-  c.font = '900 14px Nunito, sans-serif';
-  c.textAlign = 'center';
-  c.fillStyle = bg;
-  const width = c.measureText(text).width + 16;
-  c.beginPath();
-  c.roundRect(x - width / 2, y - 15, width, 21, 6);
-  c.fill();
-  c.fillStyle = fg;
-  c.fillText(text, x, y);
+  keep(c, 'label' + fg + bg + text, x, y, () => {
+    const font = '900 14px Nunito, sans-serif';
+    const width = Math.ceil(measure(font, text)) + 16;
+    return {
+      left: -width / 2,
+      top: -15,
+      width,
+      height: 21,
+      paint(c) {
+        c.fillStyle = bg;
+        c.beginPath();
+        c.roundRect(-width / 2, -15, width, 21, 6);
+        c.fill();
+        c.font = font;
+        c.textAlign = 'center';
+        c.fillStyle = fg;
+        c.fillText(text, 0, 0);
+      },
+    };
+  });
 }
 // The original client's small square name tag below a character.
 function tag(c: Pen, text: string, x: number, y: number, fg = '#fff') {
-  c.font = '700 12px Nunito, sans-serif';
-  c.textAlign = 'center';
-  const width = Math.ceil(c.measureText(text).width) + 8;
-  c.fillStyle = '#000000a8';
-  c.fillRect(Math.round(x - width / 2), y, width, 16);
-  c.fillStyle = fg;
-  c.fillText(text, x, y + 12);
+  keep(c, 'tag' + fg + text, x, y, () => {
+    const font = '700 12px Nunito, sans-serif';
+    const width = Math.ceil(measure(font, text)) + 8;
+    return {
+      left: -width / 2,
+      top: 0,
+      width,
+      height: 16,
+      paint(c) {
+        c.fillStyle = '#000000a8';
+        c.fillRect(-width / 2, 0, width, 16);
+        c.font = font;
+        c.textAlign = 'center';
+        c.fillStyle = fg;
+        c.fillText(text, 0, 12);
+      },
+    };
+  });
 }
 /**
  * A stall's sign above its owner: the permit's icon, the title and how many
@@ -52,15 +77,34 @@ function stallSign(
   y: number,
   game = false,
 ) {
-  c.font = '800 13px Nunito, sans-serif';
-  c.textAlign = 'left';
-  const text = Math.ceil(c.measureText(title).width);
   const icon = art.icon(permit)?.[0];
+  const text = Math.ceil(measure('800 13px Nunito, sans-serif', title));
   const iconW = Math.min(icon?.w ?? 22, 26);
   const w = text + iconW + (game && inside >= 3 ? 74 : 52),
-    h = 30,
-    left = Math.round(x - w / 2),
-    top = Math.round(y - h);
+    h = 30;
+  const key = ['sign', !!icon && !!art.image(icon.src), permit, inside, game, title].join();
+  keep(c, key, x, y, () => ({
+    left: -w / 2 - 2,
+    top: -h - 2,
+    width: w + 4,
+    height: h + 10,
+    paint: (c) => paintSign(c, title, icon, inside, game, w, h, text),
+  }));
+  return { x: x - w / 2, y: y - h, w, h };
+}
+function paintSign(
+  c: Pen,
+  title: string,
+  icon: Sprite | undefined,
+  inside: number,
+  game: boolean,
+  w: number,
+  h: number,
+  text: number,
+) {
+  const left = -w / 2,
+    top = -h,
+    iconW = Math.min(icon?.w ?? 22, 26);
   const fill = c.createLinearGradient(0, top, 0, top + h);
   fill.addColorStop(0, game ? '#f3fbff' : '#fffaf0');
   fill.addColorStop(1, game ? '#cfe9ff' : '#ffe7b3');
@@ -78,14 +122,16 @@ function stallSign(
   // The pointer from the sign down to its owner.
   c.fillStyle = game ? '#3f7fd6' : '#d98b1c';
   c.beginPath();
-  c.moveTo(x - 6, top + h);
-  c.lineTo(x + 6, top + h);
-  c.lineTo(x, top + h + 7);
+  c.moveTo(-6, top + h);
+  c.lineTo(6, top + h);
+  c.lineTo(0, top + h + 7);
   c.fill();
   // Icons carry their own origin, so place the picture's box rather than its origin.
   if (icon)
     art.draw(c, icon, left + 8 - icon.x, top + Math.round((h - Math.min(icon.h, 26)) / 2) - icon.y);
   const textX = left + 14 + iconW;
+  c.font = '800 13px Nunito, sans-serif';
+  c.textAlign = 'left';
   c.fillStyle = game ? '#123a6b' : '#4a2a0c';
   c.fillText(title, textX, top + 20);
   c.font = '800 11px Nunito, sans-serif';
@@ -97,30 +143,47 @@ function stallSign(
     textX + text + 6,
     top + 20,
   );
-  return { x: left, y: top, w, h };
 }
 /** A guild's name under a member's, with its emblem to the left as the client shows it. */
 function guildTag(c: Pen, g: NonNullable<Actor['guild']>, x: number, y: number) {
-  const [name, shape, back, mark, colour] = g;
-  c.font = '700 12px Nunito, sans-serif';
-  c.textAlign = 'center';
-  const emblem = shape !== undefined && back && mark !== undefined && colour;
-  const text = Math.ceil(c.measureText(name).width) + 8;
-  const width = text + (emblem ? 20 : 0);
-  const left = Math.round(x - width / 2);
-  c.fillStyle = '#000000a8';
-  c.fillRect(left, y, width, 16);
-  if (emblem) drawEmblem(c, { shape, back, mark, color: colour }, left + 2, y + 1, 14);
-  c.fillStyle = '#ffe9a8';
-  c.fillText(name, left + (emblem ? 20 : 0) + text / 2, y + 12);
+  keep(c, 'guild' + g.join(), x, y, () => {
+    const [name, shape, back, mark, colour] = g;
+    const font = '700 12px Nunito, sans-serif';
+    const emblem = shape !== undefined && back && mark !== undefined && colour;
+    const text = Math.ceil(measure(font, name)) + 8;
+    const width = text + (emblem ? 20 : 0);
+    const left = -width / 2;
+    return {
+      left,
+      top: 0,
+      width,
+      height: 16,
+      paint(c) {
+        c.fillStyle = '#000000a8';
+        c.fillRect(left, 0, width, 16);
+        if (emblem) drawEmblem(c, { shape, back, mark, color: colour }, left + 2, 1, 14);
+        c.font = font;
+        c.textAlign = 'center';
+        c.fillStyle = '#ffe9a8';
+        c.fillText(name, left + (emblem ? 20 : 0) + text / 2, 12);
+      },
+    };
+  });
 }
 /** A quest badge over an NPC: gold ! for a new quest, grey ? in progress, glowing gold ? to turn in. */
 function questMark(c: Pen, mark: 'new' | 'busy' | 'ready', x: number, y: number, now: number) {
-  const bob = Math.sin(now / 260) * 3,
-    r = 13;
+  const r = 13,
+    out = r * 2.2;
+  keep(c, 'quest' + mark, x, y + Math.sin(now / 260) * 3, () => ({
+    left: -out,
+    top: -out,
+    width: out * 2,
+    height: out * 2,
+    paint: (c) => paintMark(c, mark, r),
+  }));
+}
+function paintMark(c: Pen, mark: 'new' | 'busy' | 'ready', r: number) {
   const gold = mark !== 'busy';
-  c.save();
-  c.translate(x, y + bob);
   if (mark === 'ready') {
     const glow = c.createRadialGradient(0, 0, 4, 0, 0, r * 2.2);
     glow.addColorStop(0, '#ffe58a99');
@@ -145,24 +208,33 @@ function questMark(c: Pen, mark: 'new' | 'busy' | 'ready', x: number, y: number,
   c.textAlign = 'center';
   c.textBaseline = 'middle';
   c.fillText(mark === 'new' ? '!' : '?', 0, 1.5);
-  c.restore();
 }
 /** A monster's HP bar: a dark rounded frame with a fill from green to red. */
 function hpBar(c: Pen, x: number, y: number, frac: number, width = 54) {
-  const f = Math.max(0, Math.min(1, frac));
-  c.fillStyle = '#0b1424d9';
-  c.beginPath();
-  c.roundRect(x - width / 2 - 2, y - 2, width + 4, 9, 4);
-  c.fill();
-  const g = c.createLinearGradient(0, y, 0, y + 5);
-  const [top, bottom] =
-    f > 0.5 ? ['#a6f07a', '#4bb83a'] : f > 0.2 ? ['#ffd86b', '#e59b1c'] : ['#ff8c7a', '#d8352a'];
-  g.addColorStop(0, top);
-  g.addColorStop(1, bottom);
-  c.fillStyle = g;
-  c.beginPath();
-  c.roundRect(x - width / 2, y, Math.max(2, width * f), 5, 2.5);
-  c.fill();
+  // Half a unit is finer than the eye follows, and few enough lengths to keep.
+  const f = Math.max(0, Math.min(1, frac)),
+    fill = Math.max(2, Math.round(width * f * 2) / 2);
+  const tone = f > 0.5 ? 0 : f > 0.2 ? 1 : 2;
+  const box = { left: -width / 2 - 2, top: -2, width: width + 4, height: 9 };
+  const paint = (c: Pen) => {
+    c.fillStyle = '#0b1424d9';
+    c.beginPath();
+    c.roundRect(box.left, box.top, box.width, box.height, 4);
+    c.fill();
+    const g = c.createLinearGradient(0, 0, 0, 5);
+    const [top, bottom] = [
+      ['#a6f07a', '#4bb83a'],
+      ['#ffd86b', '#e59b1c'],
+      ['#ff8c7a', '#d8352a'],
+    ][tone]!;
+    g.addColorStop(0, top!);
+    g.addColorStop(1, bottom!);
+    c.fillStyle = g;
+    c.beginPath();
+    c.roundRect(-width / 2, 0, fill, 5, 2.5);
+    c.fill();
+  };
+  keep(c, ['hp', tone, fill, width].join(), x, y, () => ({ ...box, paint }));
 }
 /** Combo orbs circle the warrior: the skill's own orb art, else a golden glow. */
 function comboOrbs(c: Pen, n: number, x: number, y: number, now: number) {
@@ -188,10 +260,18 @@ function comboOrbs(c: Pen, n: number, x: number, y: number, now: number) {
   c.globalAlpha = 1;
 }
 function shadow(c: Pen, x: number, y: number) {
-  c.fillStyle = '#232b3544';
-  c.beginPath();
-  c.ellipse(x, y, 23, 5, 0, 0, 2 * Math.PI);
-  c.fill();
+  keep(c, 'shadow', x, y, () => ({
+    left: -23,
+    top: -5,
+    width: 46,
+    height: 10,
+    paint(c) {
+      c.fillStyle = '#232b3544';
+      c.beginPath();
+      c.ellipse(0, 0, 23, 5, 0, 0, 2 * Math.PI);
+      c.fill();
+    },
+  }));
 }
 // Tile the actual sloping footholds. Decoration is seeded by position so it stays still as the camera moves.
 function ledge(c: Pen, x: number, y: number, x2: number, y2: number, id: number) {
@@ -252,25 +332,69 @@ const tickMs = 1000 / 30,
 const balloonTime = 5000;
 /** A line of chat over a player's head, in the client's style: a rounded box with a tail. */
 function balloon(c: Pen, lines: string[], x: number, y: number, mine: boolean) {
-  c.font = '700 13px Nunito, sans-serif';
-  c.textAlign = 'center';
-  const width = Math.max(28, ...lines.map((l) => c.measureText(l).width)) + 18,
-    height = lines.length * 16 + 11,
-    top = y - height - 8,
-    left = Math.round(x - width / 2);
-  c.beginPath();
-  c.roundRect(left, top, width, height, 8);
-  c.moveTo(x - 6, top + height - 0.5);
-  c.lineTo(x, top + height + 7);
-  c.lineTo(x + 6, top + height - 0.5);
-  c.lineJoin = 'round';
-  c.lineWidth = 2.5;
-  c.strokeStyle = mine ? '#8a6424' : '#3b5a78';
-  c.stroke();
-  c.fillStyle = mine ? '#fffbe9' : '#fbfdff';
-  c.fill();
-  c.fillStyle = '#25313d';
-  lines.forEach((l, i) => c.fillText(l, x, top + 18 + i * 16));
+  keep(c, 'say' + mine + lines.join('\n'), x, y, () => {
+    const font = '700 13px Nunito, sans-serif';
+    const width = Math.ceil(Math.max(28, ...lines.map((l) => measure(font, l)))) + 18,
+      height = lines.length * 16 + 11,
+      top = -height - 8,
+      left = -width / 2;
+    return {
+      left: left - 2,
+      top: top - 2,
+      width: width + 4,
+      height: height + 12,
+      paint(c) {
+        c.beginPath();
+        c.roundRect(left, top, width, height, 8);
+        c.moveTo(-6, top + height - 0.5);
+        c.lineTo(0, top + height + 7);
+        c.lineTo(6, top + height - 0.5);
+        c.lineJoin = 'round';
+        c.lineWidth = 2.5;
+        c.strokeStyle = mine ? '#8a6424' : '#3b5a78';
+        c.stroke();
+        c.fillStyle = mine ? '#fffbe9' : '#fbfdff';
+        c.fill();
+        c.font = font;
+        c.textAlign = 'center';
+        c.fillStyle = '#25313d';
+        lines.forEach((l, i) => c.fillText(l, 0, top + 18 + i * 16));
+      },
+    };
+  });
+}
+/** A number or word that jumps off whoever was hit. */
+function popup(c: Pen, text: string, color: string, x: number, y: number) {
+  keep(c, 'pop' + color + text, x, y, () => {
+    const font = '1000 25px Nunito';
+    const width = Math.ceil(measure(font, text)) + 8;
+    return {
+      left: -width / 2,
+      top: -28,
+      width,
+      height: 40,
+      paint(c) {
+        c.font = font;
+        c.textAlign = 'center';
+        c.strokeStyle = '#522233';
+        c.lineWidth = 5;
+        c.lineJoin = 'round';
+        c.fillStyle = color;
+        c.strokeText(text, 0, 0);
+        c.fillText(text, 0, 0);
+      },
+    };
+  });
+}
+/** A stretch of drawn turf, as part of the ground. */
+function ground(line: MapView['lines'][number]) {
+  return {
+    left: line.x - 6,
+    top: Math.min(line.y, line.y2) - 22,
+    right: line.x2 + 12,
+    bottom: Math.max(line.y, line.y2) + 36,
+    draw: (c: Pen) => ledge(c, line.x, line.y, line.x2, line.y2, line.id),
+  };
 }
 const dropFlight = 600,
   dropArc = 60;
@@ -335,6 +459,11 @@ export class Scene {
   private balloons = new Map<number, { lines: string[]; start: number }>();
   private pops: { text: string; at: Point; start: number; color: string }[] = [];
   private camera?: Point;
+  /** The client's scenery and the scene it came from, or the turf drawn without it. */
+  private scenery: ReturnType<typeof art.scenery> = [];
+  private sceneryOf?: art.MapScene;
+  private turf?: Turf;
+  private sharpness = new Sharpness();
   private last = 0;
   private opened = 0;
   private tune?: number;
@@ -412,6 +541,9 @@ export class Scene {
   open(field: MapView) {
     this.field = field;
     this.minimap?.open(field);
+    this.sharpness.rest();
+    this.turf?.close();
+    this.turf = new Turf(field.lines.map(ground));
     this.frame = undefined;
     this.camera = undefined;
     this.positions.clear();
@@ -907,7 +1039,7 @@ export class Scene {
     if (!field || !frame) return;
     const c = this.ctx,
       canvas = this.canvas,
-      dpr = Math.min(devicePixelRatio, 2);
+      dpr = Math.min(devicePixelRatio, this.sharpness.cap);
     const cw = Math.round(innerWidth * dpr),
       ch = Math.round(innerHeight * dpr);
     if (canvas.width !== cw || canvas.height !== ch) {
@@ -917,6 +1049,7 @@ export class Scene {
     const scale = dpr * Math.max(0.66, Math.min(innerWidth / 980, innerHeight / 620, 1.75));
     const w = cw / scale,
       h = ch / scale;
+    this.sharpness.frame(now - this.last, devicePixelRatio);
     const dt = Math.min(80, now - this.last);
     this.last = now;
     const view = this.view(now);
@@ -984,17 +1117,14 @@ export class Scene {
     }
     c.translate(ox, oy);
     const t = now - this.opened;
-    const onScreen = (x: number, y: number, m = 300) =>
-      x + ox > -m && x + ox < w + m && y + oy > -m && y + oy < h + m;
     if (s) {
-      for (const layer of s.layers)
-        for (const p of layer)
-          if (onScreen(p.x, p.y, 700)) art.animate(c, p.frames, t, p.x, p.y, p.flip, 1, 0.6);
-    } else
-      for (const line of field.lines) {
-        if (line.x + ox > w || line.x2 + ox < 0 || line.y + oy > h + 140 || line.y + oy < -140) continue;
-        ledge(c, line.x, line.y, line.x2, line.y2, line.id);
+      if (this.sceneryOf !== s) {
+        this.sceneryOf = s;
+        this.scenery = art.scenery(s);
       }
+      for (const p of this.scenery)
+        if (p.left < w - ox && p.right > -ox && p.top < h - oy && p.bottom > -oy) p.draw(c, t);
+    } else this.turf!.draw(c, scale, ox, oy, cw, ch);
     if (s)
       for (const p of s.portals) {
         if (!art.animate(c, s.portal, t, p.x, p.y)) continue;
@@ -1014,8 +1144,8 @@ export class Scene {
           c.lineWidth = 2;
           c.stroke();
         }
-        label(c, '↑ ' + name, 0, -52);
         c.restore();
+        label(c, '↑ ' + name, x, y - 81);
       }
     for (const r of this.reactors.values()) {
       if (r.x + ox < -260 || r.x + ox > w + 260 || r.y + oy < -260 || r.y + oy > h + 260) continue;
@@ -1167,7 +1297,7 @@ export class Scene {
           : (p.act === 'ladder' || p.act === 'rope') && !climbing
             ? 0
             : now + p.id * 53;
-        if (art.drawLook(c, look, action, time, x, y, !p.left, !attacking)) {
+        if (art.drawLook(c, look, action, time, x, y, !p.left, !attacking, true)) {
           if (p.orbs) comboOrbs(c, p.orbs, x, y, now);
           if (p.ailments) ailments(c, p.ailments, x, y, now);
           tag(c, p.name, x, y + 4, p.id === me.id ? '#fff' : '#94f3ff');
@@ -1222,14 +1352,7 @@ export class Scene {
       const t = (now - pop.start) / 900;
       if (t < 0) continue;
       c.globalAlpha = Math.min(1, 3 * (1 - t));
-      c.font = '1000 25px Nunito';
-      c.textAlign = 'center';
-      c.strokeStyle = '#522233';
-      c.lineWidth = 5;
-      c.lineJoin = 'round';
-      c.fillStyle = pop.color;
-      c.strokeText(pop.text, pop.at.x, pop.at.y - 66 - t * 55);
-      c.fillText(pop.text, pop.at.x, pop.at.y - 66 - t * 55);
+      popup(c, pop.text, pop.color, pop.at.x, pop.at.y - 66 - t * 55);
       c.globalAlpha = 1;
     }
     // A boss's HP runs across the top of the screen, and the clock moves down below it.

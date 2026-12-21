@@ -316,7 +316,11 @@ class BrowserSession {
 
 // Answer /wz/ requests from the client archive. Paths are validated and only
 // canvases, sounds and derived JSON are served, never raw archive bytes.
-function clientAsset(client: ClientAssets | undefined, url: string, art?: ArtLibrary) {
+async function clientAsset(
+  client: ClientAssets | undefined,
+  url: string,
+  art?: ArtLibrary,
+): Promise<(Answer & { ours?: true }) | undefined> {
   const json = (value: unknown) =>
     value === undefined
       ? undefined
@@ -363,7 +367,7 @@ function clientAsset(client: ClientAssets | undefined, url: string, art?: ArtLib
     const wz = `Sound/${file}.img/${rest.join('/')}`;
     art?.seen(wz);
     const ours = art?.sound(wz, mode);
-    if (ours) return ours;
+    if (ours) return { ...ours, ours: true };
     const body = client.sound(m[1]!);
     return body && { type: body.toString('latin1', 0, 4) === 'RIFF' ? 'audio/wav' : 'audio/mpeg', body };
   }
@@ -374,8 +378,8 @@ function clientAsset(client: ClientAssets | undefined, url: string, art?: ArtLib
   if ((m = path.match(/^png\/(.+\.img\/.+)$/))) {
     art?.seen(m[1]!);
     const ours = art?.image(m[1]!, mode);
-    if (ours) return ours;
-    const body = client.png(m[1]!);
+    if (ours) return { ...ours, ours: true };
+    const body = await client.png(m[1]!);
     return body && { type: 'image/png', body };
   }
 }
@@ -467,26 +471,28 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
       if (portal.handle(req, res, new URL(url, 'http://portal'))) return;
     }
     if (req.method === 'GET' && url.startsWith('/wz/')) {
-      let found = documents.get(url);
-      try {
-        found ??= clientAsset(runtime.client, url, runtime.art);
-      } catch (e) {
+      const serve = async () => {
+        const found = documents.get(url) ?? (await clientAsset(runtime.client, url, runtime.art));
+        if (!found) return void res.writeHead(404).end();
+        const json = found.type === 'application/json';
+        if (json && !url.includes('?')) documents.set(url, found);
+        await send(
+          found,
+          // Derived JSON follows server changes. Replacements can be redrawn, so
+          // those are checked again often. The client's own art never changes,
+          // but may be replaced: it shows at once while the browser checks.
+          json
+            ? 'no-cache'
+            : 'ours' in found
+              ? 'private, max-age=60'
+              : `private, max-age=${url.includes('?art=') ? 60 : 86400}, stale-while-revalidate=604800`,
+        );
+      };
+      return void serve().catch((e) => {
         console.error('Client asset failed', url, e);
-        return res.writeHead(500).end();
-      }
-      if (!found) return res.writeHead(404).end();
-      const json = found.type === 'application/json';
-      if (json && !url.includes('?')) documents.set(url, found);
-      // Derived JSON follows server changes. Canvas and sound bytes are stable;
-      // replacements can be redrawn, so those are checked again often.
-      return void send(
-        found,
-        json
-          ? 'no-cache'
-          : url.includes('?art=')
-            ? 'private, max-age=60'
-            : 'private, max-age=86400, stale-while-revalidate=604800',
-      );
+        if (!res.headersSent) res.writeHead(500);
+        res.end();
+      });
     }
     const json = (value: unknown) => ({
       type: 'application/json',
