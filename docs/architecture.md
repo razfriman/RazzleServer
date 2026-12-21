@@ -4,7 +4,15 @@
 
 [The web server](../src/browser/host.ts) serves the browser client from `web/` and `dist/client/`, the original client's art and sound under `/wz/`, and one WebSocket route, `/play`. Only a page from the game's own origin may open `/play`. On a loopback address the `Host` header must also name this machine or one of `PublicHosts`, which stops other websites reaching the game through DNS rebinding.
 
-Each connection is a browser session. It validates every incoming [command](../src/browser/messages.ts) against a schema, allows about 100 commands a second, and closes the connection on malformed input. Sign-in checks the password, then claims the account in the [runtime](../src/server/runtime.ts) so it can play from one connection at a time; the claim is released when the connection closes. The session then lists characters, creates them, and enters one into a channel of the first world. A connection that stops reading is dropped once 1 MiB of messages is waiting for it.
+Each connection is a browser session. It validates every incoming [command](../src/browser/messages.ts) against a schema, allows about 100 commands a second, and closes the connection on malformed input. Sign-in checks the password, then claims the account in the [runtime](../src/server/runtime.ts) so it can play from one connection at a time; the claim is released when the connection closes. Signing in again with the right password takes the account over: the older page saves, ends and says why. The session then lists characters, creates them, and enters one into a channel of the first world. A connection that stops reading is dropped once 1 MiB of messages is waiting for it.
+
+Limits belong to the visitor, not the socket. A [visitor](../src/server/visitors.ts) is the address a request came from, or the one a proxy listed in `TrustedProxies` passes on; a whole IPv6 /64 counts as one. Each may hold `MaxConnectionsPerVisitor` connections, and has an allowance of failed sign-ins, new accounts and art requests that refills steadily. Playing on the server's own machine has no such limits.
+
+## When something fails
+
+A command is carried out whole or not at all: the character and vault are copied first and put back if a handler throws, and the player is told that nothing changed. One failure doesn't end the game; five in a minute close the connection. On the world clock, each map, player, party quest and event runs on its own, so a fault in one is logged, counted in `failures` and skipped while the rest carry on.
+
+Every stack of items has a `uid` that it keeps wherever it goes. Commands name items by it, so a click on a bag that has changed since can never act on a different item.
 
 ## From commands to game logic
 

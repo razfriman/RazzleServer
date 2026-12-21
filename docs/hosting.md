@@ -82,6 +82,8 @@ After that, the [admin portal](../README.md#admin-portal) at `https://play.examp
 
 If cloudflared or another reverse proxy runs on a different machine, set `RAZZLE_LISTEN` in `.env` to this machine's LAN address (and `RAZZLE_PORT` to change the port) so the proxy can reach port 3000, then point the proxy at `http://<that address>:3000`. Leave `COMPOSE_PROFILES` out.
 
+Sign-in and connection limits count each visitor by the address the proxy passes on in `X-Forwarded-For`, or `CF-Connecting-IP` when that is missing. That is believed only from the addresses in `TrustedProxies`, which are this machine and Docker's networks unless you change them. Add the proxy's address there, or everyone behind it shares one visitor's limits. `MaxConnectionsPerVisitor` (12) sets how many pages one address may have open.
+
 ## Bandwidth
 
 A player hunting on a busy map receives about 15 to 20 KB a second, so 20 players need about 3 Mbit/s of upload, plus the art each player downloads on their first visit. The page itself is about 750 KB the first time and a few KB after that.
