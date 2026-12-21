@@ -51,6 +51,14 @@ export interface Piece {
   x: number;
   y: number;
   flip: boolean;
+  /** A Coconut Harvest coconut: its object name, and which of the scene's coconut looks it uses. */
+  nut?: { name: string; look: string };
+}
+/** A coconut's animations: shaken by a hit, bursting, and falling. */
+export interface NutLook {
+  hit: Sprite[];
+  burst: Sprite[];
+  fall: Sprite[];
 }
 export interface Ladder {
   id: number;
@@ -69,6 +77,10 @@ export interface MapScene {
   portals: { x: number; y: number; name: string }[];
   portal: Sprite[];
   ladders: Ladder[];
+  /** Coconut Harvest's coconut animations, by look. */
+  nuts?: Record<string, NutLook>;
+  /** Snowball's giant snowball and its snowman, standing and fallen, from the map's snowBall node. */
+  snow?: { ball: Sprite[]; man: Sprite[]; fallen: Sprite[] };
 }
 export interface LookFrame {
   delay: number;
@@ -295,6 +307,21 @@ export class ClientAssets {
       .filter((s): s is Sprite => !!s);
   }
 
+  /** Snowball's art: the ball and the snowman's two looks, at the paths its map names. */
+  private snowArt(node: Props | undefined): { snow?: MapScene['snow'] } {
+    const lane = props(node?.get('0'));
+    const ball = str(lane, 'snowBall'),
+      man = str(lane, 'snowMan');
+    if (!ball || !man) return {};
+    return {
+      snow: {
+        ball: this.frames(ball + '/0').length ? this.frames(ball + '/0') : this.frames(ball),
+        man: this.frames(man + '/0'),
+        fallen: this.frames(man + '/1'),
+      },
+    };
+  }
+
   /** PNG bytes for a canvas path. Only canvases are served. */
   png(path: string): Buffer | undefined {
     const hit = this.pngs.get(path);
@@ -397,6 +424,7 @@ export class ClientAssets {
         });
       }
       const layers: Piece[][] = [];
+      const nuts: Record<string, NutLook> = {};
       for (let layer = 0; layer < 8; layer++) {
         const node = props(img.get(String(layer)));
         const pieces: { z: number; order: number; piece: Piece }[] = [];
@@ -405,15 +433,23 @@ export class ClientAssets {
         for (const v of props(node?.get('obj'))?.values() ?? []) {
           const o = props(v);
           if (!o) continue;
-          const frames = this.frames(
-            `Map/Obj/${str(o, 'oS')}.img/${str(o, 'l0')}/${str(o, 'l1')}/${str(o, 'l2')}`,
-          );
-          if (frames.length)
-            pieces.push({
-              z: num(o, 'z'),
-              order: order++,
-              piece: { frames, x: num(o, 'x'), y: num(o, 'y'), flip: num(o, 'f') === 1 },
-            });
+          const path = `Map/Obj/${str(o, 'oS')}.img/${str(o, 'l0')}/${str(o, 'l1')}/${str(o, 'l2')}`;
+          const frames = this.frames(path);
+          if (!frames.length) continue;
+          const piece: Piece = { frames, x: num(o, 'x'), y: num(o, 'y'), flip: num(o, 'f') === 1 };
+          // Coconut Harvest's coconuts carry their names, and their s1 (hit),
+          // s2 (burst) and s3 (fall) animations go once into the scene.
+          const name = str(o, 'name');
+          if (str(o, 'l1') === 'coconut' && name) {
+            const look = str(o, 'l2') ?? '0';
+            piece.nut = { name, look };
+            nuts[look] ??= {
+              hit: this.frames(path + '/s1'),
+              burst: this.frames(path + '/s2'),
+              fall: this.frames(path + '/s3'),
+            };
+          }
+          pieces.push({ z: num(o, 'z'), order: order++, piece });
         }
         const tiles: typeof pieces = [];
         for (const v of props(node?.get('tile'))?.values() ?? []) {
@@ -476,6 +512,8 @@ export class ClientAssets {
         portals,
         portal: this.frames('Map/MapHelper.img/portal/game/pv'),
         ladders: id ? this.ladders(id) : [],
+        ...(Object.keys(nuts).length ? { nuts } : {}),
+        ...this.snowArt(props(img.get('snowBall'))),
       };
     });
   }

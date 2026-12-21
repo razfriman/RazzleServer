@@ -80,7 +80,7 @@ export function moderate(
     }
     case 'summon': {
       if (!target || target === p) return name + ' is not online.';
-      if (target.instance || target.inTransit || !target.warp(p.c.map))
+      if (target.instance || target.inTransit || !target.warp(p.c.map, { ...p.body.position }))
         return 'Cannot bring ' + target.c.name + ' here right now.';
       target.notice('An administrator brought you here.');
       log('summon', target.c.name);

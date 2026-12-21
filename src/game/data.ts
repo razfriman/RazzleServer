@@ -58,6 +58,41 @@ export interface MapInfo {
   Zones?: Record<string, { X1: number; Y1: number; X2: number; Y2: number }>;
   /** A Monster Carnival battle field's rules. */
   Carnival?: CarnivalField;
+  /**
+   * Coconut Harvest's rules: hits to knock a coconut down, how many of the
+   * coconuts fall, burst or stay stuck, the round's seconds and its extra time
+   * on a draw, and every coconut by its object name.
+   */
+  /**
+   * The Snowball event's rules from the map's snowBall node, as the map has
+   * them: the two lanes (their y and start portal), the snowmen's x, the
+   * balls' starting x and step range, and the damage, health and section numbers.
+   */
+  Snowball?: {
+    Lanes: { Y: number; Portal: string }[];
+    X: number;
+    X0: number;
+    XMin: number;
+    XMax: number;
+    Dx: number;
+    Speed: number;
+    DamageBall: number;
+    DamageMan: number;
+    DamageManCritical: number;
+    Recovery: number;
+    ManHp: number;
+    ManWait: number;
+    Sections: number[];
+  };
+  Coconut?: {
+    Hits: number;
+    Falling: number;
+    Bombing: number;
+    Stopped: number;
+    Seconds: number;
+    Extra: number;
+    Nuts: { Name: string; X: number; Y: number }[];
+  };
 }
 export interface Offer {
   MapleId: number;

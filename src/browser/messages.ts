@@ -1,5 +1,5 @@
 import type { CarnivalView } from '../game/carnival.ts';
-import type { QuizView } from '../game/gmevents.ts';
+import type { CoconutView, QuizView, SnowballView } from '../game/gmevents.ts';
 import type { marketView } from '../game/market.ts';
 import type { MobShow } from '../game/mobai.ts';
 import type { journal } from '../game/quests.ts';
@@ -617,7 +617,7 @@ export type Event =
   /** The map's NPCs changed, as when a quest calls one up. */
   | { type: 'npcs'; npcs: (Point & { name: string; id: number; template: number; flip: boolean })[] }
   /** A party quest stage was cleared, or a wrong answer given. */
-  | { type: 'stage'; ok: boolean }
+  | { type: 'stage'; ok: boolean; text?: string }
   | { type: 'pickup'; id: number; by: number }
   | { type: 'chat'; name: string; text: string; channel?: Exclude<ChatTarget, 'all'> | 'whispered' }
   /** A page of the guild board, or one post with its replies. */
@@ -648,6 +648,10 @@ export type Event =
   | { type: 'carnival'; view?: CarnivalView }
   /** The OX Quiz's question card; none once the quiz is over. */
   | { type: 'quiz'; view?: QuizView }
+  /** Coconut Harvest's score and touched coconuts; none once the round is over. */
+  | { type: 'coconut'; view?: CoconutView }
+  /** Snowball's two lanes; none once the race is over. */
+  | { type: 'snowball'; view?: SnowballView }
   | { type: 'kicked' | 'broadcast'; text: string }
   | ({ type: 'cash' } & ReturnType<typeof cashView>)
   | ({ type: 'market' } & ReturnType<typeof marketView>)

@@ -191,7 +191,14 @@ export class Adventure {
           path = r.string(80);
         if (kind === 3 && /party\/(clear|wrong)/.test(path))
           this.send({ type: 'stage', ok: path.includes('clear') });
-        else if (kind === 4) this.send({ type: 'sound', name: path });
+        else if (kind === 3 && /coconut\/(victory|lose)/.test(path))
+          this.send({
+            type: 'stage',
+            ok: path.includes('victory'),
+            text: path.includes('victory') ? 'Victory! Your team wins.' : 'Your team lost this round.',
+          });
+        // Field sounds live in Sound/Field.img.
+        else if (kind === 4) this.send({ type: 'sound', name: 'Field/' + path });
         else if (kind === 6) this.send({ type: 'music', name: path });
         break;
       }
@@ -551,6 +558,24 @@ export class Adventure {
   private lastCarnival = '';
   private carnivalAt = 0;
   private lastQuiz = '';
+  private lastCoconut = '';
+  private lastSnowball = '';
+  /** Snowball's lanes, sent when they change. */
+  private snowball() {
+    const view = this.p.channel.events.snowballView(this.p);
+    const text = JSON.stringify({ type: 'snowball', view });
+    if (text === this.lastSnowball || (!view && !this.lastSnowball)) return;
+    this.lastSnowball = view ? text : '';
+    this.send({ type: 'snowball', view }, text);
+  }
+  /** Coconut Harvest's score bar and coconuts, sent when they change. */
+  private coconut() {
+    const view = this.p.channel.events.coconutView(this.p);
+    const text = JSON.stringify({ type: 'coconut', view });
+    if (text === this.lastCoconut || (!view && !this.lastCoconut)) return;
+    this.lastCoconut = view ? text : '';
+    this.send({ type: 'coconut', view }, text);
+  }
   /** The OX Quiz's question card, sent when it changes. */
   private quiz() {
     const view = this.p.channel.events.quizView(this.p);
@@ -1160,6 +1185,8 @@ export class Adventure {
       this.carnivalAt = now + 500;
       this.carnival();
       this.quiz();
+      this.coconut();
+      this.snowball();
     }
     const p = this.p,
       m = this.motion;
@@ -1353,6 +1380,7 @@ export class Adventure {
     if (this.p.admin && this.tools.flags.oneHit)
       for (const mob of targets) if (field.mobs.has(mob.oid)) damageMob(this.p, mob, mob.hp);
     field.reactors.strike(this.p, this.motion.left, magic || ranged ? REACH.ranged : REACH.melee);
+    this.p.channel.events.strike(this.p, this.motion.left, magic || ranged ? REACH.ranged : REACH.melee);
     this.send({
       type: 'strike',
       id: c.id,

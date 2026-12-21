@@ -112,14 +112,11 @@ test('crafters show grouped menus and make goods only from what the player bring
   assert.equal(held(p, 4003001), 0);
 });
 
-test('event hosts send players to Coconut Season and Pietra brings them back', async (t) => {
+test('Pietra sends event players back where they came from', async (t) => {
   const { add } = await world(t);
   const p = await add('Partygoer');
-  visit(p, 9000001);
   const from = p.c.map;
-  pick(p, 0);
-  yes(p);
-  assert.equal(p.c.map, Grounds.coconut);
+  p.c.flags.eventReturn = from;
   p.warp(Grounds.exit);
   visit(p, 9000010);
   yes(p);

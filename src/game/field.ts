@@ -1,5 +1,5 @@
 import type { LiveSettings } from '../server/settings.ts';
-import { FieldEvent, tickMonster } from './events.ts';
+import { tickMonster } from './events.ts';
 import { EventHost } from './gmevents.ts';
 import { Social } from './social.ts';
 import type { Instance } from './instance.ts';
@@ -191,7 +191,6 @@ export class Channel {
 // All mutations of a live field run synchronously on its owning channel.
 export class Field {
   readonly players = new Map<number, Player>();
-  readonly event = new FieldEvent(this);
   readonly doors = new Map<number, Writer>();
   /** Where each open Mystic Door stands, by its caster, and whether this is the town end. */
   readonly doorSpots = new Map<number, { x: number; y: number; town: boolean }>();
@@ -404,7 +403,6 @@ export class Field {
     );
   }
   tick(now: number) {
-    this.event.tick(now);
     this.reactors.tick(now);
     if (this.players.size)
       for (const m of this.mobs.values())

@@ -144,11 +144,6 @@ export const handlers: Record<GameOpcode, Handler> = {
   [In.AdminCommand]: admin.command,
   [In.AdminCommandMessage]: admin.broadcast,
   [In.AdminCommandLog]: admin.audit,
-  [In.AdminEventStart]: (p) => p.field.event.start(p),
-  [In.AdminEventReset]: (p) => {
-    if (p.admin) p.field.event.stop(false);
-  },
-  [In.CoconutEvent]: (p, r) => p.field.event.hit(p, r),
   [In.MobDistanceFromPlayer]: (p, r) => {
     const mob = p.field.mobs.get(r.i32());
     r.i32();

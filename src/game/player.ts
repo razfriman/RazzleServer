@@ -481,9 +481,10 @@ export class Player {
       return this.settingsCommand(cmd, text.slice(1).split(/\s+/).slice(1));
     if (this.admin && moderationCommands.includes(cmd ?? ''))
       return moderationCommand(this, cmd!, text.slice(1).split(/\s+/).slice(1));
-    if (cmd === 'coconut' && this.admin) return this.field.event.start(this);
     if (cmd === 'event' && this.admin) return this.notice(eventCommand(this.channel.events, arg));
-    if (cmd === 'reset' && this.admin) return this.field.event.stop(false);
+    if (cmd === 'coconut' && this.admin)
+      return this.notice(eventCommand(this.channel.events, 'coconut'));
+    if (cmd === 'reset' && this.admin) return this.notice(eventCommand(this.channel.events, 'stop'));
     if (cmd === 'leave' && this.instance) return this.leaveInstance();
     if (cmd === 'party' && arg === 'leave')
       return this.social.operate(this, new Reader(Buffer.from([2])));

@@ -5,6 +5,7 @@ import {
   eventCommand,
   quiz,
   ScrollOfSecrets,
+  SnowballField,
   TreasureScroll,
 } from '../src/game/gmevents.ts';
 import { held } from '../src/scripts/exchange.ts';
@@ -167,4 +168,124 @@ test('Find the Jewel: boxes hide Treasure Scrolls, and their holders win when ti
   assert.equal(a.c.map, EventGrounds.prizes);
   assert.equal(held(a, TreasureScroll), 0);
   assert.equal(b.c.map, EventGrounds.exit);
+});
+
+test('Coconut Harvest: two teams, five hits a coconut, extra time on a draw, the winners go to Pietro', async (t) => {
+  const { players, host, advance, channel } = await grounds(t, 2);
+  const [a, b] = players as [Player, Player];
+  const rules = channel.data.maps.get(109080000)!.Coconut!;
+  assert.equal(rules.Nuts.length, 501, 'every coconut in the map has a name');
+  assert.match(eventCommand(host, 'coconut'), /Opened Coconut Harvest/);
+  for (const p of players) {
+    talk(p, 9000013);
+    converse(p, /Take me to Coconut Harvest/);
+    assert.equal(p.c.map, 109080000);
+  }
+  eventCommand(host, 'start');
+  const view = host.coconutView(a)!;
+  assert.equal(view.team, 0);
+  assert.equal(host.coconutView(b)!.team, 1);
+  // Find a coconut the shuffle made a falling one, and stand under it.
+  const nuts = (
+    host as unknown as { nuts: Map<string, { name: string; x: number; y: number; fate: string }> }
+  ).nuts;
+  const all = [...nuts.values()];
+  const nut = all.find((n) => n.fate === 'fall' && all.every((m) => m === n || m.x !== n.x))!;
+  const hit = () => {
+    a.body.position = { x: nut.x, y: nut.y + 60 };
+    advance(500);
+    return host.strike(a, false, 100);
+  };
+  for (let i = 0; i < rules.Hits - 1; i++) assert(hit());
+  assert.deepEqual(host.coconutView(a)!.scores, [0, 0], 'four hits leave it up');
+  assert(hit());
+  assert.deepEqual(host.coconutView(a)!.scores, [1, 0], 'the fifth knocks it down for Maple');
+  assert.equal(host.coconutView(a)!.nuts.find(([n]) => n === nut.name)![1], 2);
+  // A fallen coconut stays down: the next blow goes to another one.
+  hit();
+  assert.equal(host.coconutView(a)!.nuts.find(([n]) => n === nut.name)![2], rules.Hits);
+  // Maple leads at the bell: Maple's player wins, Story's goes home.
+  const lead = host.coconutView(a)!.scores;
+  if (lead[0] === lead[1]) return assert.fail('expected a lead');
+  advance(rules.Seconds * 1000);
+  advance(5000);
+  assert.equal(host.phase, 'closed');
+  assert.equal(a.c.map, EventGrounds.prizes);
+  assert.equal(b.c.map, EventGrounds.exit);
+});
+
+test('Coconut Harvest: a draw at the bell adds extra time', async (t) => {
+  const { players, host, advance, channel } = await grounds(t, 2);
+  const rules = channel.data.maps.get(109080000)!.Coconut!;
+  eventCommand(host, 'coconut');
+  for (const p of players) p.warp(109080000);
+  eventCommand(host, 'start');
+  advance(rules.Seconds * 1000);
+  assert.equal(host.phase, 'running', 'a draw plays on');
+  advance(rules.Extra * 1000);
+  advance(5000);
+  assert.equal(host.phase, 'closed');
+  for (const p of players) assert.equal(p.c.map, EventGrounds.exit, 'nobody wins a draw');
+});
+
+test('Snowball: teams take their lanes, three hits roll a ball, a fallen snowman freezes the other ball', async (t) => {
+  const { players, host, advance, channel } = await grounds(t, 2);
+  const [a, b] = players as [Player, Player];
+  const rules = channel.data.maps.get(SnowballField)!.Snowball!;
+  assert.match(eventCommand(host, 'snowball'), /Opened Snowball/);
+  for (const p of players) {
+    talk(p, 9000013);
+    converse(p, /Take me to Snowball/);
+    assert.equal(p.c.map, 109060001);
+  }
+  eventCommand(host, 'start');
+  for (const p of players) assert.equal(p.c.map, SnowballField);
+  const view = () => host.snowballView(a)!;
+  assert.equal(view().team, 0);
+  assert.equal(host.snowballView(b)!.team, 1);
+  assert.equal(view().lanes[0]!.x, rules.X0);
+  // Maple hits its ball from behind: every third blow rolls it one step.
+  const hitBall = (p: Player, team: 0 | 1) => {
+    p.body.position = { x: view().lanes[team]!.x - 60, y: rules.Lanes[team]!.Y };
+    advance(600);
+    return host.strike(p, false, 100);
+  };
+  for (let i = 0; i < 3; i++) assert(hitBall(a, 0));
+  assert.equal(view().lanes[0]!.step, 1);
+  assert.equal(view().lanes[0]!.x, rules.X0 + rules.Dx);
+  // Story knocks its snowman down (random() is 0, so every blow lands hard).
+  b.body.position = { x: rules.X + 40, y: rules.Lanes[1]!.Y };
+  while (host.snowballView(b)!.lanes[1]!.man > 0) {
+    advance(600);
+    assert(host.strike(b, true, 100));
+  }
+  for (let i = 0; i < 3; i++) hitBall(a, 0);
+  assert.equal(view().lanes[0]!.step, 1, "Maple's ball is frozen");
+  advance(rules.ManWait);
+  assert.equal(view().lanes[1]!.man, 100, 'the snowman stands again');
+  for (let i = 0; i < 3; i++) hitBall(a, 0);
+  assert.equal(view().lanes[0]!.step, 2);
+  // Time decides the race: Maple is ahead.
+  advance(10 * 60000);
+  assert.equal(host.phase, 'closed');
+  assert.equal(a.c.map, EventGrounds.prizes);
+  assert.equal(b.c.map, EventGrounds.exit);
+});
+
+test('Snowball: the first ball to the end of its lane wins at once', async (t) => {
+  const { players, host, advance, channel } = await grounds(t, 2);
+  const [a, b] = players as [Player, Player];
+  const rules = channel.data.maps.get(SnowballField)!.Snowball!;
+  eventCommand(host, 'snowball');
+  for (const p of players) p.warp(109060001);
+  eventCommand(host, 'start');
+  (host as unknown as { lanes: { step: number }[] }).lanes[1]!.step = rules.XMax - 1;
+  for (let i = 0; i < 3; i++) {
+    b.body.position = { x: host.snowballView(b)!.lanes[1]!.x - 60, y: rules.Lanes[1]!.Y };
+    advance(600);
+    host.strike(b, false, 100);
+  }
+  assert.equal(host.phase, 'closed');
+  assert.equal(b.c.map, EventGrounds.prizes);
+  assert.equal(a.c.map, EventGrounds.exit);
 });

@@ -6795,7 +6795,8 @@ svg.emblem {
 }
 
 /* ---- Monster Carnival: the score bar under the clock, and its window ---- */
-#carnival-bar {
+#carnival-bar,
+#coconut-bar {
   position: absolute;
   z-index: 12;
   left: 50%;
@@ -6812,7 +6813,8 @@ svg.emblem {
   color: #fff;
   font: 800 calc(14px * var(--ui, 1)) / 1 var(--font, system-ui);
 }
-#carnival-bar .side {
+#carnival-bar .side,
+#coconut-bar .side {
   display: flex;
   align-items: baseline;
   gap: calc(6px * var(--ui, 1));
@@ -6820,25 +6822,31 @@ svg.emblem {
   border-radius: 999px;
   white-space: nowrap;
 }
-#carnival-bar .side b {
+#carnival-bar .side b,
+#coconut-bar .side b {
   font-size: 0.75em;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   opacity: 0.85;
 }
-#carnival-bar .red {
+#carnival-bar .red,
+#coconut-bar .red {
   background: linear-gradient(#e2574c, #a8261c);
 }
-#carnival-bar .blue {
+#carnival-bar .blue,
+#coconut-bar .blue {
   background: linear-gradient(#4f8be8, #2350a8);
 }
-#carnival-bar .you {
+#carnival-bar .you,
+#coconut-bar .you {
   background: linear-gradient(#ffb357, #e0730f);
 }
-#carnival-bar .mine {
+#carnival-bar .mine,
+#coconut-bar .mine {
   box-shadow: inset 0 0 0 2px #fff;
 }
-#carnival-bar button {
+#carnival-bar button,
+#coconut-bar button {
   min-height: 0;
   padding: calc(5px * var(--ui, 1)) calc(12px * var(--ui, 1));
   font-size: 0.8em;
@@ -6927,7 +6935,8 @@ svg.emblem {
 body.boss-bar #clock {
   top: 62px;
 }
-body.boss-bar #carnival-bar {
+body.boss-bar #carnival-bar,
+body.boss-bar #coconut-bar {
   top: calc(62px + 44px * var(--ui, 1));
 }
 
@@ -6996,4 +7005,10 @@ body.boss-bar #carnival-bar {
 }
 body.boss-bar #quiz-card {
   top: calc(62px + 44px * var(--ui, 1));
+}
+
+/* Snowball: each side's snowman, under its progress. */
+#coconut-bar .side small {
+  font-size: 0.7em;
+  opacity: 0.85;
 }

@@ -10,7 +10,7 @@ import type {
   MapView,
 } from '../browser/messages.ts';
 import type { CarnivalView } from '../game/carnival.ts';
-import type { QuizView } from '../game/gmevents.ts';
+import type { CoconutView, QuizView, SnowballView } from '../game/gmevents.ts';
 import { hero } from './sprites.ts';
 import { Scene } from './scene.ts';
 import { music, setVolume, sfx, soundOn, tone, toggle, volume } from './sound.ts';
@@ -1584,6 +1584,49 @@ function quizCard(view: QuizView | undefined) {
     sides,
   );
 }
+/** Snowball's race: how far each team's ball has rolled, and its snowman's health. */
+function snowballBar(view: SnowballView | undefined) {
+  let bar = document.getElementById('coconut-bar');
+  if (!view) return bar?.remove();
+  if (!bar) {
+    bar = node('div');
+    bar.id = 'coconut-bar';
+    bar.setAttribute('role', 'status');
+    document.getElementById('clock')!.after(bar);
+  }
+  bar.replaceChildren(
+    // The upper lane's team first, as the lanes stand on screen.
+    ...[1, 0].map((i) => {
+      const lane = view.lanes[i]!,
+        team = view.names[i]!;
+      const side = node('span', '', 'side ' + (i ? 'blue' : 'red') + (i === view.team ? ' mine' : ''));
+      side.append(
+        node('b', team),
+        node('output', Math.floor((lane.step / view.max) * 100) + '%'),
+        node('small', lane.man > 0 ? `snowman ${lane.man}%` : 'snowman down'),
+      );
+      return side;
+    }),
+  );
+}
+/** Coconut Harvest's score: the Maple team against the Story team, under the clock. */
+function coconutBar(view: CoconutView | undefined) {
+  let bar = document.getElementById('coconut-bar');
+  if (!view) return bar?.remove();
+  if (!bar) {
+    bar = node('div');
+    bar.id = 'coconut-bar';
+    bar.setAttribute('role', 'status');
+    document.getElementById('clock')!.after(bar);
+  }
+  bar.replaceChildren(
+    ...(['Maple', 'Story'] as const).map((team, i) => {
+      const side = node('span', '', 'side ' + (i ? 'blue' : 'red') + (i === view.team ? ' mine' : ''));
+      side.append(node('b', team), node('output', String(view.scores[i])));
+      return side;
+    }),
+  );
+}
 function carnivalBar(view: CarnivalView | undefined) {
   let bar = document.getElementById('carnival-bar');
   if (!view) return bar?.remove();
@@ -1963,7 +2006,7 @@ function receive(msg: Message) {
       if (field) field.npcs = msg.npcs;
       break;
     case 'stage':
-      announce(msg.ok ? 'Stage clear!' : 'Not quite. Try again!');
+      announce(msg.text ?? (msg.ok ? 'Stage clear!' : 'Not quite. Try again!'));
       break;
     case 'reactors':
       scene.setReactors(msg.list);
@@ -2060,6 +2103,14 @@ function receive(msg: Message) {
       break;
     case 'carnival':
       carnival(msg.view);
+      break;
+    case 'snowball':
+      snowballBar(msg.view);
+      scene.snowball(msg.view);
+      break;
+    case 'coconut':
+      coconutBar(msg.view);
+      scene.coconuts(msg.view?.nuts);
       break;
     case 'quiz':
       quizCard(msg.view);
@@ -5469,6 +5520,8 @@ function serverTab(): HTMLElement[] {
     ['fitness', 'Fitness Test'],
     ['ox', 'OX Quiz'],
     ['jewel', 'Find the Jewel'],
+    ['coconut', 'Coconut Harvest'],
+    ['snowball', 'Snowball'],
   ] as const)
     open.append(clientButton(name, () => command('event ' + kind), 'blue'));
   const run = node('div', '', 'line');

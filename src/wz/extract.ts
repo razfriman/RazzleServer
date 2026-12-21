@@ -230,7 +230,57 @@ function map(id: number, img: Props): Json {
     Areas: areas.length ? areas : undefined,
     Zones: Object.keys(zones).length ? zones : undefined,
     Carnival: carnival(props(img.get('monsterCarnival'))),
+    Coconut: coconut(img),
+    Snowball: snowball(props(img.get('snowBall'))),
   });
+}
+
+/** The Snowball event's rules: its two lanes, the snowballs' and snowmen's numbers, and the warning sections. */
+function snowball(s: Props): Json | undefined {
+  if (!s.size) return undefined;
+  const lanes = ['0', '1'].map((k) => {
+    const lane = props(s.get(k));
+    return { Y: num(lane, 'y') ?? 0, Portal: text(lane, 'portal') ?? '' };
+  });
+  return {
+    Lanes: lanes,
+    X: num(s, 'x') ?? 0,
+    X0: num(s, 'x0') ?? 0,
+    XMin: num(s, 'xMin') ?? 0,
+    XMax: num(s, 'xMax') ?? 0,
+    Dx: num(s, 'dx') ?? 1,
+    Speed: num(s, 'speed') ?? 0,
+    DamageBall: num(s, 'damageSnowBall') ?? 0,
+    DamageMan: num(s, 'damageSnowMan0') ?? 0,
+    DamageManCritical: num(s, 'damageSnowMan1') ?? 0,
+    Recovery: num(s, 'recoveryAmount') ?? 0,
+    ManHp: num(s, 'snowManHP') ?? 0,
+    ManWait: num(s, 'snowManWait') ?? 0,
+    Sections: [num(s, 'section1') ?? 0, num(s, 'section2') ?? 0, num(s, 'section3') ?? 0],
+  };
+}
+
+/** Coconut Harvest's rules, and every coconut the map's objects name, from its coconut node. */
+function coconut(img: Props): Json | undefined {
+  const rules = props(img.get('coconut'));
+  if (!rules.size) return undefined;
+  const nuts: Json[] = [];
+  for (let layer = 0; layer < 8; layer++)
+    for (const v of props(props(img.get(String(layer))).get('obj')).values()) {
+      const o = props(v);
+      const name = String(o.get('name') ?? '');
+      if (text(o, 'l1') === 'coconut' && name)
+        nuts.push({ Name: name, X: num(o, 'x') ?? 0, Y: num(o, 'y') ?? 0 });
+    }
+  return {
+    Hits: num(rules, 'countHit') ?? 5,
+    Falling: num(rules, 'countFalling') ?? 0,
+    Bombing: num(rules, 'countBombing') ?? 0,
+    Stopped: num(rules, 'countStopped') ?? 0,
+    Seconds: num(rules, 'timeDefault') ?? 300,
+    Extra: num(rules, 'timeExpand') ?? 120,
+    Nuts: nuts,
+  };
 }
 
 /** A Monster Carnival battle field's rules, from its map's monsterCarnival node. */

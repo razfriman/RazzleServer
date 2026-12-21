@@ -1,4 +1,5 @@
 import type { Actor, Companion, Frame, MapView, Point, ReactorView } from '../browser/messages.ts';
+import type { SnowballView } from '../game/gmevents.ts';
 import { hero, monster, treasure } from './sprites.ts';
 import * as art from './art.ts';
 import { music, sfx } from './sound.ts';
@@ -298,6 +299,34 @@ export class Scene {
   /** When each pet's or summon's current action began, to start its animation. */
   private acts = new Map<number, { act: string; since: number }>();
   private drops = new Map<number, { start: number; from?: Point }>();
+  /** Coconut Harvest: each touched coconut's look (1 shaken, 2 fallen, 3 burst), hits, and when it last changed. */
+  private nuts = new Map<string, { state: number; hits: number; since: number }>();
+  /** Snowball's lanes, from the server, and where each ball was drawn last, to roll it smoothly. */
+  private snow?: SnowballView;
+  private rolled = [0, 0];
+  snowball(view: SnowballView | undefined) {
+    if (!view) this.rolled = [0, 0];
+    this.snow = view;
+  }
+  /** Coconut Harvest's coconuts, from the server; none ends the round. */
+  coconuts(list: readonly (readonly [string, number, number])[] | undefined) {
+    if (!list) return this.nuts.clear();
+    const now = performance.now();
+    for (const [name, state, hits] of list) {
+      const was = this.nuts.get(name);
+      if (was && was.state === state && was.hits === hits) continue;
+      this.nuts.set(name, { state, hits, since: now });
+      // Each coconut look carries the client's own sound for its hit, burst and fall.
+      if (was?.state !== state || was.hits !== hits)
+        sfx(
+          state === 2
+            ? 'Field/Coconut/Fall'
+            : state === 3
+              ? 'Field/Coconut/Broken'
+              : 'Field/Coconut/Hit',
+        );
+    }
+  }
   /** Reactors by id, with the state a hit left and when, to play its hit animation. */
   private reactors = new Map<number, ReactorView & { from: number; since: number }>();
   private taken: (Frame['drops'][number] & { by: number; start: number })[] = [];
@@ -918,13 +947,45 @@ export class Scene {
       x + ox > -m && x + ox < w + m && y + oy > -m && y + oy < h + m;
     if (s) {
       for (const layer of s.layers)
-        for (const p of layer)
-          if (onScreen(p.x, p.y, 700)) art.animate(c, p.frames, t, p.x, p.y, p.flip, 1, 0.6);
+        for (const p of layer) {
+          if (!onScreen(p.x, p.y, 700)) continue;
+          const nut = p.nut && this.nuts.get(p.nut.name);
+          const look = nut && s.nuts?.[p.nut!.look];
+          if (nut && look) {
+            // A shaken coconut plays its hit once; a fallen or burst one plays out, then is gone.
+            const anim = nut.state === 2 ? look.fall : nut.state === 3 ? look.burst : look.hit;
+            const since = now - nut.since;
+            const length = anim.reduce((n, f) => n + Math.max(30, f.delay ?? 100), 0);
+            if (since < length) {
+              const { frame } = art.frameAt(anim, since, false);
+              art.animate(c, [frame], 0, p.x, p.y, p.flip, 1, 0.6);
+              continue;
+            }
+            if (nut.state >= 2) continue;
+          }
+          art.animate(c, p.frames, t, p.x, p.y, p.flip, 1, 0.6);
+        }
     } else
       for (const line of field.lines) {
         if (line.x + ox > w || line.x2 + ox < 0 || line.y + oy > h + 140 || line.y + oy < -140) continue;
         ledge(c, line.x, line.y, line.x2, line.y2, line.id);
       }
+    // Snowball: each lane's snowman, standing or fallen, and its giant ball, rolling.
+    if (s?.snow && this.snow)
+      this.snow.lanes.forEach((lane, i) => {
+        const man = lane.man > 0 ? s.snow!.man : s.snow!.fallen;
+        art.animate(c, man, t, lane.manX, lane.y, true);
+        const was = this.rolled[i] || lane.x;
+        const x = (this.rolled[i] = was + (lane.x - was) * Math.min(1, dt / 120));
+        const ball = art.frameAt(s.snow!.ball, t).frame;
+        const cx = x + ball.x + ball.w / 2,
+          cy = lane.y + ball.y + ball.h / 2;
+        c.save();
+        c.translate(cx, cy);
+        c.rotate(x / (ball.w / 2));
+        art.draw(c, ball, -(ball.x + ball.w / 2), -(ball.y + ball.h / 2));
+        c.restore();
+      });
     if (s)
       for (const p of s.portals) {
         if (!art.animate(c, s.portal, t, p.x, p.y)) continue;
