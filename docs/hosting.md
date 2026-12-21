@@ -49,7 +49,7 @@ This installs a systemd timer that runs [deploy/update.sh](../deploy/update.sh) 
 1. Fetches `master`. If there is nothing new it stops, after starting the server if it isn't running.
 2. Asks GitHub whether the new commit's checks have passed. It waits while they run and doesn't deploy a commit whose checks failed. A commit whose checks are re-run and pass is deployed then.
 3. Fast-forwards the checkout and builds the new image while the old server keeps running.
-4. Restarts into the new image. Stopping saves every player, and the restart takes a few seconds, so players reconnect almost at once.
+4. Restarts into the new image. Stopping saves every player, and the restart takes a few seconds, so players' pages reconnect by themselves and sign back in with the same character. Pages reload if the update changed them.
 
 If a build fails, the checkout goes back to the commit that is running and that commit is not tried again; the next commit is. Follow what it does with `journalctl -u razzle-update -f`.
 
@@ -84,7 +84,7 @@ If cloudflared or another reverse proxy runs on a different machine, set `RAZZLE
 
 ## Bandwidth
 
-A player on a busy map receives about 30 KB a second, so 20 players need about 5 Mbit/s of upload, plus the art each player downloads on their first visit.
+A player hunting on a busy map receives about 15 to 20 KB a second, so 20 players need about 3 Mbit/s of upload, plus the art each player downloads on their first visit. The page itself is about 750 KB the first time and a few KB after that.
 
 ## The client files
 

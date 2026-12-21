@@ -10,7 +10,7 @@ function field(stamp: number, snailX: number, heroLook = 'a', far = false): Fiel
     stamp,
     players: [entry(1, 0, '[1,0,0,0,0]', `["Hero",0,"${heroLook}"]`)],
     mobs: [entry(9, far ? 5000 : snailX, `[9,${far ? 5000 : snailX},0,8,1,1]`, '[100100,"Snail",8,0]')],
-    drops: [entry(4, 30, '4', '[30,0,0,25]')],
+    drops: [entry(4, 30, '', '[30,0,0,25]')],
     companions: [entry(5, 20, '[5,20,0,1,1]', '[0,5000000,"Kitty"]')],
   };
 }
@@ -37,18 +37,31 @@ test('frames carry static information once and skip repeats', () => {
   );
   assert.equal(shown.drops[0]!.meso, 25);
 
-  // Movement sends only rows; the browser fills in the rest.
+  // Movement sends only the rows that moved; the browser keeps the rest.
   const moved = parse(viewer.frame(field(2, 52), at, 1033))!;
-  assert.equal(moved.pi ?? moved.mi ?? moved.di, undefined);
-  assert.equal(wire.expand(moved).mobs[0]!.x, 52);
+  assert.deepEqual(moved, { type: 'frame', t: 1033, m: [[9, 52, 0, 8, 1, 1]] });
+  const after = wire.expand(moved);
+  assert.equal(after.mobs[0]!.x, 52);
+  assert.equal(after.players[0], shown.players[0]);
+  assert.equal(after.drops.length + after.companions.length, 2);
 
-  // A frame that repeats the last goes out once more, then not at all.
-  assert(viewer.frame(field(3, 52), at, 1066));
+  // Once nothing changes, one empty frame says so, then nothing goes out at all.
+  const settled = parse(viewer.frame(field(3, 52), at, 1066))!;
+  assert.deepEqual(settled, { type: 'frame', t: 1066 });
+  assert.equal(wire.expand(settled).mobs[0], after.mobs[0]);
   assert.equal(viewer.frame(field(4, 52), at, 1100), undefined);
+  // The viewer's own movement still goes out by itself.
+  assert.deepEqual(parse(viewer.frame(field(4, 52), at, 1100, '[7]'))!.y, [7]);
 
   // A new look is resent; a monster that leaves view and returns is introduced again.
-  assert.deepEqual(parse(viewer.frame(field(5, 52, 'b'), at, 1133))!.pi, { 1: ['Hero', 0, 'b'] });
-  assert.deepEqual(parse(viewer.frame(field(6, 52, 'b', true), at, 1166))!.m, []);
+  const dressed = parse(viewer.frame(field(5, 52, 'b'), at, 1133))!;
+  assert.deepEqual(dressed.pi, { 1: ['Hero', 0, 'b'] });
+  assert.equal(dressed.p, undefined);
+  assert.equal(wire.expand(dressed).players[0]!.look, 'b');
+  const left = parse(viewer.frame(field(6, 52, 'b', true), at, 1166))!;
+  assert.deepEqual(left.mx, [9]);
+  assert.deepEqual(wire.expand(left).mobs, []);
   const back = parse(viewer.frame(field(7, 60, 'b'), at, 1200))!;
   assert.deepEqual(back.mi, { 9: [100100, 'Snail', 8, 0] });
+  assert.equal(wire.expand(back).mobs[0]!.x, 60);
 });

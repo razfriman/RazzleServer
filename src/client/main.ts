@@ -15,6 +15,7 @@ import { hero } from './sprites.ts';
 import { Scene } from './scene.ts';
 import { music, setVolume, sfx, soundOn, tone, toggle, volume } from './sound.ts';
 import * as art from './art.ts';
+import { standIn } from './icons.ts';
 import { Lobby, type Step } from './lobby.ts';
 import { Desk, type Spec } from './desk.ts';
 import { attachSkillTip, attachTip, detail } from './tooltip.ts';
@@ -23,6 +24,8 @@ import { emblemSvg, marks, palette, shapes } from './emblem.ts';
 import { Weather } from './weather.ts';
 import { Expander } from './wire.ts';
 import { record, startProbe } from './probe.ts';
+import { Predictor, type MoveKind } from './predict.ts';
+import { Timers } from './timers.ts';
 import * as keyset from './keys.ts';
 import { isPermit, specialKind, type SpecialKind } from './cashitems.ts';
 import type { Binding, WinKey } from './keys.ts';
@@ -40,12 +43,8 @@ const lobby = new Lobby(el<HTMLCanvasElement>('lobby'), el('stage'));
 const desk = new Desk(el('desk'));
 const keymap = new keyset.Keymap();
 const macros = new keyset.Macros();
-/** Set once the client's login field has loaded; the login screens then use it. */
-let classic = false;
 let chosenChannel = false,
   selected = 0;
-const play = el<HTMLButtonElement>('play'),
-  signin = el<HTMLButtonElement>('signin');
 let hello: Extract<Message, { type: 'hello' }> | undefined;
 let roster: Extract<Message, { type: 'roster' }> | undefined;
 let field: MapView | undefined,
@@ -57,6 +56,12 @@ let modal = '',
   toastTimer = 0;
 const keys = new Set<string>();
 let dead = false;
+/** How your own character looks now, for the portraits in the windows. */
+interface Worn {
+  look: string;
+  style: number;
+}
+let looks: Worn | undefined;
 let direction = 0,
   vertical = 0;
 function node<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', cls = '') {
@@ -87,11 +92,25 @@ function log(text: string, cls = '') {
   while (box.childElementCount > 7) box.firstChild?.remove();
 }
 function send(msg: Command) {
-  if (socket.readyState !== WebSocket.OPEN) return say('Disconnected. Reload to connect.');
-  socket.send(JSON.stringify(msg));
+  if (msg.type === 'login') credentials = msg;
+  // Nothing pressed while the connection is down should happen when it is back.
+  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(msg));
+}
+/** Moves your own character at once, ahead of the server's word. */
+let predictor: Predictor | undefined;
+/** Press a movement key: here first, then on the server, which checks it. */
+function move(kind: MoveKind, dir: -1 | 0 | 1 = 0) {
+  const done = predictor?.input(kind, dir, performance.now());
+  const n = done && { n: done.n };
+  if (kind === 'walk' || kind === 'climb') send({ type: kind, dir, ...n });
+  else {
+    send({ type: 'action', key: kind, ...n });
+    if (done?.jumped) sfx('Game/Jump');
+  }
 }
 function action(key: Action) {
-  send({ type: 'action', key });
+  if (key === 'jump' || key === 'drop') move(key);
+  else send({ type: 'action', key });
   if (key === 'jump') tone(530, 0.13);
   if (key === 'attack') tone(160, 0.08);
 }
@@ -99,11 +118,11 @@ function reset() {
   keys.clear();
   if (direction) {
     direction = 0;
-    send({ type: 'walk', dir: 0 });
+    move('walk');
   }
   if (vertical) {
     vertical = 0;
-    send({ type: 'climb', dir: 0 });
+    move('climb');
   }
 }
 function close() {
@@ -122,7 +141,7 @@ function panel(title: string, kind = 'menu', canClose = true) {
   const keep =
     dialog.open && modal === kind ? focusables().indexOf(document.activeElement as HTMLElement) : -1;
   modal = kind;
-  dialog.className = classic ? 'win win-' + kind + (kind === 'dialogue' ? '' : ' plain') : '';
+  dialog.className = 'win win-' + kind + (kind === 'dialogue' ? '' : ' plain');
   el('close').hidden = !canClose;
   dialog.querySelector('h1')!.textContent = title;
   content.replaceChildren();
@@ -137,144 +156,28 @@ function panel(title: string, kind = 'menu', canClose = true) {
       content.querySelector<HTMLElement>('button:not(:disabled), input')?.focus({ preventScroll: true });
   });
 }
-// Draw the client's composed character when available, retrying while its
-// parts load. Fall back to the pixel hero otherwise.
-function drawAvatar(canvas: HTMLCanvasElement, style: number, look?: string, attempt = 0) {
-  const c = canvas.getContext('2d')!;
-  const l = look ? art.look(look) : undefined;
-  if (l) {
-    c.save();
-    c.clearRect(0, 0, canvas.width, canvas.height);
-    c.imageSmoothingEnabled = false;
-    c.translate(42, 78);
-    c.scale(1.25, 1.25);
-    const done = art.drawLook(c, l, l.stand, 0, 0, 0, true);
-    c.restore();
-    if (done) return;
-  }
-  if (look && art.available && attempt < 40) {
-    if (!attempt) drawAvatar(canvas, style);
-    setTimeout(() => canvas.isConnected && drawAvatar(canvas, style, look, attempt + 1), 100);
-    return;
-  }
-  c.clearRect(0, 0, canvas.width, canvas.height);
-  c.save();
-  c.translate(39, 75);
-  c.scale(2.6, 2.6);
-  hero(c, style, false, 0, 0);
-  c.restore();
-}
-function input(label: string, min: number, max: number) {
-  const i = node('input');
-  i.placeholder = label;
-  i.setAttribute('aria-label', label);
-  i.minLength = min;
-  i.maxLength = max;
-  i.required = true;
-  i.autocapitalize = 'none';
-  i.spellcheck = false;
-  return i;
-}
-function account(register = false) {
-  panel(register ? 'Create account' : 'Sign in', 'account');
-  const form = node('form'),
-    name = input('Account name', 3, 16),
-    pass = input('Password', 1, 64);
-  name.pattern = '[A-Za-z0-9_]{3,16}';
-  name.title = '3–16 letters, numbers or underscores';
-  name.autocomplete = 'username';
-  pass.type = 'password';
-  pass.autocomplete = register ? 'new-password' : 'current-password';
-  const submit = node('button', register ? 'Create account' : 'Sign in', 'gold');
-  form.append(name, pass, submit);
-  form.onsubmit = (e) => {
-    e.preventDefault();
-    guest = false;
-    send({ type: 'login', name: name.value, password: pass.value, register });
-  };
-  content.append(form);
-  if (hello?.register)
-    content.append(
-      button(register ? 'Use an existing account' : 'Create account', () => account(!register), 'link'),
-    );
-  name.focus();
-}
 function quickPlay() {
+  let code: string | null = null;
   try {
     const key = 'razzle.guest.v1';
-    let code = localStorage.getItem(key);
-    if (!code) {
-      if (!hello?.register) return account();
+    code = localStorage.getItem(key);
+    if (!code && hello?.register) {
       code = crypto.randomUUID().replaceAll('-', '');
       localStorage.setItem(key, code);
     }
-    guest = true;
-    send({ type: 'login', name: 'g_' + code.slice(0, 14), password: code.slice(14), register: true });
   } catch {
-    account();
+    return say('Guests need this browser to keep site data. Log in with an account instead.');
   }
+  if (!code) return say('New guests are not let in here. Log in with an account.');
+  if (!connected()) return;
+  guest = true;
+  send({ type: 'login', name: 'g_' + code.slice(0, 14), password: code.slice(14), register: true });
 }
-function choose() {
-  if (!roster || !hello) return;
-  panel('Choose a character', 'roster', false);
-  const channels = node('select');
-  channels.setAttribute('aria-label', 'Channel');
-  for (let i = 0; i < hello.channels; i++)
-    channels.add(new Option(hello.world + ' · Channel ' + (i + 1), String(i)));
-  channels.value = String(channel);
-  channels.onchange = () => {
-    channel = Number(channels.value);
-  };
-  content.append(channels);
-  for (const c of roster.characters) {
-    const b = button(
-      c.name + '  ·  Lv. ' + c.level,
-      () => send({ type: 'enter', channel, id: c.id }),
-      'gold',
-    );
-    const view = node('canvas');
-    view.width = 84;
-    view.height = 84;
-    view.style.width = '50px';
-    drawAvatar(view, c.style, c.look);
-    b.prepend(view);
-    content.append(b);
-  }
-  if (roster.create) content.append(button('New character', create));
-  content.append(button('Sign out', () => location.reload(), 'link'));
-  if (guest) content.append(node('p', 'Guest access is saved in this browser.'));
-}
-function create() {
-  panel('New character', 'create', false);
-  const form = node('form'),
-    name = input('Character name', 4, 12);
-  name.pattern = '[A-Za-z0-9]{4,12}';
-  name.autocomplete = 'off';
-  name.title = '4–12 letters or numbers';
-  const styles = node('div', '', 'choices');
-  let style = 0;
-  for (let i = 0; i < 3; i++) {
-    const canvas = node('canvas');
-    canvas.width = 84;
-    canvas.height = 84;
-    drawAvatar(canvas, i, roster?.styles[i]);
-    const pick = button('', () => {
-      style = i;
-      Array.from(styles.children).forEach((b, j) => b.setAttribute('aria-pressed', String(j === i)));
-    });
-    pick.setAttribute('aria-label', 'Look ' + (i + 1));
-    pick.setAttribute('aria-pressed', String(!i));
-    pick.append(canvas);
-    styles.append(pick);
-  }
-  form.append(styles, name, node('p', '4–12 letters or numbers'), node('button', 'Enter world', 'gold'));
-  form.onsubmit = (e) => {
-    e.preventDefault();
-    pendingCreate = true;
-    send({ type: 'create', name: name.value, style });
-  };
-  content.append(form, button('Back', choose, 'link'));
-  if (guest) content.append(node('p', 'Guest access is saved in this browser.'));
+/** Whether the server can hear a sign-in; says so if not. */
+function connected() {
+  if (socket?.readyState === WebSocket.OPEN) return true;
+  say('Still connecting. Try again in a moment.');
+  return false;
 }
 // ---- Game windows on the desk ---------------------------------------------
 function spec(kind: WinKey): Spec | undefined {
@@ -324,15 +227,13 @@ function openWindow(kind: WinKey, toggle = false) {
   signatures.set(kind, signature(kind));
   desk.show(kind, s);
 }
-const bag = () => openWindow('items');
-const attributes = () => openWindow('stats');
 // Windows rebuild only when what they show has changed, so a stream of HP
 // updates in a fight does not disturb hovering, dragging or scrolling.
 const signatures = new Map<string, string>();
 function signature(kind: string) {
   const s = stats;
   if (!s) return '';
-  const look = el('avatar').dataset.look ?? '';
+  const look = looks?.look ?? '';
   switch (kind) {
     case 'items':
       return JSON.stringify([s.items.filter((i) => i.slot > 0), s.meso, bagTab, pending]);
@@ -484,41 +385,7 @@ function help() {
 }
 function dialogue(d: Extract<Message, { type: 'dialogue' }>) {
   panel(d.name, 'dialogue');
-  if (classic) return npcWindow(d);
-  content.append(rich(d.text));
-  function reply(answer: number) {
-    modal = '';
-    close();
-    send({ type: 'reply', answer });
-  }
-  if (d.range) {
-    const n = node('input');
-    n.type = 'number';
-    n.min = String(d.range[0]);
-    n.max = String(d.range[1]);
-    n.value = n.min;
-    content.append(
-      n,
-      button('Confirm', () => {
-        if (n.value && n.reportValidity()) reply(Number(n.value));
-      }),
-    );
-  } else
-    d.options.forEach((option, i) =>
-      content.append(
-        button(
-          option,
-          () => reply(i),
-          i === d.options.length - 1 && d.options.length <= 2 ? 'gold' : '',
-        ),
-      ),
-    );
-}
-function meter(id: string, value: number, max: number) {
-  const m = el<HTMLMeterElement>(id);
-  m.max = Math.max(1, max);
-  m.value = value;
-  m.nextElementSibling!.textContent = id.toUpperCase() + '  ' + value + ' / ' + max;
+  npcWindow(d);
 }
 function update(s: Stats) {
   if (stats) {
@@ -536,15 +403,7 @@ function update(s: Stats) {
     }
   }
   stats = s;
-  if (classic) statusBar(s);
-  el('player').textContent = s.name;
-  el('level').textContent = 'Lv. ' + s.level;
-  el('cash').textContent = s.meso.toLocaleString() + ' mesos';
-  meter('hp', s.hp, s.maxHp);
-  meter('mp', s.mp, s.maxMp);
-  meter('xp', s.exp, s.next);
-  if (s.ap) el('stats').classList.add('gold');
-  else el('stats').classList.remove('gold');
+  statusBar(s);
   if (!s.hp) {
     panel('Knocked out', 'dead', false);
     content.append(button('Revive in town', () => action('revive'), 'gold'));
@@ -553,7 +412,7 @@ function update(s: Stats) {
   refreshWindows();
   refreshDock();
 }
-// ---- Login screens drawn from the client archive -------------------------
+// ---- Login screens, over the client's login field or a drawn one -------------------------
 
 const jobs: Record<number, string> = {
   0: 'Beginner',
@@ -646,6 +505,7 @@ function standees() {
   return (roster?.characters ?? []).slice(0, 3).map((c, i) => ({
     name: c.name,
     look: c.look,
+    style: c.style,
     x: slots[i]!,
     y: -1130,
     selected: i === selected,
@@ -707,7 +567,16 @@ function previewLook() {
   return [skin ?? 0, face, hair + (color ?? 0), ...ids].join('.');
 }
 function preview() {
-  return { name: el<HTMLInputElement>('char-name').value || ' ', look: previewLook(), x: 30, y: -1762 };
+  // The drawn hero wears one of three hairstyles, as the server would pick for this one.
+  const hair = option(1) ?? 0;
+  const style = [30020, 31040].includes(hair) ? 1 : [30000, 31050].includes(hair) ? 2 : 0;
+  return {
+    name: el<HTMLInputElement>('char-name').value || ' ',
+    look: previewLook(),
+    style,
+    x: 30,
+    y: -1762,
+  };
 }
 function label(i: number) {
   const id = option(i);
@@ -755,7 +624,7 @@ function roll() {
 function login(register: boolean) {
   const id = el<HTMLInputElement>('login-id'),
     pw = el<HTMLInputElement>('login-pw');
-  if (!id.reportValidity() || !pw.reportValidity()) return;
+  if (!id.reportValidity() || !pw.reportValidity() || !connected()) return;
   try {
     if (el<HTMLInputElement>('save-id-box').checked) localStorage.setItem('razzle.login.v1', id.value);
     else localStorage.removeItem('razzle.login.v1');
@@ -773,10 +642,6 @@ function lobbyRoster() {
   go('roster');
 }
 async function setupLobby() {
-  if (!(await art.probe())) return;
-  if (!(await art.ready('/wz/login.json'))) return;
-  classic = true;
-  document.body.classList.add('client');
   try {
     const saved = localStorage.getItem('razzle.login.v1');
     if (saved) {
@@ -788,9 +653,10 @@ async function setupLobby() {
   }
   if (hello) el('bt-register').hidden = !hello.register;
   setupGameUI();
+  go('title');
   lobby.start();
-  if (roster) lobbyRoster();
-  else go('title');
+  if (await art.probe()) await art.ready('/wz/login.json');
+  lobby.settled = true;
 }
 el('board').onsubmit = (e) => {
   e.preventDefault();
@@ -820,7 +686,7 @@ el('newchar').onsubmit = (e) => {
   });
 };
 document.addEventListener('keydown', (e) => {
-  if (!classic || home.hidden || (e.target as HTMLElement).closest('input')) return;
+  if (home.hidden || (e.target as HTMLElement).closest('input')) return;
   if (lobby.step === 'roster') {
     if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
       pick(selected + (e.key === 'ArrowLeft' ? -1 : 1));
@@ -842,7 +708,11 @@ let uiSize = (() => {
 function uiScale() {
   const ui = Math.max(
     0.5,
-    Math.min(innerWidth / 800, Math.max(1, Math.round((innerHeight / 600) * 2) / 2)) * uiSize,
+    // A phone held upright folds the status bar in two, so it needs less width.
+    Math.min(
+      innerWidth / (innerWidth <= 600 ? 480 : 800),
+      Math.max(1, Math.round((innerHeight / 600) * 2) / 2),
+    ) * uiSize,
   );
   document.documentElement.style.setProperty('--ui', String(ui));
 }
@@ -871,10 +741,26 @@ function picture(src: string) {
   img.src = pngPath(src);
   return img;
 }
+/** A drawn picture for what the client has none of. */
+function spare(id: number, skill = false) {
+  const img = node('img');
+  img.alt = '';
+  void standIn(id, skill).then((url) => (img.src = url));
+  return img;
+}
 function iconOf(id: number, into: HTMLElement) {
-  void art.ready<art.Sprite[]>(`/wz/icon/${id}.json`).then((f) => {
-    if (f?.[0]) into.prepend(picture(f[0].src));
-  });
+  void art
+    .ready<art.Sprite[]>(`/wz/icon/${id}.json`)
+    .then((f) => into.prepend(f?.[0] ? picture(f[0].src) : spare(id)));
+}
+function skillPicture(id: number) {
+  if (!art.available) return spare(id, true);
+  const img = picture(skillIcon(id));
+  img.onerror = () => {
+    img.onerror = null;
+    void standIn(id, true).then((url) => (img.src = url));
+  };
+  return img;
 }
 function frame(cls: string, title: string) {
   const w = node('section', '', 'w ' + cls);
@@ -1153,8 +1039,7 @@ function equipWindow(s: Stats) {
   } else if (equipTab === 'mount') {
     if (steed) drawMount(face, steed.id, s.items.find((it) => it.slot === -19)?.id);
   } else {
-    const look = el('avatar').dataset.look;
-    if (look) drawPortrait(face, look);
+    if (looks) drawPortrait(face, looks);
   }
   doll.append(face);
   const slots = equipTab === 'pet' ? petSlots : equipTab === 'mount' ? mountSlots : equipSlots;
@@ -1276,8 +1161,7 @@ function statWindow(s: Stats) {
   const face = node('canvas');
   face.width = 240;
   face.height = 240;
-  const look = el('avatar').dataset.look;
-  if (look) drawPortrait(face, look);
+  if (looks) drawPortrait(face, looks);
   const who = node('div', '', 'who');
   const level = node('span', '', 'lv');
   level.append(node('small', 'Lv.'), String(s.level));
@@ -1377,10 +1261,19 @@ function statWindow(s: Stats) {
   }
   return w;
 }
+/** The drawn hero, standing where a portrait's character would. */
+function drawHero(canvas: HTMLCanvasElement, style: number, npc = false) {
+  const c = canvas.getContext('2d')!,
+    k = canvas.width / 44;
+  c.setTransform(k, 0, 0, k, canvas.width / 2, canvas.height - 6 * k);
+  c.imageSmoothingEnabled = false;
+  hero(c, style, false, 0, 0, npc);
+}
 // Draw the player's standing look at twice the field size into a square canvas.
-function drawPortrait(canvas: HTMLCanvasElement, look: string, attempt = 0) {
-  const l = art.look(look);
+function drawPortrait(canvas: HTMLCanvasElement, me: Worn, attempt = 0) {
+  const l = art.look(me.look);
   const c = canvas.getContext('2d')!;
+  if (!art.available) return drawHero(canvas, me.style);
   if (l) {
     // 80 field units across, feet near the bottom whatever the aspect.
     const k = canvas.width / 80,
@@ -1390,7 +1283,7 @@ function drawPortrait(canvas: HTMLCanvasElement, look: string, attempt = 0) {
     c.clearRect(0, 0, 80, h);
     if (art.drawLook(c, l, l.stand, 0, 40, h - 6, true)) return;
   }
-  if (attempt < 40) setTimeout(() => canvas.isConnected && drawPortrait(canvas, look, attempt + 1), 100);
+  if (attempt < 40) setTimeout(() => canvas.isConnected && drawPortrait(canvas, me, attempt + 1), 100);
 }
 const skillIcon = (id: number) =>
   `Skill/${String(Math.floor(id / 10000)).padStart(3, '0')}.img/skill/${String(id).padStart(7, '0')}/icon`;
@@ -1461,7 +1354,7 @@ function skillWindow(s: Stats) {
     r.classList.toggle('unlearned', !k.level);
     r.classList.toggle('locked', !!k.locked);
     const icon = node('span', '', 'icon');
-    icon.append(picture(skillIcon(k.id)));
+    icon.append(skillPicture(k.id));
     if (keys.length) icon.append(node('kbd', keys[0]));
     const text = node('div', '', 'text');
     const bar = node('i', '', 'bar');
@@ -1491,7 +1384,7 @@ function skillWindow(s: Stats) {
           })),
         };
       },
-      (id, into) => into.append(picture(skillIcon(id))),
+      (id, into) => into.append(skillPicture(id)),
     );
     if (k.active && k.level) {
       carry(icon, binding);
@@ -1838,6 +1731,7 @@ function drawNpc(canvas: HTMLCanvasElement, template: number, attempt = 0) {
   const frames = art.life('npc', template);
   const f = frames?.stand?.[0] ?? (frames && Object.values(frames)[0]?.[0]);
   const c = canvas.getContext('2d')!;
+  if (!art.available) return drawHero(canvas, 3, true);
   c.imageSmoothingEnabled = false;
   if (f) {
     c.setTransform(2, 0, 0, 2, 0, 0);
@@ -1868,18 +1762,48 @@ function setupGameUI() {
 function receive(msg: Message) {
   switch (msg.type) {
     case 'hello':
+      // The server was updated while this page was open: get the page that goes with it.
+      if (hello && hello.build !== msg.build) return reload();
       hello = msg;
       el('status').classList.add('online');
       el('server').textContent = msg.world + '  ·  Online';
-      play.disabled = signin.disabled = false;
-      el('register').hidden = !msg.register;
       el('bt-register').hidden = !msg.register;
+      welcomeBack();
+      break;
+    case 'ticket':
+      ticket = msg.ticket;
+      break;
+    case 'expired':
+      ticket = '';
+      signInAgain();
       break;
     case 'error':
       pendingCreate = false;
+      if (rejoin) {
+        rejoin = undefined;
+        offline(msg.text);
+        break;
+      }
       say(msg.text);
       break;
     case 'roster':
+      signedIn = true;
+      if (rejoin) {
+        // Back after a lost game: straight in with the same character, if it is still there.
+        const { id, channel: ch } = rejoin;
+        rejoin = undefined;
+        if (msg.characters.some((c) => c.id === id)) {
+          roster = msg;
+          channel = ch;
+          send({ type: 'enter', id, channel });
+          break;
+        }
+      }
+      ticket = '';
+      playing = undefined;
+      predictor = scene.predictor = undefined;
+      timers.set([], []);
+      if (modal === 'offline') close();
       home.hidden = false;
       game.hidden = true;
       scene.stop();
@@ -1893,12 +1817,11 @@ function receive(msg: Message) {
       if (pendingCreate && msg.characters.length) {
         pendingCreate = false;
         send({ type: 'enter', id: msg.characters.at(-1)!.id, channel });
-      } else if (classic) {
+      } else {
         close();
         lobby.start();
         lobbyRoster();
-      } else if (!msg.characters.length && msg.create) create();
-      else choose();
+      }
       break;
     case 'field':
       modal = '';
@@ -1906,8 +1829,16 @@ function receive(msg: Message) {
       home.hidden = true;
       game.hidden = false;
       lobby.stop();
-      reset();
       wire.reset();
+      playing = { id: msg.self, channel: msg.channel - 1 };
+      predictor = scene.predictor = new Predictor(
+        msg.lines,
+        msg.ladders,
+        msg.walls.map(([x, y1, y2]) => ({ x, y1, y2 })),
+        predictor?.last,
+      );
+      // Everyone arrives standing; a key still held walks on.
+      direction = vertical = 0;
       el('toast').textContent = '';
       // Entering from the roster plays the client's game-in chime.
       if (!field) sfx('Game/GameIn');
@@ -1919,6 +1850,7 @@ function receive(msg: Message) {
       }
       field = msg;
       scene.open(msg);
+      movement();
       el('place').textContent = msg.name;
       el('channel').textContent = hello!.world + ' · Channel ' + msg.channel;
       const touch = matchMedia('(pointer:coarse)').matches;
@@ -1928,15 +1860,15 @@ function receive(msg: Message) {
       break;
     case 'frame': {
       const frame = wire.expand(msg);
+      if (msg.y) predictor?.correct(msg.y, performance.now());
       scene.update(frame);
       const me = frame.players.find((p) => p.id === field?.self);
       if (me && (me.act === 'dead') !== dead) {
         dead = me.act === 'dead';
         if (dead) sfx('Game/Tombstone');
       }
-      if (me && el('avatar').dataset.look !== me.look) {
-        drawAvatar(el<HTMLCanvasElement>('avatar'), me.style, me.look);
-        el('avatar').dataset.look = me.look;
+      if (me && looks?.look !== me.look) {
+        looks = { look: me.look ?? '', style: me.style };
         refreshWindows();
       }
       break;
@@ -1984,7 +1916,11 @@ function receive(msg: Message) {
       log(msg.text);
       if (dialog.open) say(msg.text);
       break;
+    case 'timers':
+      timers.set(msg.buffs, msg.cooldowns);
+      break;
     case 'chat':
+      if (msg.id !== undefined) scene.say(msg.id, msg.text);
       if (msg.channel === 'whispered') lastWhisper = msg.name;
       log(
         (msg.channel === 'whisper'
@@ -2085,44 +2021,125 @@ function receive(msg: Message) {
   }
 }
 // Use the original client's art when the server has its archive.
-void setupLobby();
 uiScale();
 addEventListener('resize', uiScale);
-const socket = new WebSocket('ws://' + location.host + '/play');
-socket.onmessage = (e) => {
-  const msg = JSON.parse(e.data) as Message;
-  record(msg);
-  receive(msg);
-};
+// ---- The connection -------------------------------------------------------------
+// A dropped connection is tried again by itself. The server keeps the player
+// in the game for a while, and the ticket it gave picks that game up where it
+// was; after that, or if the server restarted, the page signs in again and
+// enters with the same character.
+/** The last sign-in tried, kept only by this page while it is open. */
+let credentials: Extract<Command, { type: 'login' }> | undefined;
+let signedIn = false,
+  ticket = '',
+  playing: { id: number; channel: number } | undefined,
+  /** The character to go straight back in with. */
+  rejoin: { id: number; channel: number } | undefined;
+let socket: WebSocket | undefined,
+  lostAt = 0,
+  attempts = 0;
+const giveUp = 5 * 60000;
+function connect() {
+  const ws = (socket = new WebSocket(
+    (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/play',
+  ));
+  ws.onmessage = (e) => {
+    const msg = JSON.parse(e.data) as Message;
+    record(msg);
+    receive(msg);
+  };
+  ws.onclose = () => {
+    el('status').classList.remove('online');
+    if (kicked) return offline(kicked);
+    lostAt ||= Date.now();
+    if (Date.now() - lostAt > giveUp) return offline('The server cannot be reached.');
+    keys.clear();
+    direction = vertical = 0;
+    if (signedIn && modal !== 'offline') {
+      desk.closeAll();
+      panel('Connection lost', 'offline', false);
+      content.append(
+        node('p', 'Reconnecting…'),
+        button('Reload the page', () => location.reload(), 'link'),
+      );
+    } else if (!signedIn) el('server').textContent = 'Reconnecting…';
+    // Soon at first, then every five seconds, not all at the same moment after a restart.
+    const wait = Math.min(5000, 400 * 1.7 ** attempts++) * (0.8 + Math.random() * 0.4);
+    setTimeout(connect, wait);
+  };
+}
+/** The server answers again: take up what was lost. */
+function welcomeBack() {
+  lostAt = attempts = 0;
+  try {
+    // A guest whose page reloaded for an update goes back to the game too.
+    const saved = sessionStorage.getItem('razzle.rejoin');
+    sessionStorage.removeItem('razzle.rejoin');
+    if (saved && !signedIn) {
+      rejoin = JSON.parse(saved) as { id: number; channel: number };
+      return quickPlay();
+    }
+  } catch {
+    // Without storage they sign in themselves.
+  }
+  if (!signedIn) return;
+  if (ticket) send({ type: 'resume', ticket });
+  else signInAgain();
+}
+function signInAgain() {
+  if (!credentials) return offline();
+  rejoin = playing;
+  send(credentials);
+}
+function reload() {
+  try {
+    if (guest && playing) sessionStorage.setItem('razzle.rejoin', JSON.stringify(playing));
+  } catch {
+    // Without storage they sign in themselves.
+  }
+  location.reload();
+}
+/** Say the game is over for this page, and why. */
+function offline(why = 'Reconnect to return to your adventure.') {
+  reset();
+  scene.stop();
+  signedIn = false;
+  panel('Disconnected', 'offline', false);
+  content.append(
+    node('p', why),
+    button('Reconnect', () => location.reload(), 'gold'),
+  );
+}
+const timers = new Timers(
+  el('timers'),
+  el('quickslot'),
+  (id, into) => {
+    if (id < 0) return iconOf(-id, into);
+    into.append(skillPicture(id));
+  },
+  (id) => send({ type: 'unbuff', id }),
+);
+connect();
 // On a local server with the probe on, tests and tools can read and drive this page.
 void startProbe({
   scene,
   send,
-  connected: () => socket.readyState === WebSocket.OPEN,
+  connected: () => socket?.readyState === WebSocket.OPEN,
   game: () => ({ hello, roster, field, stats }),
 });
-socket.onclose = () => {
-  reset();
-  scene.stop();
-  panel('Disconnected', 'offline', false);
-  content.append(
-    node('p', kicked ?? 'Reconnect to return to your adventure.'),
-    button('Reconnect', () => location.reload(), 'gold'),
-  );
-};
 function movement() {
   const next =
     keys.has('ArrowLeft') || keys.has('KeyA') ? -1 : keys.has('ArrowRight') || keys.has('KeyD') ? 1 : 0;
   if (next !== direction) {
     direction = next;
-    send({ type: 'walk', dir: next });
+    move('walk', next);
   }
   // Up and down climb ladders and ropes from the client data.
   const climb =
     keys.has('ArrowUp') || keys.has('KeyW') ? -1 : keys.has('ArrowDown') || keys.has('KeyS') ? 1 : 0;
   if (climb !== vertical) {
     vertical = climb;
-    send({ type: 'climb', dir: climb });
+    move('climb', climb);
   }
 }
 
@@ -2261,7 +2278,7 @@ function face(b: Binding | undefined, into: HTMLElement) {
       stats?.items.filter((i) => i.id === b.id && i.slot > 0).reduce((t, i) => t + i.quantity, 0) ?? 0;
     into.append(node('span', String(n), 'qty'));
     into.classList.toggle('out', !n);
-  } else if (b.t === 'skill') into.append(picture(skillIcon(b.id)));
+  } else if (b.t === 'skill') into.append(skillPicture(b.id));
   else if (b.t === 'macro') macroFace(b.n, into);
   else
     into.append(
@@ -2277,6 +2294,7 @@ function keyCap(code: string, where: 'dock' | 'board') {
     if (now) run(now);
   });
   cap.dataset.key = code;
+  if (b?.t === 'skill') cap.dataset.skill = String(b.id);
   cap.className = 'cap' + (b ? '' : ' empty') + (code in keyset.fixed ? ' fixed' : '');
   cap.classList.toggle('picked', keyPick.code === code);
   const label = keyset.label(code);
@@ -2304,6 +2322,7 @@ function refreshDock() {
   const box = el('quickslot');
   if (!box.childElementCount) return;
   box.replaceChildren(...keyset.dock.map((code) => keyCap(code, 'dock')));
+  timers.draw();
 }
 function pickKey(code: string) {
   if (code in keyset.fixed) return say(keyset.label(code) + ' is kept for ' + keyset.fixed[code] + '.');
@@ -2386,7 +2405,7 @@ function keyWindow(s: Stats) {
       .map((k) => [
         { t: 'skill', id: k.id },
         k.name,
-        (into: HTMLElement) => into.append(picture(skillIcon(k.id))),
+        (into: HTMLElement) => into.append(skillPicture(k.id)),
       ]),
   );
   group(
@@ -3856,7 +3875,7 @@ const macroGap = 640;
 const macroName = (n: number) => macros.list[n]?.name || 'Macro ' + (n + 1);
 function macroFace(n: number, into: HTMLElement) {
   const first = macros.list[n]?.skills[0];
-  if (first) into.append(picture(skillIcon(first)));
+  if (first) into.append(skillPicture(first));
   into.append(node('span', 'M' + (n + 1), 'qty'));
 }
 function runMacro(n: number) {
@@ -3935,7 +3954,7 @@ function macroWindow(s: Stats) {
         'slot' + (id ? ' full' : ''),
       );
       const skill = id ? s.skills.find((k) => k.id === id) : undefined;
-      if (id) slot.append(picture(skillIcon(id)));
+      if (id) slot.append(skillPicture(id));
       else slot.append(node('em', String(i + 1)));
       slot.title = id ? (skill?.name ?? 'Skill') + ' · click to remove' : 'Empty · pick a skill below';
       slot.ondragover = (e) => {
@@ -3993,7 +4012,7 @@ function macroWindow(s: Stats) {
         }),
       'chip',
     );
-    chip.append(picture(skillIcon(k.id)), node('span', k.name, 'name'));
+    chip.append(skillPicture(k.id), node('span', k.name, 'name'));
     chip.title = 'Add ' + k.name;
     carry(chip, { t: 'skill', id: k.id });
     chips.append(chip);
@@ -4973,7 +4992,7 @@ function fillResults(list: HTMLElement, kind: string) {
           const f = a && (a.stand ?? a.fly ?? a.move ?? Object.values(a)[0]);
           if (f?.[0]) pic.prepend(picture(f[0].src));
         });
-      if (kind === 'skill') pic.append(picture(skillIcon(r.id)));
+      if (kind === 'skill') pic.append(skillPicture(r.id));
       b.append(pic, node('b', r.name), node('small', [r.note, '#' + r.id].filter(Boolean).join(' · ')));
       b.ondblclick = () => primary();
       return b;
@@ -5146,7 +5165,7 @@ function adminWindow(s: Stats) {
     for (const k of s.skills) {
       const r = node('div', '', 'result');
       const pic = node('span', '', 'pic');
-      pic.append(picture(skillIcon(k.id)));
+      pic.append(skillPicture(k.id));
       const lv = number(k.level, 0, k.top ?? k.max, k.name + ' level');
       lv.onchange = () => admin('skill', { id: k.id, value: Number(lv.value) || 0 });
       r.append(pic, node('b', k.name), node('small', 'max ' + (k.top ?? k.max)), lv);
@@ -5745,12 +5764,6 @@ dialog.oncancel = (e) => {
   e.preventDefault();
   if (!el('close').hidden) close();
 };
-el('bag').onclick = bag;
-el('stats').onclick = attributes;
-el('options').onclick = menu;
-play.onclick = quickPlay;
-signin.onclick = () => account();
-el('register').onclick = () => account(true);
 el('audio').setAttribute('aria-pressed', String(soundOn()));
 el('audio').onclick = () => el('audio').setAttribute('aria-pressed', String(toggle()));
 el('fullscreen').onclick = () => {
@@ -5794,14 +5807,6 @@ for (const id of ['left', 'right']) {
     movement();
   };
 }
-for (let i = 0; i < 18; i++) {
-  const leaf = node('i');
-  leaf.style.left = Math.random() * 120 + '%';
-  leaf.style.animationDuration = 8 + Math.random() * 10 + 's';
-  leaf.style.animationDelay = -Math.random() * 16 + 's';
-  el('leaves').append(leaf);
-}
-
 // ---- The countdown for timed maps and party quests ----
 let clockEnd = 0,
   clockTimer = 0;
@@ -5820,3 +5825,6 @@ function clock(seconds: number) {
   draw();
   clockTimer = window.setInterval(draw, 250);
 }
+
+// Everything the login screens and windows use is defined by now.
+void setupLobby();

@@ -103,10 +103,25 @@ export const command = z.discriminatedUnion('type', [
     stats: z.tuple([z.int(), z.int(), z.int(), z.int()]).optional(),
   }),
   z.object({ type: z.literal('enter'), id, channel: z.int().min(0).max(49) }),
-  z.object({ type: z.literal('walk'), dir: z.union([z.literal(-1), z.literal(0), z.literal(1)]) }),
-  z.object({ type: z.literal('climb'), dir: z.union([z.literal(-1), z.literal(0), z.literal(1)]) }),
+  /** Pick up a game whose connection dropped, with the ticket it was given on entering. */
+  z.object({ type: z.literal('resume'), ticket: z.string().regex(/^[\w-]{32}$/) }),
+  // Movement carries the browser's own count of its inputs, which the server
+  // reports back so the browser can check its prediction (see OwnWire).
+  z.object({
+    type: z.literal('walk'),
+    dir: z.union([z.literal(-1), z.literal(0), z.literal(1)]),
+    n: id.optional(),
+  }),
+  z.object({
+    type: z.literal('climb'),
+    dir: z.union([z.literal(-1), z.literal(0), z.literal(1)]),
+    n: id.optional(),
+  }),
+  /** Call off one of your own buffs: a skill, or an item as a negative id. */
+  z.object({ type: z.literal('unbuff'), id: z.int().min(-2147483648).max(2147483647) }),
   z.object({
     type: z.literal('action'),
+    n: id.optional(),
     key: z.enum([
       'jump',
       'drop',
@@ -380,6 +395,8 @@ export interface MapView {
   channel: number;
   lines: Line[];
   ladders: Ladder[];
+  /** Vertical footholds, which stop a walk: x, top and bottom. */
+  walls: [number, number, number][];
   npcs: (Point & { name: string; id: number; template: number; flip: boolean })[];
   /**
    * Portals Up can take. Hidden ones are a party quest's scripted portals,
@@ -428,34 +445,69 @@ export interface Companion extends Point {
   left: boolean;
 }
 /**
- * A frame as sent: positions and actions as short arrays, with names, looks,
- * monster templates and drop contents only for what this player has not seen
- * in the previous frame, or that changed. The browser expands it to a Frame.
+ * Where the server has the player's own character, exactly: the last numbered
+ * input it had taken, the ticks it has run since, then x, y, vx, vy, foothold,
+ * ladder (its place in the list from 1), the ways held (left or right, up or
+ * down), facing left, speed and jump in percent, and why keys may be ignored
+ * (see hold in client/predict.ts).
+ */
+export type OwnWire = [
+  n: number,
+  since: number,
+  x: number,
+  y: number,
+  vx: number,
+  vy: number,
+  floor: number,
+  climb: number,
+  dir: number,
+  vdir: number,
+  left: 0 | 1,
+  speed: number,
+  jump: number,
+  hold: number,
+];
+/**
+ * A frame as sent: only what changed since this player's last one. Positions
+ * and actions come as short arrays, and names, looks, monster templates and
+ * drop contents only for what is new to this player, or changed. What left
+ * view, or the field, is listed by id. The browser expands it to a Frame.
  */
 export interface FrameWire {
   type: 'frame';
   t: number;
+  /** The player's own movement, sent when the browser could not have worked it out. */
+  y?: OwnWire;
   /** Players: id, x, y, act code, facing left (1) or right (0), and any combo orbs. */
-  p: [number, number, number, number, 0 | 1, number?][];
-  /** Monsters: id, x, y, HP, act code, facing left (1) or right (0). */
-  m: [number, number, number, number, number, 0 | 1][];
-  /** Drops by id. */
-  d: number[];
-  /** Pets, summons and doors: id, x, y, act code, facing left (1) or right (0). Absent when none. */
-  c?: [number, number, number, number, 0 | 1][];
-  /** New ones: kind (0 pet, 1 summon, 2 door, 3 stall), item, skill or permit id, and a pet's name or stall's title. */
-  ci?: Record<number, [0 | 1 | 2 | 3 | 4 | 5, number, string, number?, number?]>;
-  /** New or changed players: name, style, look. */
-  /** Name, hair style, look key and, for a guild member, [guild name, emblem shape, back, mark, colour]. */
+  p?: [number, number, number, number, 0 | 1, number?][];
+  /** New or changed players: name, hair style, look key and, for a guild member, [guild name, emblem shape, back, mark, colour]. */
   pi?: Record<number, [string, number, string, (GuildTag | 0)?, [number, number][]?]>;
-  /** New monsters: template, name, max HP, boss (1) or not (0), and the blow that makes it flinch. */
+  px?: number[];
+  /** Monsters: id, x, y, HP, act code, facing left (1) or right (0). */
+  m?: [number, number, number, number, number, 0 | 1][];
   /** Template, name, max HP, 1 for a boss or 2 for one with a tagged bar, and how hard it is to push. */
   mi?: Record<number, [number, string, number, 0 | 1 | 2, number?]>;
+  mx?: number[];
   /** New drops: x, y, item, mesos (0 for an item), and the release point while it flies. */
   di?: Record<
     number,
     [number, number, number, number] | [number, number, number, number, number, number]
   >;
+  dx?: number[];
+  /** Pets, summons and doors: id, x, y, act code, facing left (1) or right (0). */
+  c?: [number, number, number, number, 0 | 1][];
+  /** New ones: kind (0 pet, 1 summon, 2 door, 3 stall), item, skill or permit id, and a pet's name or stall's title. */
+  ci?: Record<number, [0 | 1 | 2 | 3 | 4 | 5, number, string, number?, number?]>;
+  cx?: number[];
+}
+/** A buff or a cooldown running down. */
+export interface Timer {
+  /** The skill, or an item as a negative id. */
+  id: number;
+  name: string;
+  /** Milliseconds left when sent, and in all. */
+  left: number;
+  total: number;
 }
 export interface Stats {
   type: 'stats';
@@ -542,7 +594,14 @@ export type Event =
   | MapView
   | FrameWire
   | Stats
-  | { type: 'hello'; world: string; channels: number; register: boolean }
+  /** Build names the version of the page the server would serve now, so an old page can reload. */
+  | { type: 'hello'; world: string; channels: number; register: boolean; build: string }
+  /** The ticket that picks this game up again should the connection drop, and for how long. */
+  | { type: 'ticket'; ticket: string; seconds: number }
+  /** The game a resume asked for is over. */
+  | { type: 'expired' }
+  /** The player's buffs and skill cooldowns, sent when one starts or ends. */
+  | { type: 'timers'; buffs: Timer[]; cooldowns: Timer[] }
   | {
       type: 'roster';
       characters: {
@@ -619,7 +678,14 @@ export type Event =
   /** A party quest stage was cleared, or a wrong answer given. */
   | { type: 'stage'; ok: boolean }
   | { type: 'pickup'; id: number; by: number }
-  | { type: 'chat'; name: string; text: string; channel?: Exclude<ChatTarget, 'all'> | 'whispered' }
+  /** Said aloud on the map, id is the speaker, for the balloon over their head. */
+  | {
+      type: 'chat';
+      name: string;
+      text: string;
+      id?: number;
+      channel?: Exclude<ChatTarget, 'all'> | 'whispered';
+    }
   /** A page of the guild board, or one post with its replies. */
   | ({ type: 'board' } & BoardView)
   | {

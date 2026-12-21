@@ -94,87 +94,11 @@ svg {
 }
 #home,
 #game,
-#world,
-#leaves {
+#world {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-}
-#home {
-  display: grid;
-  place-items: center;
-  background:
-    linear-gradient(transparent 76%, #102f433d),
-    url('/valley.png') center/cover;
-}
-#leaves {
-  overflow: hidden;
-  pointer-events: none;
-}
-#leaves i {
-  position: absolute;
-  width: 15px;
-  height: 8px;
-  top: -20px;
-  border-radius: 85% 0 85% 0;
-  background: linear-gradient(155deg, #d4f456 50%, #82bb35 51%);
-  animation: drift linear infinite;
-}
-@keyframes drift {
-  0% {
-    transform: translate(0, 0) rotate(60deg);
-  }
-  45% {
-    transform: translate(-12vw, 48vh) rotate(370deg);
-  }
-  100% {
-    transform: translate(-18vw, 110vh) rotate(640deg);
-  }
-}
-#menu {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  position: relative;
-  gap: clamp(13px, 2.3vh, 24px);
-  margin-top: -3vh;
-}
-#logo {
-  width: min(48vw, 72vh, 700px);
-  height: auto;
-  filter: drop-shadow(0 7px 0 #59301240) drop-shadow(0 12px 15px #20364745);
-  margin-bottom: 2.5vh;
-  animation: bob 5s ease-in-out infinite;
-}
-@keyframes bob {
-  50% {
-    transform: translateY(-7px);
-  }
-}
-#play,
-#signin {
-  border-radius: 22px;
-  width: clamp(232px, 33vh, 325px);
-  height: clamp(57px, 8.2vh, 84px);
-  font-size: clamp(24px, 3.55vh, 34px);
-  letter-spacing: -0.03em;
-}
-#play svg {
-  height: 0.8em;
-  filter: drop-shadow(0 2px #ffe599);
-}
-#signin {
-  font-size: clamp(20px, 2.7vh, 26px);
-  height: clamp(48px, 6.8vh, 69px);
-  border: 3px solid #202437;
-  box-shadow:
-    inset 0 2px #9ec8de,
-    inset 0 -3px #243652,
-    0 4px #151d31;
-}
-#signin svg {
-  height: 0.87em;
 }
 .link {
   padding: 3px 10px;
@@ -191,7 +115,6 @@ svg {
 }
 nav,
 #status,
-#home > small,
 #where {
   position: absolute;
   display: flex;
@@ -204,8 +127,7 @@ nav {
 }
 nav button,
 #status,
-#where,
-#home > small {
+#where {
   background: #122840dc;
   border: 2px solid #ffffff73;
   box-shadow:
@@ -248,15 +170,6 @@ nav svg {
 .online i {
   background: #74ed80 !important;
   box-shadow: 0 0 8px #61ff9d99;
-}
-#home > small {
-  right: 24px;
-  bottom: 22px;
-  font-size: 11px;
-  letter-spacing: 0.1em;
-  border: 0;
-  border-radius: 8px;
-  padding: 6px 10px;
 }
 dialog {
   width: min(398px, 93vw);
@@ -404,95 +317,10 @@ dialog .error {
   color: #ffd275;
   font-size: 13px;
 }
-#hud {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  position: absolute;
-  bottom: 12px;
-  left: 50%;
-  transform: translateX(-50%);
-  gap: 12px;
-  background: var(--panel);
-  border: 2px solid #b1d8daaa;
-  border-radius: 20px;
-  padding: 9px 12px;
-  box-shadow: 0 3px 12px #11334266;
-}
-#portrait {
-  position: relative;
-  display: grid;
-  place-items: center;
-}
-#portrait b {
-  position: absolute;
-  bottom: 0;
-  background: #ffce5a;
-  color: #572b11;
-  padding: 0 8px;
-  border-radius: 8px;
-  font-size: 12px;
-}
-#vitals {
-  width: 208px;
-}
-#vitals > div:first-child {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 15px;
-}
-#cash {
-  font-size: 12px;
-  color: #ffcf68;
-}
-.bar {
-  position: relative;
-  height: 16px;
-  margin-top: 3px;
-}
-meter {
-  display: block;
-  appearance: none;
-  width: 100%;
-  height: 100%;
-  border: 0;
-  background: #0d1c2d;
-  border-radius: 6px;
-  overflow: hidden;
-}
-meter::-webkit-meter-bar {
-  background: #0d1c2d;
-  border: 0;
-  height: 100%;
-}
-meter::-webkit-meter-optimum-value {
-  background: var(--color);
-}
-meter::-moz-meter-bar {
-  background: var(--color);
-}
-#hp {
-  --color: #e75b57;
-}
-#mp {
-  --color: #309af3;
-}
-#xp {
-  --color: #77b944;
-}
-label {
-  position: absolute;
-  inset: 0 7px;
-  font-size: 11px;
-  text-shadow: 1px 1px 2px #000;
-}
-#shortcuts,
 #touch {
   display: flex;
   gap: 5px;
 }
-#shortcuts button,
 #touch button {
   padding: 6px;
   width: 61px;
@@ -556,59 +384,20 @@ kbd {
   display: none;
 }
 @media (pointer: coarse), (max-width: 864px) {
-  #hud {
-    width: 100%;
-    bottom: 0;
-    border-radius: 10px;
-    flex-wrap: wrap;
-    gap: 6px;
-    padding: 6px;
-  }
-  #portrait {
-    display: none;
-  }
-  #vitals {
-    width: 100%;
-    max-width: 640px;
-    display: flex;
-    gap: 6px;
-    justify-content: center;
-  }
-  #vitals > div:first-child {
-    font-size: 12px;
-    max-width: 110px;
-  }
-  #cash {
-    display: none;
-  }
-  .bar {
-    flex: 1;
-  }
-  label {
-    font-size: 10px;
-    inset: 0 3px;
-  }
-  #shortcuts {
-    width: 100%;
-    justify-content: center;
-  }
-  #shortcuts button,
   #touch button {
-    width: min(12vw, 63px);
+    width: min(10.4vw, 63px);
     height: 44px;
     font-size: 12px;
     padding: 2px;
   }
-  #shortcuts kbd {
-    display: none;
-  }
   #touch {
     display: flex;
     position: absolute;
-    bottom: 94px;
+    /* Above the status bar and the quick slots. */
+    bottom: calc(164px * var(--ui, 1));
     width: 100%;
-    padding: 0 10px;
-    gap: 7px;
+    padding: 0 8px;
+    gap: 5px;
   }
   #touch button {
     opacity: 0.9;
@@ -642,35 +431,13 @@ kbd {
     height: 36px;
     font-size: 21px;
   }
-  #logo {
-    width: min(82vw, 65vh);
-  }
   #status {
     left: 10px;
     bottom: 12px;
     font-size: 11px;
   }
-  #home > small {
-    right: 10px;
-    bottom: 14px;
-    font-size: 9px;
-  }
 }
 @media (max-height: 510px) {
-  #menu {
-    gap: 10px;
-    margin: 0;
-  }
-  #logo {
-    width: 70vh;
-    margin: 0;
-  }
-  #play,
-  #signin {
-    width: 190px;
-    height: 40px;
-    font-size: 18px;
-  }
   #where {
     font-size: 11px;
   }
@@ -682,33 +449,16 @@ kbd {
     display: none;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  #leaves {
-    display: none;
-  }
-  #logo {
-    animation: none;
-  }
-}
-
-/* Login screens. The client's field is the backdrop; every control is drawn
+/* Login screens. The client's field, or a painted one, is the backdrop; every control is drawn
    here in CSS so it stays sharp at any zoom. #stage is laid out in field units
    and moved by the lobby renderer, so the panels stay put on the scenery. */
-#lobby,
-#stage,
-#step-label,
-#corner {
-  display: none;
-}
 .client #home {
   display: block;
   overflow: clip;
   background: #10141c;
 }
-.client #menu,
-.client #leaves,
-.client #home > small,
-.client #status {
+/* The connection shows only while there is none. */
+#status.online {
   display: none;
 }
 .client #lobby {
@@ -1277,12 +1027,6 @@ kbd {
    silver bar, a white chat line, dark level and gauge panels, glossy blue
    buttons and the quick slot tray. Sizes are the client's pixels, zoomed by
    var(--ui) so everything stays sharp. */
-#statusbar {
-  display: none;
-}
-.client #hud {
-  display: none;
-}
 .client #statusbar {
   display: block;
   position: absolute;
@@ -6741,6 +6485,7 @@ svg.emblem {
 .w-skill .books button,
 .w-skill .books button:hover,
 .w-skill .books button:active {
+  text-shadow: none;
   flex: 1;
   display: grid;
   gap: 2px;
@@ -6996,4 +6741,130 @@ body.boss-bar #carnival-bar {
 }
 body.boss-bar #quiz-card {
   top: calc(62px + 44px * var(--ui, 1));
+}
+/* Buffs running on the player, with what is left of each, and skills cooling down. */
+#timers {
+  position: absolute;
+  z-index: 11;
+  right: 12px;
+  /* Under the buttons in the corner; the zoom below scales this too. */
+  top: calc(40px + 24px / var(--ui, 1));
+  display: flex;
+  flex-flow: row-reverse wrap;
+  gap: 4px;
+  max-width: 250px;
+  zoom: var(--ui, 1);
+}
+#timers button,
+#timers button:hover,
+#timers button:active {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid #0d0f13;
+  border-radius: 5px;
+  background: linear-gradient(#fdfdfd, #d9dde3);
+  box-shadow: 0 2px 6px #0006;
+  transform: none;
+}
+#timers img {
+  max-width: 30px;
+  max-height: 30px;
+  image-rendering: pixelated;
+}
+#timers em {
+  align-self: start;
+  padding-top: 4px;
+  color: #364152;
+  font:
+    900 12px/1 Nunito,
+    system-ui,
+    sans-serif;
+}
+#timers img + em {
+  display: none;
+}
+#timers i {
+  position: absolute;
+  inset: 0;
+  background: conic-gradient(#0b1020a6 calc(var(--spent, 0) * 360deg), #0000 0);
+}
+#timers b {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  padding: 0 2px;
+  border-radius: 3px;
+  background: #10141cd0;
+  color: #fff;
+  font:
+    800 10px/12px Nunito,
+    system-ui,
+    sans-serif;
+}
+#timers .ending {
+  animation: ending 1s ease-in-out infinite alternate;
+}
+@keyframes ending {
+  to {
+    opacity: 0.45;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #timers .ending {
+    animation: none;
+  }
+}
+#quickslot .cool {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 2px;
+  background: linear-gradient(to top, #0b1020c0 calc(var(--left, 0) * 100%), #0b102055 0);
+  color: #fff;
+  font:
+    900 12px/1 Nunito,
+    system-ui,
+    sans-serif;
+  text-shadow: 0 1px 2px #000;
+}
+/* A phone held upright: the status bar's buttons move to a row of their own. */
+@media (max-width: 600px) {
+  .client #statusbar {
+    height: 109px;
+  }
+  #sb-left {
+    inset: 0 0 auto;
+    height: 71px;
+  }
+  #sb-right {
+    left: 4px;
+    top: 71px;
+    width: auto;
+    height: 34px;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 4px;
+  }
+  #sb-right .big,
+  #sb-right .pill {
+    position: static;
+    width: auto;
+    height: 34px;
+  }
+  #quickslot {
+    bottom: 112px;
+  }
+  .client #talkbox {
+    bottom: calc(114px * var(--ui, 1));
+    width: 52vw;
+  }
+  #touch {
+    bottom: calc(204px * var(--ui, 1));
+  }
 }

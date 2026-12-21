@@ -1,8 +1,10 @@
-// The login screens drawn from the client's UI/MapLogin.img. Like the original,
+// The login screens, over the client's UI/MapLogin.img or, without the client's
+// files, a painted backdrop with ledges to stand on. Like the original,
 // one tall field stacks the title, world, roster and creation stages, and the
 // camera pans between them. The HTML controls in #stage share the camera, so
 // they line up with the signboards they sit on.
 import * as art from './art.ts';
+import { hero } from './sprites.ts';
 import { music } from './sound.ts';
 
 export type Step = 'title' | 'world' | 'roster' | 'create';
@@ -16,6 +18,8 @@ const backdrop = { left: -385, right: 400 };
 
 export interface Standee {
   look?: string;
+  /** Which drawn hero stands in without the client's art. */
+  style: number;
   name: string;
   x: number;
   y: number;
@@ -24,6 +28,8 @@ export interface Standee {
 
 export class Lobby {
   step: Step = 'title';
+  /** Set once it is known whether the client's login field can be had. */
+  settled = false;
   /** Characters drawn standing on the roster bridge or the creation platform. */
   standees: Standee[] = [];
   private camera = { x: 0, y: 0 };
@@ -32,6 +38,7 @@ export class Lobby {
   private readonly opened = performance.now();
   private readonly ctx: CanvasRenderingContext2D;
   private readonly logo = new Image();
+  private readonly painted = [new Image(), new Image()];
   private selectedAt = 0;
   private selectedName = '';
   private tuned = false;
@@ -44,11 +51,7 @@ export class Lobby {
     this.canvas = canvas;
     this.stage = stage;
     this.ctx = canvas.getContext('2d', { alpha: false })!;
-    this.logo.src = '/logo.png';
-  }
-  /** True once the login field has loaded from the client archive. */
-  get ready() {
-    return !!art.login();
+    this.logo.src = '/logo.webp';
   }
   start() {
     this.tuned = false;
@@ -71,8 +74,8 @@ export class Lobby {
     if (!this.active) return;
     requestAnimationFrame(this.render);
     const s = art.login();
-    if (!s) return;
-    if (!this.tuned) {
+    if (!s && !this.settled) return;
+    if (s && !this.tuned) {
       this.tuned = true;
       music(s.bgm);
     }
@@ -105,7 +108,7 @@ export class Lobby {
     this.last = now;
     // Pan like the client: ease toward the stage, quickly at first.
     const cam = this.camera;
-    const { top, bottom } = s.bounds;
+    const { top, bottom } = s?.bounds ?? { top: -3200, bottom: 1300 };
     const goal = Math.min(bottom - h / 2, Math.max(top + h / 2, stages[this.step]));
     cam.y += (goal - cam.y) * (1 - Math.exp(-dt / 160));
     if (Math.abs(goal - cam.y) < 0.5) cam.y = goal;
@@ -119,10 +122,11 @@ export class Lobby {
     c.imageSmoothingEnabled = false;
     c.fillStyle = '#10141c';
     c.fillRect(0, 0, w, h);
-    art.backs(c, s, false, t, w, h, cam.x, cam.y, ox, oy);
+    if (s) art.backs(c, s, false, t, w, h, cam.x, cam.y, ox, oy);
+    else this.paint(c, w, h);
     c.save();
     c.translate(ox, oy);
-    for (const layer of s.layers)
+    for (const layer of s?.layers ?? [])
       for (const p of layer) {
         const src = p.frames[0]?.src ?? '';
         if (src.includes('/Title/logo/')) {
@@ -133,13 +137,41 @@ export class Lobby {
         if (src.includes('/signboard/')) continue;
         art.animate(c, p.frames, t, p.x, p.y, p.flip, 1, 0.6);
       }
+    if (!s) {
+      // A tall window reaches into the neighbouring stages, so each stage's props fade with it.
+      const near = (step: Step) =>
+        (c.globalAlpha = Math.max(0, 1 - Math.abs(cam.y - stages[step]) / 260));
+      if (near('title')) this.drawLogo(c, 135, -190, t);
+      if (near('roster')) ledge(c, -215, -1130, 390);
+      if (near('create')) ledge(c, -45, -1762, 150);
+      c.globalAlpha = 1;
+    }
     for (const st of this.standees) this.drawStandee(c, st, now);
     c.restore();
-    art.backs(c, s, true, t, w, h, cam.x, cam.y, ox, oy);
+    if (s) art.backs(c, s, true, t, w, h, cam.x, cam.y, ox, oy);
     // The HTML layer follows the same camera in CSS pixels.
     const transform = `translate(${ox * zoom}px, ${oy * zoom}px) scale(${zoom})`;
     if (transform !== this.transform) this.stage.style.transform = this.transform = transform;
   };
+
+  /** The painted backdrop: it drifts down as the camera climbs, from the valley into the woods. */
+  private paint(c: CanvasRenderingContext2D, w: number, h: number) {
+    const climbed = (stages.title - this.camera.y) / (stages.title - stages.create);
+    const woods = Math.max(0, Math.min(1, climbed * 3 - 0.8));
+    c.imageSmoothingEnabled = true;
+    for (const [i, img] of this.painted.entries()) {
+      img.src ||= i ? '/woods.webp' : '/valley.webp';
+      const alpha = i ? woods : 1;
+      if (!alpha || !img.complete || !img.naturalWidth) continue;
+      const scale = Math.max(w / img.naturalWidth, (h * 1.15) / img.naturalHeight);
+      const pw = img.naturalWidth * scale,
+        ph = img.naturalHeight * scale;
+      c.globalAlpha = alpha;
+      c.drawImage(img, (w - pw) / 2, (h - ph) * (1 - Math.max(0, Math.min(1, climbed))), pw, ph);
+    }
+    c.globalAlpha = 1;
+    c.imageSmoothingEnabled = false;
+  }
 
   // The RazzleServer logo takes the place of the client's title logo, fading in as it did.
   private drawLogo(c: CanvasRenderingContext2D, x: number, y: number, t: number) {
@@ -150,7 +182,7 @@ export class Lobby {
     c.save();
     c.imageSmoothingEnabled = true;
     c.imageSmoothingQuality = 'high';
-    c.globalAlpha = Math.min(1, t / 1200);
+    c.globalAlpha *= Math.min(1, t / 1200);
     c.drawImage(img, x - width / 2, y - height / 2, width, height);
     c.restore();
   }
@@ -164,8 +196,39 @@ export class Lobby {
     if (st.selected) spotlight(c, st.x, st.y, t, now);
     const look = st.look ? art.look(st.look) : undefined;
     if (look) art.drawLook(c, look, st.selected ? look.walk : look.stand, now, st.x, st.y, true);
+    else if (!art.available) {
+      c.save();
+      c.translate(st.x, st.y);
+      c.scale(2, 2);
+      hero(c, st.style, false, 0, 0);
+      c.restore();
+    }
     if (st.name.trim()) nameTag(c, st.name, st.x, st.y + 4, !!st.selected);
   }
+}
+
+/** A grassy ledge like the drawn field's, its top at y. */
+function ledge(c: CanvasRenderingContext2D, x: number, y: number, width: number) {
+  c.save();
+  c.fillStyle = '#5a2f22';
+  c.beginPath();
+  c.roundRect(x, y, width, 26, 7);
+  c.fill();
+  c.fillStyle = '#9b5534';
+  c.beginPath();
+  c.roundRect(x + 2, y + 2, width - 4, 21, 5);
+  c.fill();
+  c.fillStyle = '#7a3f2a';
+  for (let i = 0; i < width / 26 - 1; i++) c.fillRect(x + 10 + i * 26, y + 13 + (i % 2) * 5, 9, 2);
+  c.fillStyle = '#4d8f2c';
+  c.beginPath();
+  c.roundRect(x - 1, y - 1, width + 2, 11, 5);
+  c.fill();
+  c.fillStyle = '#8fd442';
+  c.beginPath();
+  c.roundRect(x, y - 1, width, 6, 3);
+  c.fill();
+  c.restore();
 }
 
 // A rounded name tag under a character, gold when selected.

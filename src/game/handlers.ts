@@ -1,3 +1,4 @@
+import { recovery } from './ability.ts';
 import { inventory, storage, trade } from './economy.ts';
 import { attack, takeDamage } from './combat.ts';
 import { interact } from './trade.ts';
@@ -133,12 +134,10 @@ export const handlers: Record<GameOpcode, Handler> = {
       mp = r.i16();
     const oldHp = c.hp,
       oldMp = c.mp;
-    if (hp > 0 && p.ready('hp', 2000))
-      c.hp = Math.min(
-        p.buffs.maxHp,
-        c.hp + Math.min(hp, 10 + (p.data.skills.get(1000000)?.[c.skills[1000000] ?? 0]?.Hp ?? 0)),
-      );
-    if (mp > 0 && p.ready('mp', 2000)) c.mp = Math.min(p.buffs.maxMp, c.mp + Math.min(mp, 10));
+    const most = recovery(c, p.data);
+    if (hp > 0 && p.ready('hp', 2000)) c.hp = Math.min(p.buffs.maxHp, c.hp + Math.min(hp, most.hp));
+    if (mp > 0 && p.ready('mp', 2000))
+      c.mp = Math.min(p.buffs.maxMp, c.mp + Math.min(mp, Math.max(10, most.mp)));
     if (oldHp !== c.hp || oldMp !== c.mp) p.stats('hp', 'mp');
   },
   [In.AdminCommand]: admin.command,
