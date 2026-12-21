@@ -1,7 +1,9 @@
 // Load art from the original client through the /wz/ routes. Everything is
 // optional: until an asset arrives, or when no client archive is installed,
 // callers fall back to the built-in pixel sprites.
-import type { Look, MapScene, SkillArt, Sprite } from '../wz/assets.ts';
+import type { Look, LookFrame, MapScene, SkillArt, Sprite } from '../wz/assets.ts';
+import { forget, keep, snap } from './kept.ts';
+export { pixelGrid } from './kept.ts';
 export type { Look, MapScene, SkillArt, Sprite };
 type Pen = CanvasRenderingContext2D;
 
@@ -39,6 +41,7 @@ export function setArtMode(next: ArtMode) {
     // The choice lasts for this visit.
   }
   images.clear();
+  forget();
   for (const f of listeners) f();
 }
 export const onArtMode = (f: () => void) => listeners.add(f);
@@ -107,10 +110,12 @@ export const length = (frames: { delay?: number }[]) =>
   frames.reduce((n, f) => n + Math.max(30, f.delay ?? 100), 0);
 export const look = (key: string) => load<Look>(`/wz/look/${key}.json`);
 
+const totals = new WeakMap<object, number>();
 /** Pick the frame of a looping animation at time t, in milliseconds. */
 export function frameAt<T extends { delay?: number }>(frames: T[], t: number, loop = true) {
   const delay = (f: T) => Math.max(30, f.delay ?? 100);
-  const total = frames.reduce((n, f) => n + delay(f), 0);
+  let total = totals.get(frames);
+  if (total === undefined) totals.set(frames, (total = length(frames)));
   let at = loop ? ((t % total) + total) % total : Math.min(t, total - 1);
   for (const f of frames) {
     if (at < delay(f)) return { frame: f, progress: at / delay(f) };
@@ -118,13 +123,6 @@ export function frameAt<T extends { delay?: number }>(frames: T[], t: number, lo
   }
   return { frame: frames.at(-1)!, progress: 1 };
 }
-// Sprites land on whole device pixels: the renderer sets how many device
-// pixels one field unit covers, so motion moves in single-pixel steps.
-let grid = 1;
-export function pixelGrid(devicePixelsPerUnit: number) {
-  grid = devicePixelsPerUnit;
-}
-const snap = (v: number) => Math.round(v * grid) / grid;
 /** Draw a sprite with its origin at (x, y), mirrored when flip is set. A seam
  * overlap hides hairline gaps between tiles at fractional zoom levels. */
 export function draw(c: Pen, s: Sprite, x: number, y: number, flip = false, alpha = 1, seam = 0) {
@@ -180,9 +178,20 @@ export function backs(
     if (vtile) y = (((y % ch) + ch) % ch) - ch;
     const nx = htile ? Math.ceil(w / cw) + 2 : 1,
       ny = vtile ? Math.ceil(h / ch) + 2 : 1;
-    for (let i = 0; i < nx; i++)
-      for (let j = 0; j < ny; j++)
-        animate(c, b.frames, t, x + i * cw, y + j * ch, b.flip, b.alpha / 255, seam);
+    const { frame, alpha } = pose(b.frames, t);
+    const a = (alpha * b.alpha) / 255;
+    if (a <= 0) continue;
+    // Tiles are laid from past the edges, so skip those that fall outside the view.
+    const left0 = b.flip ? -frame.x - frame.w : frame.x;
+    for (let i = 0; i < nx; i++) {
+      const tx = x + i * cw;
+      if (tx + left0 > w + 1 || tx + left0 + frame.w + seam < -1) continue;
+      for (let j = 0; j < ny; j++) {
+        const ty = y + j * ch;
+        if (ty + frame.y > h + 1 || ty + frame.y + frame.h + seam < -1) continue;
+        draw(c, frame, tx, ty, b.flip, a, seam);
+      }
+    }
     // A static backdrop made for the original 800-pixel screen leaves bare
     // edges on a wider one: mirror it outwards, copy by copy, until it covers.
     if (b.type === 0 && first.w >= 780) {
@@ -210,10 +219,27 @@ export function animate(
   seam = 0,
 ) {
   if (!frames.length) return false;
+  const now = pose(frames, t);
+  return draw(c, now.frame, x, y, flip, now.alpha * alpha, seam);
+}
+function pose(frames: Sprite[], t: number) {
   const { frame, progress } = frameAt(frames, t);
-  const a =
-    frame.a0 !== undefined ? (frame.a0 + ((frame.a1 ?? frame.a0) - frame.a0) * progress) / 255 : 1;
-  return draw(c, frame, x, y, flip, a * alpha, seam);
+  const { a0, a1 = a0 } = frame;
+  return { frame, alpha: a0 === undefined ? 1 : (a0 + (a1! - a0) * progress) / 255 };
+}
+/** A field's scenery, each piece with the box it covers over its whole animation. */
+export function scenery(s: MapScene, seam = 0.6) {
+  return s.layers.flat().flatMap((p) => {
+    if (!p.frames.length) return [];
+    const lefts = p.frames.map((f) => (p.flip ? -f.x - f.w - seam : f.x));
+    return {
+      left: p.x + Math.min(...lefts) - 1,
+      top: p.y + top(p.frames) - 1,
+      right: p.x + Math.max(...p.frames.map((f, i) => lefts[i]! + f.w + seam)) + 1,
+      bottom: p.y + Math.max(...p.frames.map((f) => f.y + f.h)) + seam + 1,
+      draw: (c: Pen, t: number) => animate(c, p.frames, t, p.x, p.y, p.flip, 1, seam),
+    };
+  });
 }
 
 /** Character actions in the order a renderer should try them. */
@@ -226,8 +252,20 @@ const warmed = new WeakSet<Look>();
 export function warm(l: Look, action: string) {
   for (const f of l.actions[action] ?? []) for (const p of f.parts) image(p.src);
 }
+function figure({ parts }: LookFrame) {
+  const left = Math.min(...parts.map((p) => p.x)),
+    top = Math.min(...parts.map((p) => p.y));
+  return {
+    left,
+    top,
+    width: Math.max(...parts.map((p) => p.x + p.w)) - left,
+    height: Math.max(...parts.map((p) => p.y + p.h)) - top,
+    paint: (c: Pen) => parts.forEach((p) => draw(c, p, 0, 0)),
+  };
+}
 /** Draw a composed character, using its standing pose while an action loads.
- * Returns false until a complete frame can be drawn. */
+ * Returns false until a complete frame can be drawn. A pen on the pixel grid may
+ * keep each frame as one picture, which also holds its parts together as it moves. */
 export function drawLook(
   c: Pen,
   l: Look,
@@ -237,6 +275,7 @@ export function drawLook(
   y: number,
   right: boolean,
   loop = true,
+  kept = false,
 ) {
   if (!warmed.has(l)) {
     warmed.add(l);
@@ -261,7 +300,8 @@ export function drawLook(
   ] as const) {
     const frame = lookFrame(l, name, time, loop);
     if (!frame || !frame.parts.map((p) => image(p.src)).every(Boolean)) continue;
-    for (const p of frame.parts) draw(c, p, x, y, right);
+    if (kept && frame.parts.length) keep(c, frame, x, y, () => figure(frame), right);
+    else for (const p of frame.parts) draw(c, p, x, y, right);
     return true;
   }
   return false;

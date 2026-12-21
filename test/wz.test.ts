@@ -153,7 +153,7 @@ function archive() {
     .build();
 }
 
-test('reads a v40 archive: directories, masked strings, numbers, canvases and links', (t) => {
+test('reads a v40 archive: directories, masked strings, numbers, canvases and links', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'razzle-wz-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, 'Data.wz');
@@ -177,8 +177,8 @@ test('reads a v40 archive: directories, masked strings, numbers, canvases and li
     ],
   });
   assert.equal(assets.life('mob', 100101), undefined);
-  assert.equal(assets.png('Mob/0100100.img/name'), undefined);
-  const encoded = assets.png('Mob/0100100.img/stand/0')!;
+  assert.equal(await assets.png('Mob/0100100.img/name'), undefined);
+  const encoded = (await assets.png('Mob/0100100.img/stand/0'))!;
   assert.equal(encoded.toString('latin1', 1, 4), 'PNG');
   assert.equal(encoded.readUInt32BE(16), 2);
 });
@@ -268,41 +268,45 @@ test('the data cache matches the client archive for maps, life and portals', { s
   }
 });
 
-test('client scenes, life, icons and composed looks resolve to drawable canvases', { skip }, () => {
-  const client = ClientAssets.open(clientPath)!;
-  try {
-    const field = client.map(40000)!;
-    assert.equal(field.bgm, 'Bgm00/RestNPeace');
-    assert.ok(field.backs.length && field.layers.flat().length > 100 && field.portal.length);
-    assert.ok(field.ladders.some((l) => l.rope) && field.ladders.some((l) => !l.rope));
-    assert.ok(client.sound(field.bgm!)!.length > 100000);
-    assert.ok(client.life('mob', 100100)?.move?.length);
-    assert.ok(client.life('npc', 9900000)?.stand?.length);
-    assert.equal(client.icon(0).length, 4);
-    assert.ok(client.png(client.icon(2000000)[0]!.src));
-    const look = client.look(0, 20000, 30030, [1040002, 1060002, 1072001, 1302000])!;
-    assert.deepEqual(
-      [look.stand, look.walk, look.attack, look.sfx],
-      ['stand1', 'walk1', 'swingO1', 'swordL'],
-    );
-    for (const name of [
-      'Weapon/swordL/Attack',
-      'Mob/0100100/Die',
-      'Game/PickUpItem',
-      'Skill/1111004/Use',
-    ])
-      assert.ok(client.sound(name)?.length, name);
-    const parts = look.actions.stand1![0]!.parts;
-    // Body, arm, head, face, hair, coat, pants, shoes and sword are all anchored.
-    assert.ok(parts.length >= 9, String(parts.length));
-    assert.ok(parts.every((p) => client.png(p.src)));
-    const feet = Math.max(...parts.filter((p) => p.src.includes('00002000')).map((p) => p.y + p.h));
-    assert.equal(feet, 0);
-    assert.ok(look.actions.ladder?.length && look.actions.rope?.length);
-  } finally {
-    client.close();
-  }
-});
+test(
+  'client scenes, life, icons and composed looks resolve to drawable canvases',
+  { skip },
+  async () => {
+    const client = ClientAssets.open(clientPath)!;
+    try {
+      const field = client.map(40000)!;
+      assert.equal(field.bgm, 'Bgm00/RestNPeace');
+      assert.ok(field.backs.length && field.layers.flat().length > 100 && field.portal.length);
+      assert.ok(field.ladders.some((l) => l.rope) && field.ladders.some((l) => !l.rope));
+      assert.ok(client.sound(field.bgm!)!.length > 100000);
+      assert.ok(client.life('mob', 100100)?.move?.length);
+      assert.ok(client.life('npc', 9900000)?.stand?.length);
+      assert.equal(client.icon(0).length, 4);
+      assert.ok(await client.png(client.icon(2000000)[0]!.src));
+      const look = client.look(0, 20000, 30030, [1040002, 1060002, 1072001, 1302000])!;
+      assert.deepEqual(
+        [look.stand, look.walk, look.attack, look.sfx],
+        ['stand1', 'walk1', 'swingO1', 'swordL'],
+      );
+      for (const name of [
+        'Weapon/swordL/Attack',
+        'Mob/0100100/Die',
+        'Game/PickUpItem',
+        'Skill/1111004/Use',
+      ])
+        assert.ok(client.sound(name)?.length, name);
+      const parts = look.actions.stand1![0]!.parts;
+      // Body, arm, head, face, hair, coat, pants, shoes and sword are all anchored.
+      assert.ok(parts.length >= 9, String(parts.length));
+      assert.ok((await Promise.all(parts.map((p) => client.png(p.src)))).every(Boolean));
+      const feet = Math.max(...parts.filter((p) => p.src.includes('00002000')).map((p) => p.y + p.h));
+      assert.equal(feet, 0);
+      assert.ok(look.actions.ladder?.length && look.actions.rope?.length);
+    } finally {
+      client.close();
+    }
+  },
+);
 
 test('the browser host serves client art and refuses other paths', { skip }, async (t) => {
   const runtime = await new Runtime(
