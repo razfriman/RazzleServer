@@ -2,6 +2,7 @@
 node_modules/
 .pnpm-store/
 dist/
+dist.next-*/
 coverage/
 *.tsbuildinfo
 *.cpuprofile

@@ -133,7 +133,7 @@ svg {
     inset 0 2px #ffffff17;
 }
 #status {
-  left: 24px;
+  right: 24px;
   bottom: 22px;
   border-radius: 30px;
   padding: 8px 16px;
@@ -405,7 +405,7 @@ kbd {
     font-size: 12px;
   }
   #status {
-    left: 10px;
+    right: 10px;
     bottom: 12px;
     font-size: 11px;
   }
@@ -991,6 +991,7 @@ kbd {
   height: 30px;
   padding: 0 14px;
 }
+#home:not([data-step]) #corner,
 #home[data-step='title'] #bt-start,
 #home[data-step='title'] #bt-wselect,
 #home[data-step='world'] #bt-wselect {
