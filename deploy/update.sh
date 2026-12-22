@@ -59,9 +59,6 @@ if [ "$here" = "$next" ]; then
     build || { log "build failed"; exit 1; }
     systemctl restart razzle
     log "now running $short"
-  elif ! systemctl is-active --quiet razzle; then
-    log "starting the server on $short"
-    systemctl start razzle
   fi
   exit 0
 fi
@@ -97,5 +94,7 @@ if ! build; then
   packages || log "could not put the old packages back"
   exit 1
 fi
-systemctl restart razzle
-log "now running $short"
+# A server that somebody stopped on purpose stays stopped, and starts on this
+# version when they start it. After a crash, systemd starts it again by itself.
+systemctl try-restart razzle
+log "updated to $short"

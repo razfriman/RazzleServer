@@ -38,7 +38,7 @@ cd /opt/razzle && deploy/install.sh
 
 This builds the game and starts it as the service `razzle`, which starts on boot and again if it ever stops. It runs as the user `razzle`, who can write saves, settings and replacement art but not the game's code. A timer runs [deploy/update.sh](../deploy/update.sh) every 5 minutes (pass another interval, such as `deploy/install.sh 15min`). Each run:
 
-1. Fetches `master`. If there is nothing new it stops, after starting the server if it isn't running.
+1. Fetches `master`, and stops there if nothing is new.
 2. Asks GitHub whether the new commit's checks have passed. It waits while they run and doesn't deploy a commit whose checks failed. A commit whose checks are re-run and pass is deployed then.
 3. Fast-forwards the checkout and builds the new version while the old server keeps running.
 4. Restarts into the new version. Stopping saves every player, and the restart takes a few seconds, so players' pages reconnect by themselves and sign back in with the same character. Pages reload if the update changed them.
@@ -49,6 +49,7 @@ If a build fails, the checkout goes back to the commit that is running and that 
 journalctl -u razzle -f          # what the game says
 journalctl -u razzle-update -f   # what the updates do
 systemctl restart razzle         # after changing the settings by hand
+systemctl stop razzle            # until you start it again; updates leave it stopped
 ```
 
 Settings for the update go in `.env` too: `RAZZLE_BRANCH` follows another branch, `RAZZLE_REQUIRE_CI=0` deploys without waiting for checks, and `GITHUB_TOKEN` is needed only for a private repository.
