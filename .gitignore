@@ -19,6 +19,7 @@ coverage/
 # Local game resources and saves
 /REFERENCE/
 /Data/WZ/
+/Data/Config/
 *.sqlite
 *.sqlite-*
 probe.secret
