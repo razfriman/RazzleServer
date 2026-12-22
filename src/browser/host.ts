@@ -1,6 +1,6 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import type { Duplex } from 'node:stream';
@@ -18,6 +18,7 @@ import { Limiter, type Visitor } from '../server/visitors.ts';
 import { ProbeHub } from './probe.ts';
 import { Responder, type Answer } from './responses.ts';
 import { ArtServer } from './artserver.ts';
+import { readPage, unbuilt } from './pagecode.ts';
 import { TICKS } from '../client/physics.ts';
 
 /** What sessions need of the host: finding and ending one another. */
@@ -383,11 +384,7 @@ class BrowserSession {
 
 // Serve a fixed manifest. No access to configuration, reference archives or saves.
 export async function startBrowser(runtime: Runtime, port = runtime.config.WebPort) {
-  const assets = new Map<
-    string,
-    { type: string; path: string; cache: string; answer?: Answer; links?: string }
-  >();
-  // The page's own code is checked for changes on every visit; pictures and the font keep for a while.
+  const assets = new Map<string, { type: string; path: string; cache: string; answer?: Answer }>();
   function add(route: string, path: string, type: string) {
     assets.set(route, {
       type,
@@ -395,7 +392,6 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
       cache: type.startsWith('text/') ? 'no-cache' : 'public, max-age=86400',
     });
   }
-  add('/', 'web/index.html', 'text/html; charset=utf-8');
   const portal = runtime.config.EnableAdminPortal ? new Portal(runtime) : undefined;
   if (portal) {
     add('/admin', 'web/admin.html', 'text/html; charset=utf-8');
@@ -412,45 +408,10 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
   add('/valley.webp', 'web/valley.webp', 'image/webp');
   add('/logo.webp', 'web/logo.webp', 'image/webp');
   add('/icon.webp', 'web/icon.webp', 'image/webp');
-  // Every module of the browser build; the portal's own script only with the portal.
-  let modules: string[] = [];
-  try {
-    modules = readdirSync('dist/client').filter((f) => f.endsWith('.js') && f !== 'admin.js');
-  } catch {
-    // Without a build the page loads nothing but the HTML; pnpm build makes one.
-  }
-  for (const file of modules) add('/' + file, 'dist/client/' + file, 'text/javascript');
-  // The page's code is read now, so everyone gets one version until a restart,
-  // and named, so a page left open across an update knows to reload.
-  const version = createHash('sha1');
-  for (const asset of assets.values()) {
-    if (!asset.type.startsWith('text/')) continue;
-    try {
-      const body = readFileSync(asset.path);
-      asset.answer = { type: asset.type, body };
-      version.update(body);
-    } catch {
-      // Missing until built; asking for it says so.
-    }
-  }
-  const build = version.digest('base64url').slice(0, 12);
-  // The page asks for its code by build, so a browser keeps each build for good
-  // and never has to ask whether what it holds is still current.
-  const home = assets.get('/')!,
-    folder = `/build/${build}`;
-  for (const file of [...modules, 'style.css'])
-    assets.set(`${folder}/${file}`, {
-      ...assets.get('/' + file)!,
-      cache: 'public, max-age=31536000, immutable',
-    });
-  if (home.answer)
-    home.answer.body = Buffer.from(
-      String(home.answer.body)
-        .replace('"/style.css"', `"${folder}/style.css"`)
-        .replace('"/main.js"', `"${folder}/main.js"`),
-    );
-  // Fetch every module at once, rather than each as another is found to import it.
-  home.links = modules.map((f) => `<${folder}/${f}>; rel=modulepreload`).join(', ');
+  // Read once, so everyone gets one version until a restart. Without a whole
+  // build yet, it is looked for again when somebody asks for the page.
+  let page = readPage();
+  if (!page) console.warn('The browser client is not built yet. Run pnpm build.');
   // The probe lets a page evaluate test predicates, so only then may scripts use eval.
   const probe = runtime.config.EnableProbe ? new ProbeHub(runtime, () => address.port) : undefined;
   const security = {
@@ -526,7 +487,17 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
       );
     }
     // A query string (such as ?probe=name) does not change which file is served.
-    const asset = assets.get(url.split('?')[0]!);
+    const path = url.split('?')[0]!;
+    if (req.method === 'GET' && path === '/') {
+      page ??= readPage();
+      if (page) return void send(page.home, 'no-cache', { Link: page.links });
+      return res
+        .writeHead(503, { ...security, 'Content-Type': unbuilt.type, 'Cache-Control': 'no-store' })
+        .end(unbuilt.body);
+    }
+    const code = req.method === 'GET' && page?.files.get(path);
+    if (code) return void send(code, 'public, max-age=31536000, immutable');
+    const asset = assets.get(path);
     if (req.method !== 'GET' || !asset) return res.writeHead(404).end();
     try {
       asset.answer ??= { type: asset.type, body: readFileSync(asset.path) };
@@ -534,7 +505,7 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
       res.writeHead(503).end('Missing browser assets. Run pnpm build.');
       return;
     }
-    void send(asset.answer, asset.cache, asset.links ? { Link: asset.links } : undefined);
+    void send(asset.answer, asset.cache);
   });
   const ws = new WebSocketServer({ noServer: true, maxPayload: 2048, perMessageDeflate: false });
   const sockets = new Map<WebSocket, BrowserSession>();
@@ -560,7 +531,9 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
   /** Open connections of each visitor. */
   const lines = new Map<string, number>();
   const hub: Hub = {
-    build,
+    get build() {
+      return page?.build ?? '';
+    },
     resume(ticket, session) {
       const old = [...sessions].find((s) => s.ticket === ticket);
       if (!old) return false;

@@ -2,6 +2,7 @@
 node_modules/
 .pnpm-store/
 dist/
+dist.next-*/
 coverage/
 *.tsbuildinfo
 *.cpuprofile
@@ -18,6 +19,7 @@ coverage/
 # Local game resources and saves
 /REFERENCE/
 /Data/WZ/
+/Data/Config/
 *.sqlite
 *.sqlite-*
 probe.secret

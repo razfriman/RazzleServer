@@ -1,6 +1,6 @@
 #!/bin/sh
 # Bring this checkout up to the newest commit on the branch once GitHub's
-# checks have passed on it, then rebuild and restart the server in Docker.
+# checks have passed on it, then rebuild and restart the server.
 # Safe to run as often as you like: it does nothing when there is nothing new.
 # deploy/install.sh runs it every few minutes from a systemd timer.
 #
@@ -9,6 +9,9 @@
 #   RAZZLE_GITHUB_REPO  owner/name, if origin is not a GitHub URL
 #   GITHUB_TOKEN        optional, for a private repository or more API calls
 set -eu
+# The server runs as another user, who has to be able to read what is built.
+umask 022
+export CI=true COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 cd "$(dirname "$0")/.."
 branch=${RAZZLE_BRANCH:-master}
 state=$(git rev-parse --git-dir)
@@ -20,7 +23,14 @@ if command -v flock >/dev/null 2>&1; then
   flock -n 9 || exit 0
 fi
 
-running() { [ -n "$(docker compose ps --status running --quiet razzle)" ]; }
+packages() { corepack pnpm install --frozen-lockfile --ignore-scripts; }
+# The build is made to one side and swapped in only once it worked, so the
+# running server's files stay as they are until then.
+build() {
+  packages || return 1
+  corepack pnpm build || return 1
+  git rev-parse HEAD >"$state/razzle-update.built"
+}
 
 # What GitHub's checks say about a commit: passed, waiting or failed.
 checks() {
@@ -43,9 +53,12 @@ next=$(git rev-parse "origin/$branch")
 short=$(git rev-parse --short "$next")
 
 if [ "$here" = "$next" ]; then
-  if ! running; then
-    log "starting the server on $short"
-    docker compose up -d --build
+  # The first run, or one after an update that was cut short.
+  if [ "$(cat "$state/razzle-update.built" 2>/dev/null)" != "$here" ]; then
+    log "building $short"
+    build || { log "build failed"; exit 1; }
+    systemctl restart razzle
+    log "now running $short"
   fi
   exit 0
 fi
@@ -73,12 +86,15 @@ if ! git merge --ff-only --quiet "origin/$branch"; then
   exit 1
 fi
 log "building $(git log -1 --format='%h %s')"
-# The old server keeps running while the new image builds.
-if ! docker compose build razzle; then
+# The old server keeps running while the new one builds.
+if ! build; then
   log "build failed; staying on $(git rev-parse --short "$here")"
   echo "$next" >"$state/razzle-update.failed"
-  git reset --hard --quiet "$here"
+  git reset --keep --quiet "$here"
+  packages || log "could not put the old packages back"
   exit 1
 fi
-docker compose up -d
-log "now running $short"
+# A server that somebody stopped on purpose stays stopped, and starts on this
+# version when they start it. After a crash, systemd starts it again by itself.
+systemctl try-restart razzle
+log "updated to $short"

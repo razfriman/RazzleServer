@@ -98,7 +98,7 @@ Edit [Data/appsettings.json](Data/appsettings.json) or set `RAZZLE_CONFIG` to a 
 | --- | --- |
 | Bind | IPv4 address the web server listens on. Default `127.0.0.1`, this machine only. Use `0.0.0.0` to let other machines connect. Overridden by `RAZZLE_BIND`. |
 | WebPort | Web server port, default 3000. Overridden by `RAZZLE_WEB_PORT`. |
-| PublicHosts | Host names a reverse proxy forwards to this server, such as `play.example.com`. Needed only when `Bind` is a loopback address. |
+| PublicHosts | Host names a reverse proxy forwards to this server, such as `play.example.com`. Needed only when `Bind` is a loopback address. Overridden by `RAZZLE_PUBLIC_HOSTS`, separated by commas. |
 | Worlds | Each world has a unique numeric ID and a number of channels. The browser plays the first world. |
 | ExperienceRate, MesoRate, DropRate | Per-world multipliers for experience, currency quantity and drop probability. |
 | SpawnRate | Per-world multiplier for how fast killed monsters come back: 2 halves each spawn point's wait (7 seconds unless the map sets one), 0 stops respawns. Defaults to 1. |
@@ -128,15 +128,9 @@ In chat, `!settings` lists them and `!set <name> <value>` changes one, for examp
 
 The server simulates movement, attacks and monsters itself, so a browser only sends what the player pressed. Only pages served by the game itself may open a game connection. Serve it over HTTPS through a reverse proxy before opening it to the internet: passwords travel inside the WebSocket.
 
-### Docker
+### Hosting
 
-```sh
-docker compose up --build
-```
-
-Compose builds the client, publishes the game on [127.0.0.1:3000](http://127.0.0.1:3000) and keeps saves in the `saves` volume. The settings live in the `settings` volume: the first start copies `Data/appsettings.json` there, and changes made in the game or the portal are kept across rebuilds. It mounts `Data/WZ` for the client's `.wz` files; copy them there rather than linking them, because a link to a file outside the folder does not resolve inside the container. The image runs as the Node user.
-
-To put the game on the internet from a home server and have it update itself from this repository, see [Hosting a server](docs/hosting.md): a Cloudflare Tunnel service is built into the Compose file, and [deploy/install.sh](deploy/install.sh) sets up a timer that deploys each new commit on `master` once its checks pass.
+To put the game on the internet from a home server and have it update itself from this repository, see [Hosting a server](docs/hosting.md). [deploy/install.sh](deploy/install.sh) runs it as a systemd service, with a timer that deploys each new commit on `master` once its checks pass, behind a Cloudflare Tunnel.
 
 ### Extending the server
 
@@ -147,4 +141,4 @@ To put the game on the internet from a home server and have it update itself fro
 
 Use `pnpm dev` for restart-on-change server development (run `pnpm build` again after changing the browser client in `src/client`) and `pnpm format` before submitting changes. Restarting disconnects players.
 
-The C# implementation is preserved at Git revision `46bf198`. The local `REFERENCE/` directory is ignored by Git and excluded from the Docker build. The server code is distributed under the [MIT license](LICENSE).
+The C# implementation is preserved at Git revision `46bf198`. The local `REFERENCE/` directory is ignored by Git. The server code is distributed under the [MIT license](LICENSE).

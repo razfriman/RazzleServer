@@ -14,10 +14,10 @@ export const settings = z
     // Host names a reverse proxy forwards to this server, such as play.example.com.
     PublicHosts: z.array(z.string().regex(/^[a-z0-9.-]{1,253}$/i)).default([]),
     // Proxies whose word is taken for a visitor's address, as addresses or ranges.
-    // The defaults are this machine and Docker's own networks.
+    // The default is this machine.
     TrustedProxies: z
       .array(z.string().regex(/^[0-9a-f.:]+(\/\d{1,3})?$/i))
-      .default(['127.0.0.0/8', '::1/128', '172.16.0.0/12']),
+      .default(['127.0.0.0/8', '::1/128']),
     // How many connections one visitor may hold at a time.
     MaxConnectionsPerVisitor: z.int().positive().default(12),
     CacheFolder: z.string().default('Data/DataCache'),
@@ -76,6 +76,9 @@ export function loadConfig(path = configFile()) {
     ...input,
     Bind: process.env.RAZZLE_BIND ?? input.Bind,
     WebPort: process.env.RAZZLE_WEB_PORT ? Number(process.env.RAZZLE_WEB_PORT) : input.WebPort,
+    PublicHosts: process.env.RAZZLE_PUBLIC_HOSTS
+      ? process.env.RAZZLE_PUBLIC_HOSTS.split(',').map((host) => host.trim())
+      : input.PublicHosts,
     ClientArchive: process.env.RAZZLE_WZ ?? input.ClientArchive,
     EnableProbe: process.env.RAZZLE_PROBE ? process.env.RAZZLE_PROBE === '1' : input.EnableProbe,
   });
