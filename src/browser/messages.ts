@@ -422,6 +422,10 @@ export type MobActName =
   | 'skill3'
   | 'skill4';
 export interface MapView {
+  revision?: boolean;
+  /** Where the editor's extra geometry starts in each list, beyond the original scenery. */
+  overlay?: { lines: number; walls: number; ladders: number };
+  music?: string;
   type: 'field';
   id: number;
   self: number;

@@ -1,3 +1,4 @@
+import { WorldEdits } from './worldEdits.ts';
 import { TICKS } from '../client/physics.ts';
 import { Metrics } from './metrics.ts';
 import type { Config } from '../config.ts';
@@ -14,6 +15,7 @@ import { Visitors } from './visitors.ts';
 // The game world: data, saves, channels and their clock. Players reach it
 // through the browser server in src/browser/host.ts.
 export class Runtime {
+  readonly edits: WorldEdits;
   readonly metrics = new Metrics();
   readonly config: Config;
   readonly data: Data;
@@ -59,6 +61,7 @@ export class Runtime {
       channel.reactors = (map) => this.client?.reactors(map) ?? [];
       channel.reactorKind = (id) => this.client?.reactorKind(id);
     }
+    this.edits = new WorldEdits(this);
   }
   channel(world: number, index: number) {
     return this.channels.find((ch) => ch.world.Id === world && ch.index === index);
@@ -106,6 +109,7 @@ export class Runtime {
    */
   step(now: number) {
     this.steps++;
+    if (this.steps % TICKS === 0) this.edits.tick(now);
     this.channels.forEach((channel, i) => {
       if ((this.steps + i * 7) % TICKS === 0) channel.guard('Channel failed', () => channel.tick(now));
       channel.step(now);

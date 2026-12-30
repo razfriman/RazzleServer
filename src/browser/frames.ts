@@ -3,7 +3,7 @@
 // already encoded. A viewer then picks what is in view, and gets what changed
 // since its last frame, with names, looks and templates only for what is new
 // to it.
-import type { Field, Mob } from '../game/field.ts';
+import type { Drop, Field, Mob } from '../game/field.ts';
 import type { Data } from '../game/data.ts';
 import { tab, type Character, type Item } from '../game/character.ts';
 import { ByteWriter } from '../client/bytes.ts';
@@ -15,6 +15,26 @@ import { riding } from '../game/mounts.ts';
 export function appearance(c: Character) {
   return [30020, 31040].includes(c.hair) ? 1 : [30000, 31050].includes(c.hair) ? 2 : 0;
 }
+// The same look is read every tick. Compare the actual slots and item IDs
+// because gameplay can equip, unequip or replace items in place.
+interface LookCache {
+  skin: number;
+  face: number;
+  hair: number;
+  mount?: number;
+  saddle?: number;
+  worn: number[];
+  key: string;
+}
+const looks = new WeakMap<object, LookCache>();
+function unchanged(items: Pick<Item, 'slot' | 'id'>[], worn: number[]) {
+  let at = 0;
+  for (const item of items) {
+    if (item.slot >= 0) continue;
+    if (item.slot !== worn[at++] || item.id !== worn[at++]) return false;
+  }
+  return at === worn.length;
+}
 /**
  * Identify the worn look for client art. Cash items cover the matching slot.
  * A mount and saddle show only while ridden, last.
@@ -23,18 +43,41 @@ export function lookKey(
   c: Pick<Character, 'skin' | 'face' | 'hair'> & { items: Pick<Item, 'id' | 'slot'>[] },
   ride?: { mount: number; saddle: number },
 ) {
+  const old = looks.get(c);
+  if (
+    old &&
+    old.skin === c.skin &&
+    old.face === c.face &&
+    old.hair === c.hair &&
+    old.mount === ride?.mount &&
+    old.saddle === ride?.saddle &&
+    unchanged(c.items, old.worn)
+  )
+    return old.key;
+  const slots: number[] = [];
+  for (const item of c.items) if (item.slot < 0) slots.push(item.slot, item.id);
   const worn = new Map<number, number>();
   for (const i of c.items) if (i.slot < 0 && i.slot > -100) worn.set(i.slot, i.id);
   for (const i of c.items) if (i.slot <= -100) worn.set(i.slot + 100, i.id);
   const mounted = (id: number) => Math.floor(id / 10000) === 190 || Math.floor(id / 10000) === 191;
   const ids = [...worn.values()].filter((id) => tab(id) === 1 && !mounted(id)).sort((a, b) => a - b);
-  return [
+  const key = [
     c.skin,
     c.face,
     c.hair,
     ...ids.slice(0, ride ? 14 : 16),
     ...(ride ? [ride.mount, ride.saddle] : []),
   ].join('.');
+  looks.set(c, {
+    skin: c.skin,
+    face: c.face,
+    hair: c.hair,
+    mount: ride?.mount,
+    saddle: ride?.saddle,
+    worn: slots,
+    key,
+  });
+  return key;
 }
 
 interface Entry {
@@ -95,6 +138,38 @@ function trim(list: unknown[]) {
   while (list.at(-1) === 0) list.pop();
   return list;
 }
+// Viewers compare by identity before inspecting the row. Never mutate an
+// entry after publication: a viewer may still need it as its delta baseline.
+const lastMob = new WeakMap<Mob, Entry>();
+const lastDrop = new WeakMap<Drop, { fresh: boolean; entry: Entry }>();
+const lastPlayer = new WeakMap<Character, Entry>();
+
+function moving(
+  old: Entry | undefined,
+  id: number,
+  x: number,
+  y: number,
+  a: number,
+  b: number,
+  c: number,
+  info: string,
+): Entry {
+  const row = old?.row;
+  if (
+    old &&
+    row &&
+    old.id === id &&
+    old.x === x &&
+    old.y === y &&
+    row[2] === a &&
+    row[3] === b &&
+    row[4] === c &&
+    old.info === info
+  )
+    return old;
+  return { id, x, y, row: [x, y, a, b, c], info };
+}
+
 const cache = new WeakMap<Field, FieldFrame>();
 /** The field's entries for this tick, built on first use. A stamp below 0 always rebuilds. */
 export function fieldFrame(field: Field, data: Data, stamp: number): FieldFrame {
@@ -115,37 +190,44 @@ export function fieldFrame(field: Field, data: Data, stamp: number): FieldFrame 
     // A monster's hold on the player shows over them while it lasts.
     const ailing: [number, number][] = [];
     for (const [id, a] of q.ailments) if (a.until > now) ailing.push([id, a.level]);
-    players.push({
-      id: c.id,
+    const info = JSON.stringify(
+      trim([c.name, appearance(c), look, guild ?? 0, ailing.length ? ailing : 0, q.seat?.chair ?? 0]),
+    );
+    const old = lastPlayer.get(c);
+    const entry = moving(
+      old,
+      c.id,
       x,
       y,
-      row: [x, y, playerAct(b.stance, c.hp > 0), b.stance & 1, Math.max(0, orbs)],
-      info: JSON.stringify(
-        trim([c.name, appearance(c), look, guild ?? 0, ailing.length ? ailing : 0, q.seat?.chair ?? 0]),
-      ),
-    });
+      playerAct(b.stance, c.hp > 0),
+      b.stance & 1,
+      Math.max(0, orbs),
+      info,
+    );
+    if (entry !== old) lastPlayer.set(c, entry);
+    players.push(entry);
   }
   const mobs: Entry[] = [];
   for (const m of field.mobs.values()) {
     const { x, y } = m.position;
-    mobs.push({
-      id: m.oid,
-      x,
-      y,
-      row: [x, y, m.hp, mobCode(m.stance), m.stance & 1],
-      info: mobInfo(m, data),
-    });
+    const old = lastMob.get(m);
+    const entry = moving(old, m.oid, x, y, m.hp, mobCode(m.stance), m.stance & 1, mobInfo(m, data));
+    if (entry !== old) lastMob.set(m, entry);
+    mobs.push(entry);
   }
   const drops: Entry[] = [];
   for (const d of field.drops.values()) {
-    const { x, y } = d.position;
-    const head = [x, y, d.item, d.item ? 0 : d.amount];
-    drops.push({
-      id: d.oid,
-      x,
-      y,
-      info: JSON.stringify(now - d.created < 1500 ? [...head, d.origin.x, d.origin.y] : head),
-    });
+    // Drops stay put. Only newcomers in the first 1.5 s see the toss.
+    const fresh = now - d.created < 1500;
+    let saved = lastDrop.get(d);
+    if (!saved || saved.fresh !== fresh) {
+      const { x, y } = d.position;
+      const head = [x, y, d.item, d.item ? 0 : d.amount];
+      if (fresh) head.push(d.origin.x, d.origin.y);
+      saved = { fresh, entry: { id: d.oid, x, y, info: JSON.stringify(head) } };
+      lastDrop.set(d, saved);
+    }
+    drops.push(saved.entry);
   }
   // A player has at most one pet, one summon and one door, so the owner's id
   // and the kind make each one's id.

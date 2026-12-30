@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Viewer, type FieldFrame } from '../src/browser/frames.ts';
+import { lookKey, Viewer, type FieldFrame } from '../src/browser/frames.ts';
 import { ByteReader, ByteWriter } from '../src/client/bytes.ts';
 import { Expander } from '../src/client/wire.ts';
 
@@ -100,4 +100,67 @@ test('numbers of any size come back as they were written', () => {
   for (const n of numbers) assert.equal(reader.number(), n);
   assert.equal(reader.count(), 1_800_000_000_000);
   assert.throws(() => reader.count(), /ends early/);
+});
+
+test('unchanged groups share arrays without mutating older snapshots across removal and reset', () => {
+  const viewer = new Viewer(),
+    wire = new Expander();
+  const read = (f: FieldFrame) => wire.expand(wire.read(viewer.frame(f, { x: 0, y: 0 }, f.stamp)!));
+  const a = read(field(1, 50));
+  const b = read(field(2, 55));
+  assert.equal(a.players, b.players);
+  assert.equal(a.drops, b.drops);
+  assert.notEqual(a.mobs, b.mobs);
+  const empty = field(3, 60);
+  empty.drops = [];
+  empty.players = [];
+  const c = read(empty);
+  assert.equal(c.players.length + c.drops.length, 0);
+  assert.equal(b.players.length + b.drops.length, 2);
+  wire.reset();
+  viewer.reset();
+  const d = read(field(4, 80, 'new'));
+  assert.equal(d.players[0]?.look, 'new');
+  assert.equal(a.players[0]?.look, 'a');
+  assert.equal(a.mobs[0]?.x, 50);
+});
+
+test('published rows stay immutable and drops age for newly arrived viewers', async (t) => {
+  const { world } = await import('./world.ts');
+  const { fieldFrame } = await import('../src/browser/frames.ts');
+  let now = 10000;
+  const { add } = await world(t, ':memory:', () => now);
+  const p = await add('Walker');
+  const f = p.field;
+  f.drop(0, 0, { x: 1, y: 0 }, 0, 10, undefined, { x: 4, y: 5 });
+  const m = f.summon(100100, { x: 10, y: 2 }, 0)!;
+  const first = fieldFrame(f, p.data, 1),
+    second = fieldFrame(f, p.data, 2);
+  assert.equal(first.mobs[0], second.mobs[0]);
+  assert.equal(first.drops[0], second.drops[0]);
+  assert.equal(first.players[0], second.players[0]);
+  const hp = m.hp;
+  m.hp--;
+  p.c.hair++;
+  now += 1500;
+  const third = fieldFrame(f, p.data, 3);
+  assert.notEqual(third.players[0]?.info, first.players[0]?.info);
+  assert.equal(first.mobs[0]?.row?.[2], hp);
+  assert.equal(third.mobs[0]?.row?.[2], hp - 1);
+  assert.equal(JSON.parse(first.drops[0]!.info).length, 6);
+  assert.equal(JSON.parse(third.drops[0]!.info).length, 4);
+});
+
+test('cached appearances track in-place changes, cash overrides, and mount removal', () => {
+  const regular = { slot: -5, id: 1040002 },
+    cash = { slot: 1, id: 1040003 };
+  const c = { skin: 0, face: 20000, hair: 30030, items: [regular, cash] };
+  assert.equal(lookKey(c), '0.20000.30030.1040002');
+  cash.slot = -105;
+  assert.equal(lookKey(c), '0.20000.30030.1040003');
+  cash.id = 1040004;
+  assert.equal(lookKey(c), '0.20000.30030.1040004');
+  c.items.pop();
+  assert.equal(lookKey(c, { mount: 1902000, saddle: 1912000 }), '0.20000.30030.1040002.1902000.1912000');
+  assert.equal(lookKey(c), '0.20000.30030.1040002');
 });

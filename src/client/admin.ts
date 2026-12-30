@@ -2,6 +2,8 @@
 // players, accounts, reports, the audit log and server settings. Everything
 // it shows comes from /admin/api, which only answers signed-in administrators.
 
+import { worldView } from './world.ts';
+import { installInspector } from './inspector.ts';
 interface Audit {
   id: number;
   at: number;
@@ -112,6 +114,7 @@ const svg = (path: string) => {
   return wrap.firstElementChild!;
 };
 const icons = {
+  world: '<path d="M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16m6-14v16"/>',
   overview:
     '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
   players:
@@ -212,6 +215,7 @@ function confirmButton(label: string, run: () => void, cls = 'btn danger small')
 // ---- Shell ----
 const sections = [
   { id: 'overview', label: 'Overview', blurb: 'How the server is doing right now.' },
+  { id: 'world', label: 'World explorer', blurb: 'Inspect live maps and edit the game world.' },
   { id: 'players', label: 'Players online', blurb: 'Everyone playing in every world.' },
   { id: 'accounts', label: 'Accounts', blurb: 'Find accounts, their characters and their roles.' },
   { id: 'reports', label: 'Reports', blurb: 'Reports players have sent about other players.' },
@@ -246,11 +250,17 @@ function buildNav() {
   );
 }
 function current(): Section {
-  const id = location.hash.slice(1);
+  const id = location.hash.slice(1).split('?')[0];
   return sections.some((s) => s.id === id) ? (id as Section) : 'overview';
 }
 async function show() {
   clearInterval(refresh);
+  // Give every route its own DOM root. Late responses from an old page
+  // must not replace a map draft or start polling over the new page.
+  const view = h('div', { id: 'view' });
+  $('view').replaceWith(view);
+  reloadAccounts = undefined;
+  if (inspector.route()) return;
   const id = current();
   const section = sections.find((s) => s.id === id)!;
   for (const a of $('nav').querySelectorAll('a'))
@@ -259,7 +269,6 @@ async function show() {
   $('subtitle').textContent = section.blurb;
   $('top-tools').replaceChildren();
   document.title = section.label + ' · RazzleServer Admin';
-  const view = $('view');
   try {
     await views[id](view);
   } catch (e) {
@@ -267,10 +276,17 @@ async function show() {
     view.replaceChildren(h('div', { class: 'card' }, h('p', { class: 'empty' }, (e as Error).message)));
   }
 }
-function live(render: () => Promise<void>, seconds = 5) {
+function live(view: HTMLElement, render: () => Promise<void>, seconds = 5) {
+  if (!view.isConnected) return;
+  let working = false;
   refresh = window.setInterval(() => {
-    if (document.hidden || ($('drawer') as HTMLDialogElement).open) return;
-    render().catch((e) => e instanceof Unauthorized && signedOut());
+    if (working || document.hidden || ($('drawer') as HTMLDialogElement).open) return;
+    working = true;
+    render()
+      .catch((e) => e instanceof Unauthorized && signedOut())
+      .finally(() => {
+        working = false;
+      });
   }, seconds * 1000);
 }
 function card(title: string, body: Child, tools?: Child) {
@@ -288,6 +304,16 @@ function searchBox(placeholder: string, value: string, onInput: (v: string) => v
 
 // ---- Views ----
 const views: Record<Section, (view: HTMLElement) => Promise<void>> = {
+  async world(view) {
+    await worldView(view, {
+      api,
+      h,
+      live: (render, seconds) => live(view, render, seconds),
+      act,
+      toast,
+      openAccount,
+    });
+  },
   assets: (view) => assetsView(view),
   async overview(view) {
     const render = async () => {
@@ -370,7 +396,7 @@ const views: Record<Section, (view: HTMLElement) => Promise<void>> = {
       );
     };
     await render();
-    live(render);
+    live(view, render);
   },
 
   async players(view) {
@@ -432,6 +458,11 @@ const views: Record<Section, (view: HTMLElement) => Promise<void>> = {
                         { class: 'actions' },
                         h(
                           'button',
+                          { class: 'btn small', type: 'button', onclick: () => inspector.player(p.id) },
+                          'Inspect',
+                        ),
+                        h(
+                          'button',
                           {
                             class: 'btn small',
                             type: 'button',
@@ -491,7 +522,7 @@ const views: Record<Section, (view: HTMLElement) => Promise<void>> = {
       h('section', { class: 'card' }, body),
     );
     await load();
-    live(load);
+    live(view, load);
   },
 
   async accounts(view) {
@@ -676,7 +707,7 @@ const views: Record<Section, (view: HTMLElement) => Promise<void>> = {
       );
     };
     await load();
-    live(load, 15);
+    live(view, load, 15);
   },
 
   async audit(view) {
@@ -807,7 +838,7 @@ const views: Record<Section, (view: HTMLElement) => Promise<void>> = {
         input.addEventListener('keydown', (e) => e.key === 'Enter' && apply());
         return h(
           'div',
-          { class: 'setting-row' },
+          { class: 'setting-row', 'data-setting': key },
           h('div', null, h('b', null, label), h('small', null, hint)),
           h(
             'div',
@@ -852,7 +883,7 @@ const views: Record<Section, (view: HTMLElement) => Promise<void>> = {
         input.addEventListener('keydown', (e) => e.key === 'Enter' && apply());
         return h(
           'div',
-          { class: 'setting-row' },
+          { class: 'setting-row', 'data-setting': key },
           h(
             'div',
             null,
@@ -884,7 +915,7 @@ const views: Record<Section, (view: HTMLElement) => Promise<void>> = {
       const toggle = (key: string, label: string, hint: string) =>
         h(
           'div',
-          { class: 'setting-row' },
+          { class: 'setting-row', 'data-setting': key },
           h('div', null, h('b', null, label), h('small', null, hint)),
           h('button', {
             class: 'switch',
@@ -896,6 +927,7 @@ const views: Record<Section, (view: HTMLElement) => Promise<void>> = {
           }),
         );
       const ticker = h('input', {
+        'data-setting': 'TickerMessage',
         value: String(v.TickerMessage ?? ''),
         maxlength: '200',
         placeholder: 'No ticker message',
@@ -906,26 +938,27 @@ const views: Record<Section, (view: HTMLElement) => Promise<void>> = {
         placeholder: 'Message for everyone in ' + w.name,
         'aria-label': 'Announcement',
       });
-      $('top-tools').replaceChildren(
-        worlds.length > 1
-          ? h(
-              'div',
-              { class: 'tabs', role: 'tablist' },
-              ...worlds.map((x) =>
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    role: 'tab',
-                    'aria-selected': String(x.world === selected),
-                    onclick: () => ((selected = x.world), draw()),
-                  },
-                  x.name,
+      if (view.isConnected)
+        $('top-tools').replaceChildren(
+          worlds.length > 1
+            ? h(
+                'div',
+                { class: 'tabs', role: 'tablist' },
+                ...worlds.map((x) =>
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      role: 'tab',
+                      'aria-selected': String(x.world === selected),
+                      onclick: () => ((selected = x.world), draw()),
+                    },
+                    x.name,
+                  ),
                 ),
-              ),
-            )
-          : h('span', { class: 'badge' }, w.name),
-      );
+              )
+            : h('span', { class: 'badge' }, w.name),
+        );
       fill(
         view,
         !w.saved &&
@@ -1055,6 +1088,14 @@ const views: Record<Section, (view: HTMLElement) => Promise<void>> = {
       );
     };
     draw();
+    const key = new URLSearchParams(location.hash.split('?')[1]).get('key');
+    if (key) {
+      const row = [...view.querySelectorAll<HTMLElement>('[data-setting]')].find(
+        (el) => el.dataset.setting === key,
+      );
+      row?.scrollIntoView({ block: 'center' });
+      (row?.querySelector<HTMLElement>('input,[role=switch]') ?? row)?.focus({ preventScroll: true });
+    }
   },
 };
 let reloadAccounts: (() => Promise<void>) | undefined;
@@ -1215,6 +1256,18 @@ async function openAccount(id: number) {
                           ' ',
                           c.online > 0 && h('span', { class: 'badge online' }, 'Ch ' + c.online),
                           h('span', { class: 'sub' }, c.job),
+                          h(
+                            'button',
+                            {
+                              class: 'btn small',
+                              type: 'button',
+                              onclick: () => {
+                                drawer.close();
+                                inspector.player(c.id);
+                              },
+                            },
+                            'Inspect',
+                          ),
                         ),
                         h('td', { class: 'num' }, c.level),
                         h('td', null, c.map, h('span', { class: 'sub' }, c.world)),
@@ -1614,22 +1667,23 @@ async function assetsView(view: HTMLElement) {
     void loadGroups();
   };
   category.onchange = filter.onchange = sort.onchange = changed;
-  $('top-tools').replaceChildren(
-    h(
-      'button',
-      {
-        class: 'btn small',
-        type: 'button',
-        onclick: () =>
-          act(
-            () => api<{ text: string }>('/assets/rescan', {}),
-            () => void show(),
-          ),
-      },
-      'Rescan folder',
-    ),
-    exportLink({ filter: 'seen-missing' }, 'Work list: seen, needs art'),
-  );
+  if (view.isConnected)
+    $('top-tools').replaceChildren(
+      h(
+        'button',
+        {
+          class: 'btn small',
+          type: 'button',
+          onclick: () =>
+            act(
+              () => api<{ text: string }>('/assets/rescan', {}),
+              () => void show(),
+            ),
+        },
+        'Rescan folder',
+      ),
+      exportLink({ filter: 'seen-missing' }, 'Work list: seen, needs art'),
+    );
   fill(
     view,
     h(
@@ -1939,7 +1993,20 @@ async function openGroup(id: string, changed: () => void) {
 }
 
 // ---- Sign in and out ----
+const inspector = installInspector({
+  api,
+  h,
+  sections,
+  openAccount,
+  toast,
+  unauthorized: (e) => {
+    if (e instanceof Unauthorized) signedOut();
+  },
+});
 function signedOut() {
+  inspector.close();
+  reloadAccounts = undefined;
+  $('view').replaceWith(h('div', { id: 'view' }));
   clearInterval(refresh);
   $<HTMLDialogElement>('drawer').close();
   $('app').hidden = true;
@@ -1984,6 +2051,7 @@ $('signout').addEventListener('click', () => {
   void api('/logout', {}).finally(signedOut);
 });
 window.addEventListener('hashchange', () => {
+  if ($('app').hidden) return;
   $<HTMLDialogElement>('drawer').close();
   void show();
 });

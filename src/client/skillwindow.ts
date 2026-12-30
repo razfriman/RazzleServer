@@ -4,7 +4,7 @@ import type { Binding } from './keys.ts';
 import { clientButton, frame, jobs, skillPicture } from './parts.ts';
 import { button, node } from './page.ts';
 import { openWindow, refreshWindows } from './windows.ts';
-import { boundKeys, send } from './controls.ts';
+import { boundKeys, run, send } from './controls.ts';
 import { attachSkillTip } from './tooltip.ts';
 import { my } from './state.ts';
 import { bindNext, carry } from './keyboard.ts';
@@ -123,7 +123,7 @@ export function skillWindow(s: Stats) {
       set.classList.toggle('waiting', !!waiting);
       set.setAttribute('aria-label', 'Choose a key for ' + k.name);
       r.append(set);
-      r.ondblclick = () => send({ type: 'cast', id: k.id });
+      r.ondblclick = () => run(binding);
     }
     const up = button('', () => send({ type: 'learn', id: k.id }), 'up');
     up.setAttribute('aria-label', 'Raise ' + k.name);

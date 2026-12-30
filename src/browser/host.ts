@@ -395,8 +395,11 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
   const portal = runtime.config.EnableAdminPortal ? new Portal(runtime) : undefined;
   if (portal) {
     add('/admin', 'web/admin.html', 'text/html; charset=utf-8');
-    add('/admin.css', 'web/admin.css', 'text/css');
-    add('/admin.js', 'dist/client/admin.js', 'text/javascript');
+    add('/physics.js', 'dist/client/physics.js', 'text/javascript');
+    for (const file of ['admin', 'world', 'inspector']) {
+      add('/' + file + '.css', 'web/' + file + '.css', 'text/css');
+      add('/' + file + '.js', 'dist/client/' + file + '.js', 'text/javascript');
+    }
   }
   add('/style.css', 'web/style.css', 'text/css');
   add('/woods.webp', 'web/woods.webp', 'image/webp');
@@ -635,7 +638,7 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
     clock = () => performance.timeOrigin + performance.now();
   let due = clock() + step;
   const each = (work: (session: BrowserSession) => void) => {
-    for (const session of [...sessions])
+    for (const session of sessions)
       try {
         work(session);
       } catch (e) {

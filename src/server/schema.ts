@@ -108,6 +108,17 @@ export function prepare(db: DatabaseSync) {
     );
   db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=2000;');
   if (!used) db.exec(`BEGIN IMMEDIATE; ${tables} PRAGMA user_version=${version}; COMMIT;`);
+  // Additive to v9 so an existing installation keeps its saves.
+  db.exec(`CREATE TABLE IF NOT EXISTS world_edits(
+    world INTEGER NOT NULL, channel INTEGER NOT NULL, map INTEGER NOT NULL, edits TEXT NOT NULL,
+    PRIMARY KEY(world,channel,map)
+  ) STRICT`);
+  db.exec(`CREATE TABLE IF NOT EXISTS support_actions(
+    audit INTEGER PRIMARY KEY REFERENCES audit(id) ON DELETE CASCADE,
+    character INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    quest INTEGER, snapshot TEXT
+  ) STRICT;
+  CREATE INDEX IF NOT EXISTS support_character ON support_actions(character, audit)`);
   // A commit goes to the write-ahead log without waiting for the disk, which
   // would hold up the whole game. A crash of the server loses nothing committed;
   // a power cut can lose the last moments, but never damages the database.

@@ -25,6 +25,9 @@
     "test": "node --test test/*.test.ts",
     "smoke": "node test/smoke.ts",
     "bench": "node test/bench.ts",
+    "bench:frames": "node test/bench-frames.ts",
+    "bench:scene": "pnpm build && node test/bench-scene.ts",
+    "smoke:browser": "pnpm build && node test/admin-smoke.ts",
     "audit:game": "node test/audit.ts",
     "backup": "node src/backup.ts",
     "soak": "node test/soak.ts"

@@ -3,7 +3,7 @@ import type { WinKey } from './keys.ts';
 import type { Spec } from './desk.ts';
 import type { CarnivalView } from '../game/carnival.ts';
 import type { Stats } from '../browser/messages.ts';
-import { desk, macros, my, scene } from './state.ts';
+import { desk, keymap, macros, my, scene } from './state.ts';
 import { bagTab, equipWindow, inventoryWindow, itemOf, tabOf } from './bag.ts';
 import { statDetail, statWindow } from './statwindow.ts';
 import { skillBook, skillWindow } from './skillwindow.ts';
@@ -159,7 +159,13 @@ export function signature(kind: string) {
         tradeTab,
       ]);
     case 'settings':
-      return JSON.stringify([volume(), my.uiSize, soundOn(), el('where').classList.contains('nomap')]);
+      return JSON.stringify([
+        volume(),
+        my.uiSize,
+        keymap.bufferJumps,
+        soundOn(),
+        el('where').classList.contains('nomap'),
+      ]);
     case 'keys':
       return JSON.stringify([
         s.items.filter((i) => tabOf(i) === 2 && i.slot > 0),
@@ -207,6 +213,9 @@ export function update(s: Stats) {
       tone(1150, 0.18);
     }
   }
+  // Ledger retains unchanged lists. HP and XP reports need no new icon
+  // requests or DOM replacements on the quick slots.
+  const changed = my.stats?.items !== s.items || my.stats?.skills !== s.skills;
   my.stats = s;
   statusBar(s);
   if (!s.hp) {
@@ -215,5 +224,5 @@ export function update(s: Stats) {
   }
   if (!s.admin) desk.close('admin');
   refreshWindows();
-  refreshDock();
+  if (changed) refreshDock();
 }

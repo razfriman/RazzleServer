@@ -3,6 +3,8 @@
 // an administrator, ban, mute and kick, resolve reports, read the audit log
 // and change the live server settings. Everything it changes is written to
 // the same audit log as in-game administrator actions.
+import { worldRequest } from './world.ts';
+import { inspector } from './inspector.ts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
@@ -124,6 +126,8 @@ export class Portal {
     if (!session) throw new Problem(401, 'Sign in to continue.');
     const store = this.runtime.store;
     const actor = session.name + ' (portal)';
+    if (url.pathname.startsWith('/admin/api/inspect/'))
+      return inspector(this.runtime, route, url, body, actor, Problem);
     let match: RegExpExecArray | null;
     switch (route) {
       case 'POST /logout':
@@ -131,6 +135,11 @@ export class Portal {
         return { ok: true, cookie: `${COOKIE}=; Path=/admin; HttpOnly; SameSite=Strict; Max-Age=0` };
       case 'GET /me':
         return { name: session.name, account: session.account };
+      case 'GET /world':
+      case 'POST /world':
+        return worldRequest(this.runtime, url, post, body, actor, (status, message) => {
+          throw new Problem(status, message);
+        });
       case 'GET /overview':
         return this.overview();
       case 'GET /players':
@@ -273,6 +282,7 @@ export class Portal {
       );
     }
     this.failures.forget(key);
+    for (const [key, session] of this.sessions) if (session.expires < now) this.sessions.delete(key);
     const id = randomBytes(32).toString('base64url');
     this.sessions.set(id, { account: account.id, name: account.name, expires: now + IDLE });
     this.runtime.store.audit(account.name + ' (portal)', 'sign in', 'from ' + key);
@@ -335,11 +345,11 @@ export class Portal {
     const snapshot = runtime.snapshot();
     return {
       ...runtime.store.counts(),
-      online: this.players().length,
+      online: snapshot.channels.reduce((total, ch) => total + ch.players, 0),
       uptime: Date.now() - this.started,
       memory: snapshot.rssBytes,
       worlds: runtime.config.Worlds.map((w) => {
-        const channels = runtime.channels.filter((ch) => ch.world === w);
+        const channels = snapshot.channels.filter((ch) => ch.world === w.Id);
         return {
           id: w.Id,
           name: w.Name,
@@ -347,9 +357,9 @@ export class Portal {
           ticker: w.TickerMessage,
           channels: channels.map((ch) => ({
             index: ch.index + 1,
-            players: ch.online.size,
-            maps: ch.fields.size,
-            monsters: [...ch.fields.values()].reduce((n, f) => n + f.mobs.size, 0),
+            players: ch.players,
+            maps: ch.fields,
+            monsters: ch.monsters,
           })),
         };
       }),

@@ -88,7 +88,6 @@ export const lobby = new Lobby(el<HTMLCanvasElement>('lobby'), el('stage'));
 export const desk = new Desk(el('desk'));
 export const keymap = new keyset.Keymap();
 export const macros = new keyset.Macros();
-export const keys = new Set<string>();
 
 // The minimap folds away and remembers it.
 export const minimap = new Minimap(el<HTMLCanvasElement>('minimap'));

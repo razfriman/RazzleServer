@@ -1,8 +1,19 @@
 // Key bindings: what each key does, saved per character in this browser.
-// Any key outside the fixed movement and system keys can hold an action, a
-// window, a skill or an item such as a potion.
+import { faces } from './faces.ts';
 
-export type ActKey = 'attack' | 'jump' | 'loot' | 'talk' | 'sit' | 'map';
+export type ActKey =
+  | 'attack'
+  | 'jump'
+  | 'loot'
+  | 'talk'
+  | 'sit'
+  | 'map'
+  | 'drop'
+  | 'portal'
+  | 'left'
+  | 'right'
+  | 'up'
+  | 'down';
 export type WinKey =
   | 'items'
   | 'equip'
@@ -30,6 +41,12 @@ export type Binding =
   | { t: 'face'; n: number };
 
 export const actNames: Record<ActKey, string> = {
+  left: 'Move left',
+  right: 'Move right',
+  up: 'Climb / gate',
+  down: 'Climb down',
+  portal: 'Portal',
+  drop: 'Drop down',
   attack: 'Attack',
   jump: 'Jump',
   loot: 'Pick up',
@@ -62,16 +79,61 @@ export const fixed: Record<string, string> = {
   ArrowRight: 'Move',
   ArrowUp: 'Up',
   ArrowDown: 'Down',
-  KeyA: 'Move',
-  KeyD: 'Move',
-  KeyW: 'Up',
-  KeyS: 'Down',
+  NumpadEnter: 'Chat',
   Enter: 'Chat',
   Escape: 'Menu',
   Tab: '',
 };
 
+export const arrows: Record<string, ActKey> = {
+  ArrowLeft: 'left',
+  ArrowRight: 'right',
+  ArrowUp: 'up',
+  ArrowDown: 'down',
+};
+
+// W3C standard gamepad buttons. The left stick shares the D-pad's bindings.
+export const padLayout = [
+  ['Pad0', 'Pad1', 'Pad2', 'Pad3', 'Pad4', 'Pad5', 'Pad6', 'Pad7'],
+  ['Pad8', 'Pad9', 'Pad10', 'Pad11', 'Pad12', 'Pad13', 'Pad14', 'Pad15'],
+];
+const padNames = [
+  'A',
+  'B',
+  'X',
+  'Y',
+  'LB',
+  'RB',
+  'LT',
+  'RT',
+  'View',
+  'Start',
+  'L3',
+  'R3',
+  '↑',
+  '↓',
+  '←',
+  '→',
+];
+const gamepad: Record<string, Binding> = {
+  Pad0: { t: 'act', k: 'jump' },
+  Pad1: { t: 'act', k: 'loot' },
+  Pad2: { t: 'act', k: 'attack' },
+  Pad3: { t: 'act', k: 'talk' },
+  Pad4: { t: 'win', k: 'items' },
+  Pad5: { t: 'win', k: 'skills' },
+  Pad8: { t: 'act', k: 'map' },
+  Pad9: { t: 'win', k: 'menu' },
+  Pad12: { t: 'act', k: 'up' },
+  Pad13: { t: 'act', k: 'down' },
+  Pad14: { t: 'act', k: 'left' },
+  Pad15: { t: 'act', k: 'right' },
+};
 export const defaults: Record<string, Binding> = {
+  KeyA: { t: 'act', k: 'left' },
+  KeyD: { t: 'act', k: 'right' },
+  KeyW: { t: 'act', k: 'up' },
+  KeyS: { t: 'act', k: 'down' },
   KeyX: { t: 'act', k: 'attack' },
   ControlLeft: { t: 'act', k: 'attack' },
   ControlRight: { t: 'act', k: 'attack' },
@@ -93,6 +155,7 @@ export const defaults: Record<string, Binding> = {
   KeyB: { t: 'win', k: 'keys' },
   Backquote: { t: 'win', k: 'admin' },
   F1: { t: 'win', k: 'help' },
+  ...gamepad,
   // The client's row of expressions, one along: F1 is Help here.
   ...Object.fromEntries([2, 3, 4, 5, 6, 7, 1].map((n, i) => [`F${i + 2}`, { t: 'face', n } as Binding])),
 };
@@ -129,47 +192,121 @@ const names: Record<string, string> = {
 };
 /** A short label for a key code, such as "X", "1", "Ctrl" or "`". */
 export function label(code: string) {
+  if (code.startsWith('Pad')) return 'Pad ' + padNames[Number(code.slice(3))];
   if (names[code]) return names[code];
   const m = /^(?:Key|Digit|Numpad)(.+)$/.exec(code);
   return m ? m[1]! : code;
 }
 
+export function isBinding(value: unknown): value is Binding {
+  if (!value || typeof value !== 'object') return false;
+  const b = value as Binding;
+  switch (b.t) {
+    case 'act':
+      return typeof b.k === 'string' && Object.hasOwn(actNames, b.k);
+    case 'win':
+      return typeof b.k === 'string' && Object.hasOwn(winNames, b.k);
+    case 'item':
+    case 'skill':
+      return (
+        Number.isInteger(b.id) &&
+        b.id > 0 &&
+        b.id <= 2147483647 &&
+        (b.t !== 'item' || b.name === undefined || typeof b.name === 'string')
+      );
+    case 'face':
+      return Number.isInteger(b.n) && b.n > 0 && b.n <= faces.length;
+    case 'macro':
+      return Number.isInteger(b.n) && b.n >= 0 && b.n < macroCount;
+    default:
+      return false;
+  }
+}
+
+export const bindable = (code: string) =>
+  /^[A-Z][a-zA-Z0-9]{0,31}$/.test(code) &&
+  !(code in fixed) &&
+  (!code.startsWith('Pad') || padLayout.some((row) => row.includes(code)));
+
+function validMap(value: unknown): value is Record<string, Binding> {
+  return (
+    !!value &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    Object.entries(value).every(([code, b]) => bindable(code) && isBinding(b))
+  );
+}
+
 export class Keymap {
   private map: Record<string, Binding> = { ...defaults };
   private owner = '';
+  private jumpAssist = true;
+  get bufferJumps() {
+    return this.jumpAssist;
+  }
+  set bufferJumps(enabled: boolean) {
+    this.jumpAssist = enabled;
+    this.save();
+  }
   load(owner: string) {
+    this.jumpAssist = true;
     this.owner = owner;
     this.map = { ...defaults };
     try {
-      const saved = localStorage.getItem('razzle.keys.v1.' + owner);
-      if (saved) {
-        this.map = JSON.parse(saved) as Record<string, Binding>;
-        // Windows, actions and expressions added since the save get their default key when it is free.
-        const held = Object.values(this.map);
-        for (const [code, b] of Object.entries(defaults))
-          if (b.t !== 'item' && !held.some((h) => same(h, b)) && !this.map[code]) this.map[code] = b;
+      const saved = localStorage.getItem('razzle.keys.v2.' + owner);
+      if (saved) this.restore(saved, false);
+      else {
+        const old: unknown = JSON.parse(localStorage.getItem('razzle.keys.v1.' + owner) ?? 'null');
+        if (validMap(old)) {
+          // Movement used to be fixed. Preserve the old character's custom keys.
+          this.map = {
+            ...old,
+            ...gamepad,
+            KeyA: defaults.KeyA!,
+            KeyD: defaults.KeyD!,
+            KeyW: defaults.KeyW!,
+            KeyS: defaults.KeyS!,
+          };
+        }
       }
     } catch {
       // Keep the defaults when storage is unavailable or the save is damaged.
     }
   }
+  serialize() {
+    return JSON.stringify({ version: 2, bindings: this.map, bufferJumps: this.jumpAssist });
+  }
+  restore(text: string, save = true) {
+    try {
+      const file = JSON.parse(text) as { version: unknown; bindings: unknown; bufferJumps?: boolean };
+      if (file.version !== 2 || !validMap(file.bindings)) return false;
+      if (file.bufferJumps !== undefined && typeof file.bufferJumps !== 'boolean') return false;
+      this.jumpAssist = file.bufferJumps ?? true;
+      this.map = file.bindings;
+      if (save) this.save();
+      return true;
+    } catch {
+      return false;
+    }
+  }
   private save() {
     try {
-      localStorage.setItem('razzle.keys.v1.' + this.owner, JSON.stringify(this.map));
+      localStorage.setItem('razzle.keys.v2.' + this.owner, this.serialize());
     } catch {
       // Bindings still work for this visit.
     }
   }
   get(code: string): Binding | undefined {
-    return this.map[code];
+    return Object.hasOwn(this.map, code) ? this.map[code] : undefined;
   }
   set(code: string, b: Binding | undefined) {
-    if (code in fixed) return;
+    if (!bindable(code)) return;
     if (b) this.map[code] = b;
     else delete this.map[code];
     this.save();
   }
   reset() {
+    this.jumpAssist = true;
     this.map = { ...defaults };
     this.save();
   }
@@ -181,9 +318,9 @@ export class Keymap {
 
 export const same = (a: Binding, b: Binding) =>
   a.t === b.t &&
-  ('k' in a
+  (a.t === 'act' || a.t === 'win'
     ? a.k === (b as typeof a).k
-    : 'n' in a
+    : a.t === 'face' || a.t === 'macro'
       ? a.n === (b as typeof a).n
       : a.id === (b as typeof a).id);
 

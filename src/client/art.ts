@@ -2,6 +2,7 @@
 // optional: until an asset arrives, or when no client archive is installed,
 // callers fall back to the built-in pixel sprites.
 import type { Look, LookFrame, MapScene, SkillArt, Sprite } from '../wz/assets.ts';
+import { ArtCache } from './cache.ts';
 import { figures } from './kept.ts';
 import { packOf, unpacker } from './packs.ts';
 export type { Look, MapScene, SkillArt, Sprite };
@@ -44,6 +45,7 @@ export function setArtMode(next: ArtMode) {
   } catch {
     // The choice lasts for this visit.
   }
+  fetching.clear();
   images.clear();
   blobs.clear();
   packs.clear();
@@ -61,12 +63,15 @@ interface Entry {
   img?: HTMLImageElement;
   ready: boolean;
 }
-const images = new Map<string, Entry>();
+// Estimated RGBA bytes, independent of compressed file size. In-flight
+// images are separate so cache pressure cannot restart an active download.
+const fetching = new Map<string, Entry>();
+const images = new ArtCache<Entry>(8192, 128 * 1024 * 1024);
 /** Pictures that came in a pack and have not been drawn yet. */
-const blobs = new Map<string, Blob>();
-const packs = new Map<string, Promise<void>>();
+const blobs = new ArtCache<Blob>(8192, 24 * 1024 * 1024);
+const packs = new ArtCache<Promise<void>>(1024);
 const path = (src: string) => src.split('/').map(encodeURIComponent).join('/');
-function decode(entry: Entry, url: string, done?: () => void) {
+function decode(src: string, entry: Entry, url: string, done?: () => void) {
   const img = (entry.img = new Image());
   img.src = url;
   void img
@@ -75,25 +80,30 @@ function decode(entry: Entry, url: string, done?: () => void) {
       () => (entry.ready = true),
       () => (entry.ready = img.complete && img.naturalWidth > 0),
     )
-    .finally(done);
+    .finally(() => {
+      done?.();
+      if (fetching.get(src) !== entry) return;
+      fetching.delete(src);
+      images.set(src, entry, Math.max(1, img.naturalWidth * img.naturalHeight * 4));
+    });
 }
 function start(src: string, entry: Entry) {
   const blob = blobs.get(src);
-  if (!blob) return decode(entry, '/wz/png/' + path(src) + artQuery());
+  if (!blob) return decode(src, entry, '/wz/png/' + path(src) + artQuery());
   blobs.delete(src);
   const url = URL.createObjectURL(blob);
-  decode(entry, url, () => URL.revokeObjectURL(url));
+  decode(src, entry, url, () => URL.revokeObjectURL(url));
 }
 export function image(src: string) {
-  let entry = images.get(src);
+  let entry = images.get(src) ?? fetching.get(src);
   if (!entry) {
-    images.set(src, (entry = { ready: false }));
+    fetching.set(src, (entry = { ready: false }));
     const pack = blobs.has(src) ? undefined : packOf(src);
     if (!pack) start(src, entry);
     else {
       const waiting = entry;
       // Whatever the pack turned out not to hold is asked for by itself.
-      void open(pack).then(() => waiting.img ?? (images.get(src) === waiting && start(src, waiting)));
+      void open(pack).then(() => waiting.img ?? (fetching.get(src) === waiting && start(src, waiting)));
     }
   }
   return entry.ready ? entry.img : undefined;
@@ -110,10 +120,10 @@ async function unpack(id: string) {
   if (!r.ok || !r.body) return;
   const feed = unpacker(({ src, type, body }) => {
     if (mode !== asked) return;
-    const entry = images.get(src);
-    if (entry?.img) return;
+    const entry = fetching.get(src);
+    if (entry?.img || images.has(src)) return;
     // An empty one is large, and comes by itself.
-    if (body.length) blobs.set(src, new Blob([body as Uint8Array<ArrayBuffer>], { type }));
+    if (body.length) blobs.set(src, new Blob([body as Uint8Array<ArrayBuffer>], { type }), body.length);
     if (entry) start(src, entry);
   });
   const reader = r.body.getReader();
@@ -128,18 +138,20 @@ async function patiently(url: string, tries = 6): Promise<Response> {
   return patiently(url, tries - 1);
 }
 // JSON documents keyed by URL: undefined while loading, null when missing.
-const docs = new Map<string, unknown>();
+const docs = new ArtCache<unknown>(2048);
 const pending = new Map<string, Promise<unknown>>();
 export function load<T>(url: string): T | undefined {
   if (!available) return;
-  if (docs.has(url)) return (docs.get(url) ?? undefined) as T | undefined;
-  docs.set(url, undefined);
+  const doc = docs.get(url);
+  if (doc !== undefined) return (doc ?? undefined) as T | undefined;
+  if (pending.has(url)) return;
   pending.set(
     url,
     patiently(url + '?v=' + version)
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null)
       .then((v) => {
+        pending.delete(url);
         docs.set(url, v);
         return v;
       }),
@@ -148,7 +160,8 @@ export function load<T>(url: string): T | undefined {
 }
 /** Wait for a document to load; undefined when it is missing. */
 export async function ready<T>(url: string): Promise<T | undefined> {
-  load(url);
+  const cached = load<T>(url);
+  if (cached !== undefined) return cached;
   return ((await pending.get(url)) ?? undefined) as T | undefined;
 }
 export const scene = (id: number) => load<MapScene>(`/wz/map/${id}.json`);

@@ -35,6 +35,11 @@ export interface Portal {
   Script?: string;
 }
 export interface MapInfo {
+  /** Channel-specific overlays, separate from the immutable cache. */
+  climbs?: import('../browser/messages.ts').Ladder[];
+  additions?: import('./reactors.ts').ReactorSpawn[];
+  music?: string;
+  zones?: { x: number; y: number; x2: number; y2: number; kind: 'safe' | 'restricted' }[];
   FieldLimit?: number;
   IsUnableToChangeChannel?: boolean;
   IsScrollDisable?: boolean;
@@ -346,10 +351,17 @@ export function loadData(folder: string) {
       return undefined;
     }
   }
-  function table<T>(file: string) {
-    const entries = read<{ Data: Record<string, T> }>(file).Data;
+  function table<T>(file: string, entries = read<{ Data: Record<string, T> }>(file).Data) {
     return new Map(Object.entries(entries).map(([key, val]) => [Number(key), val]));
   }
+  const mobSkills = read<{ Data: Record<string, Record<number, MobSkill>>; Carnival?: CarnivalTables }>(
+    'MobSkills',
+  );
+  const skills = read<{
+    Data: Record<string, Record<number, Skill>>;
+    Masters?: Record<string, number>;
+    Requirements?: Record<string, Record<number, number>>;
+  }>('Skills');
   const creation = read<Creation>('CreationData');
   const items = table<ItemInfo>('Items');
   const names = read<{
@@ -384,19 +396,11 @@ export function loadData(folder: string) {
     npcs,
     items,
     mobs: table<MobInfo>('Mobs'),
-    mobSkills: table<Record<number, MobSkill>>('MobSkills'),
-    carnival: read<{ Carnival?: CarnivalTables }>('MobSkills').Carnival ?? { Curses: [], Guardians: [] },
-    skills: table<Record<number, Skill>>('Skills'),
-    skillMasters: new Map(
-      Object.entries(read<{ Masters?: Record<string, number> }>('Skills').Masters ?? {}).map(
-        ([k, v]) => [Number(k), v],
-      ),
-    ),
-    skillReqs: new Map(
-      Object.entries(
-        read<{ Requirements?: Record<string, Record<number, number>> }>('Skills').Requirements ?? {},
-      ).map(([k, v]) => [Number(k), v]),
-    ),
+    mobSkills: table('MobSkills', mobSkills.Data),
+    carnival: mobSkills.Carnival ?? { Curses: [], Guardians: [] },
+    skills: table('Skills', skills.Data),
+    skillMasters: new Map(Object.entries(skills.Masters ?? {}).map(([k, v]) => [Number(k), v])),
+    skillReqs: new Map(Object.entries(skills.Requirements ?? {}).map(([k, v]) => [Number(k), v])),
     creation,
     forbidden: new Set(creation.ForbiddenNames.map((x) => x.toLowerCase())),
     names,

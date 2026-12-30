@@ -26,7 +26,7 @@ export class Minimap {
   private retry?: ReturnType<typeof setTimeout>;
   private tries = 0;
   /** What the last picture showed: the markers, over which base and with which NPCs. */
-  private shown = '';
+  private readonly shown: number[] = [];
   private shownOn?: HTMLCanvasElement;
   private shownNpcs?: MapView['npcs'];
   constructor(canvas: HTMLCanvasElement) {
@@ -204,7 +204,7 @@ export class Minimap {
     return { x: (p.x - x) * scale + pad, y: (p.y - y) * scale + pad };
   }
   /** Mark NPCs, other players and you. */
-  draw(me: Point, players: Point[]) {
+  draw(me: Point, players: Point[], self: Point) {
     const c = this.ctx;
     if (!this.base || !this.field) return;
     const { cw, ch, w, h } = this.box;
@@ -214,13 +214,21 @@ export class Minimap {
     view.x = Math.round(Math.min(cw - w, Math.max(0, mine.x - w / 2)) * this.dpr) / this.dpr;
     view.y = Math.round(Math.min(ch - h, Math.max(0, mine.y - h / 2)) * this.dpr) / this.dpr;
     // Nothing to do while every marker stays within a fraction of a pixel.
-    const spots = [me, ...players].map((p) => {
-      const a = this.at(p);
-      return Math.round(a.x * this.dpr * 2) + ',' + Math.round(a.y * this.dpr * 2);
-    });
-    const now = spots.join(' ');
-    if (this.shown === now && this.shownOn === this.base && this.shownNpcs === this.field.npcs) return;
-    this.shown = now;
+    // Compare numeric markers in place instead of allocating a string
+    // and two arrays every animation frame, even on a motionless map.
+    let same = this.shownOn === this.base && this.shownNpcs === this.field.npcs;
+    let offset = 0;
+    const record = (a: Point) => {
+      const x = Math.round(a.x * this.dpr * 2),
+        y = Math.round(a.y * this.dpr * 2);
+      if (this.shown[offset] !== x || this.shown[offset + 1] !== y) same = false;
+      this.shown[offset++] = x;
+      this.shown[offset++] = y;
+    };
+    record(mine);
+    for (const p of players) if (p !== self) record(this.at(p));
+    if (same && this.shown.length === offset) return;
+    this.shown.length = offset;
     this.shownOn = this.base;
     this.shownNpcs = this.field.npcs;
     c.setTransform(1, 0, 0, 1, 0, 0);
@@ -238,7 +246,7 @@ export class Minimap {
       c.stroke();
     };
     for (const n of this.field.npcs) dot(n, '#6ee07a', 2.2, 1);
-    for (const p of players) dot(p, '#ff5c5c', 3);
+    for (const p of players) if (p !== self) dot(p, '#ff5c5c', 3);
     // You: a gold marker with a white ring, easy to find at a glance.
     const a = mine;
     c.fillStyle = '#ffffffcc';

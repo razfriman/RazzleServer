@@ -12,6 +12,7 @@ export function brief(ms: number) {
   return s >= 3600 ? Math.floor(s / 3600) + 'h' : s >= 60 ? Math.floor(s / 60) + 'm' : String(s);
 }
 export class Timers {
+  private animation?: number;
   private buffs: Running[] = [];
   private cooldowns = new Map<number, Running>();
   private readonly row: HTMLElement;
@@ -29,7 +30,6 @@ export class Timers {
     this.slots = slots;
     this.picture = picture;
     this.cancel = cancel;
-    setInterval(() => this.draw(), 200);
   }
   set(buffs: Timer[], cooldowns: Timer[]) {
     const now = performance.now();
@@ -52,12 +52,17 @@ export class Timers {
     };
     return e;
   }
+  remaining(id: number, now: number) {
+    return Math.max(0, (this.cooldowns.get(id)?.end ?? now) - now);
+  }
   draw() {
     const now = performance.now();
+    let active = false;
     for (const [i, b] of this.buffs.entries()) {
       const e = this.row.children[i] as HTMLElement | undefined;
       if (!e) continue;
       const left = Math.max(0, b.end - now);
+      if (left) active = true;
       e.style.setProperty('--spent', String(1 - Math.min(1, left / b.total)));
       e.classList.toggle('ending', left < 10000);
       const label = brief(left);
@@ -82,7 +87,16 @@ export class Timers {
         cap.append(veil);
       }
       veil.style.setProperty('--left', String(Math.min(1, left / c.total)));
-      veil.textContent = brief(left);
+      const label = brief(left);
+      if (veil.textContent !== label) veil.textContent = label;
+      active = true;
+    }
+    // Sleep when no visible animation needs a redraw, including during login.
+    if (active && this.animation === undefined)
+      this.animation = window.setInterval(() => this.draw(), 200);
+    else if (!active && this.animation !== undefined) {
+      clearInterval(this.animation);
+      this.animation = undefined;
     }
   }
 }

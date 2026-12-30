@@ -19,6 +19,13 @@ export class Turf {
   private readonly pieces: Piece[];
   private tiles = new Map<string, Still | undefined>();
   private scale = 0;
+  private visible?: {
+    left: number;
+    right: number;
+    top: number;
+    bottom: number;
+    tiles: { x: number; y: number; picture: Still }[];
+  };
   constructor(pieces: Piece[]) {
     this.pieces = pieces;
   }
@@ -31,23 +38,43 @@ export class Turf {
     this.scale = scale;
     const dx = Math.round(ox * scale),
       dy = Math.round(oy * scale);
-    const old = this.tiles;
-    this.tiles = new Map();
+    const left = Math.floor(-dx / side),
+      right = Math.ceil((width - dx) / side);
+    const top = Math.floor(-dy / side),
+      bottom = Math.ceil((height - dy) / side);
+    const last = this.visible;
+    // A moving camera usually sees exactly the same tiles as the preceding
+    // frame. Only update cache order when a tile edge crosses the viewport.
+    if (
+      !last ||
+      left !== last.left ||
+      right !== last.right ||
+      top !== last.top ||
+      bottom !== last.bottom
+    ) {
+      const tiles = [];
+      let count = 0;
+      for (let j = top; j < bottom; j++)
+        for (let i = left; i < right; i++) {
+          const key = i + ',' + j;
+          const picture = this.tiles.has(key) ? this.tiles.get(key) : this.bake(i, j);
+          this.tiles.delete(key);
+          this.tiles.set(key, picture);
+          count++;
+          if (picture) tiles.push({ x: i * side, y: j * side, picture });
+        }
+      while (this.tiles.size > Math.max(48, count)) {
+        const key = this.tiles.keys().next().value!;
+        const tile = this.tiles.get(key);
+        if (tile) release(tile);
+        this.tiles.delete(key);
+      }
+      this.visible = { left, right, top, bottom, tiles };
+    }
     c.save();
     c.setTransform(1, 0, 0, 1, 0, 0);
-    for (let j = Math.floor(-dy / side); j * side + dy < height; j++)
-      for (let i = Math.floor(-dx / side); i * side + dx < width; i++) {
-        const key = i + ',' + j;
-        const tile = old.has(key) ? old.get(key) : this.bake(i, j);
-        old.delete(key);
-        this.tiles.set(key, tile);
-        if (tile) c.drawImage(tile, i * side + dx, j * side + dy);
-      }
+    for (const tile of this.visible!.tiles) c.drawImage(tile.picture, tile.x + dx, tile.y + dy);
     c.restore();
-    // Tiles just out of view stay, for whoever paces back and forth.
-    for (const [key, tile] of [...old].reverse())
-      if (this.tiles.size < 48) this.tiles.set(key, tile);
-      else if (tile) release(tile);
   }
   /** One tile, or nothing where there is no turf. */
   private bake(i: number, j: number): Still | undefined {
@@ -65,5 +92,6 @@ export class Turf {
   close() {
     for (const tile of this.tiles.values()) if (tile) release(tile);
     this.tiles.clear();
+    this.visible = undefined;
   }
 }

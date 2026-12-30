@@ -18,6 +18,7 @@ export type RockResult = 'changed' | 'offline' | 'unreachable' | 'forbidden' | '
 export type Signal =
   /** The player is on a new map. */
   | { type: 'entered' }
+  | { type: 'terrain' }
   /** Something the stat, skill, quest or item windows show has changed. */
   | { type: 'stats' }
   /** A buff began or ended. */

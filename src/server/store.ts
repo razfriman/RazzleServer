@@ -345,6 +345,40 @@ export class Store {
   saveTrade(a: Character, b: Character) {
     this.now(() => this.keep([this.write(a), this.write(b)]));
   }
+  worldEdits() {
+    return this.prepare('SELECT world,channel,map,edits FROM world_edits').all() as unknown as {
+      world: number;
+      channel: number;
+      map: number;
+      edits: string;
+    }[];
+  }
+  /** A durable channel overlay and its audit entry are a single commit. */
+  saveWorldEdits(
+    world: number,
+    channel: number,
+    map: number,
+    edits: string,
+    actor: string,
+    detail: string,
+  ) {
+    this.together(() => {
+      if (edits === '[]')
+        this.prepare('DELETE FROM world_edits WHERE world=? AND channel=? AND map=?').run(
+          world,
+          channel,
+          map,
+        );
+      else
+        this.prepare('INSERT OR REPLACE INTO world_edits(world,channel,map,edits) VALUES(?,?,?,?)').run(
+          world,
+          channel,
+          map,
+          edits,
+        );
+      this.audit(actor, 'world edit', `World ${world} · Ch ${channel + 1} · Map ${map} · ${detail}`);
+    });
+  }
   /** Record an administrator's action. */
   audit(actor: string, action: string, detail: string) {
     this.prepare('INSERT INTO audit(at,actor,action,detail) VALUES(?,?,?,?)').run(
@@ -419,6 +453,75 @@ export class Store {
     ).get(id) as AccountRow | undefined;
     if (row) row.banned = row.banned >= forever ? Infinity : row.banned;
     return row;
+  }
+  /** Indexed prefix lookups for the palette. Keep wildcards literal and searches bounded. */
+  findPrincipals(prefix: string, worlds: number[]) {
+    const like = prefix.replace(/[\\%_]/g, (c) => '\\' + c) + '%';
+    const accounts = this.prepare(
+      "SELECT id,name FROM accounts WHERE name LIKE ? ESCAPE '\\' ORDER BY name LIMIT 6",
+    ).all(like) as unknown as { id: number; name: string }[];
+    const chars = this.prepare(
+      "SELECT id,name,world FROM characters WHERE world=? AND name LIKE ? ESCAPE '\\' ORDER BY name LIMIT 6",
+    );
+    const players = worlds.flatMap((id) => chars.all(id, like)) as unknown as {
+      id: number;
+      name: string;
+      world: number;
+    }[];
+    return { accounts, players };
+  }
+  /** A read must not flush pending saves. Show the last committed character, even during play. */
+  savedCharacter(id: number): Character | undefined {
+    const row = this.prepare(
+      'SELECT id,account,world,name,level,job,state FROM characters WHERE id=?',
+    ).get(id);
+    if (!row) return;
+    const { state, ...fields } = row;
+    return { ...JSON.parse(String(state)), ...fields, items: this.items('character', id).map(itemOf) };
+  }
+  recentListings(seller: number) {
+    return this.prepare('SELECT * FROM market WHERE seller=? ORDER BY id DESC LIMIT 10')
+      .all(seller)
+      .map(this.marketRow);
+  }
+  recentSupport(character: number) {
+    return this.prepare(
+      `SELECT a.id,a.at,a.actor,a.action,a.detail,s.quest,s.snapshot
+       FROM support_actions s JOIN audit a ON a.id=s.audit
+       WHERE s.character=? ORDER BY s.audit DESC LIMIT 20`,
+    ).all(character) as unknown as (AuditEntry & { quest: number | null; snapshot: string | null })[];
+  }
+  private recordSupport(
+    character: number,
+    actor: string,
+    action: string,
+    detail: string,
+    quest?: number,
+    snapshot?: string,
+  ) {
+    this.audit(actor, action, detail);
+    this.prepare(
+      'INSERT INTO support_actions(audit,character,quest,snapshot) VALUES(last_insert_rowid(),?,?,?)',
+    ).run(character, quest ?? null, snapshot ?? null);
+  }
+  logSupport(character: number, actor: string, action: string, detail: string) {
+    this.together(() => this.recordSupport(character, actor, action, detail));
+  }
+  /** Apply a staged character correction and log it in one transaction. */
+  saveCorrection(
+    c: Character,
+    vault: Storage,
+    actor: string,
+    action: string,
+    detail: string,
+    quest?: number,
+    snapshot?: string,
+  ) {
+    this.now(() => {
+      if (this.waiting.has(c.id) || !this.keep([this.write(c), this.writeVault(c, vault)]))
+        throw Error('Unable to save corrected inventory');
+      this.recordSupport(c.id, actor, action, detail, quest, snapshot);
+    });
   }
   /** Every character on an account, in every world. */
   characters(account: number): CharacterRow[] {

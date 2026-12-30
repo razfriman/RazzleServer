@@ -20,7 +20,7 @@ With the archive the login screens use the client's login field as scenery, with
 
 ## Controls
 
-These are the default keys. Every key except movement, Enter, Esc and Tab can be rebound.
+These are the default keys. Arrow keys, Enter, Esc and Tab remain available for movement, chat and menus. You can rebind W, A, S and D.
 
 | Action | Keyboard |
 | --- | --- |
@@ -37,6 +37,14 @@ These are the default keys. Every key except movement, Enter, Esc and Tab can be
 | Admin tools (administrators only) | ` |
 | Chat | Enter (see below for party, guild and whispers) |
 | Close the front window, or open the menu | Esc |
+
+### Controllers and input timing
+
+With a standard gamepad connected, press a button to activate it. The left stick and D-pad move and climb. Using Xbox-style labels, **A** jumps, **X** attacks, **B** picks up items and **Y** talks. The bumpers open inventory and skills. **View** toggles the minimap and **Start** opens the menu. In dialogue or menus, navigate with the D-pad, choose with **A** and go back with **B** where closing is allowed.
+
+In **Key setting → Controller**, assign buttons like any other key. Several inputs can share an action. Replacing an occupied key asks for confirmation, and dragging between two keys swaps them. Touch buttons keep their labelled actions even after changing keyboard bindings. **Export** saves this character’s keyboard and controller bindings and jump setting to a JSON file. **Import** loads that layout for the current character. It references macro slots, so configure the macros themselves on the destination character.
+
+Held attack, pickup and skill buttons repeat once per action, even when pressed on two devices at once. A tap near the end of an attack or skill cooldown waits up to 110 ms for readiness. **Settings → Controls → Jump on landing** also remembers a jump tapped up to 110 ms before touchdown. Opening a modal, changing fields or leaving the tab clears pending taps. The server checks movement and cooldowns when actions arrive.
 
 ### Buffs, cooldowns and chat balloons
 
