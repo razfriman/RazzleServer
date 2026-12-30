@@ -25,6 +25,7 @@ interface Follower extends Body {
   idleSince: number;
   nextHunger: number;
   goal?: Drop;
+  course?: { map: number; letter: number; started: number };
 }
 // The original slot keeps owner * 4. Extra slots sit above every 32-bit
 // owner's pets, doors, summons and stalls. Position changes never change IDs.
@@ -102,6 +103,7 @@ export class Companions {
     for (const pet of this.pets) {
       Object.assign(pet, this.p.body);
       pet.goal = undefined;
+      if (pet.course?.map !== this.p.c.map) pet.course = undefined;
     }
   }
   /** Follow the Lead lets three pets follow. Before the lesson a new
@@ -137,7 +139,24 @@ export class Companions {
   lead(uid: number) {
     const at = this.order(uid) - 1;
     if (at <= 0) return;
+    this.pets[0]!.course = undefined;
     this.pets.unshift(this.pets.splice(at, 1)[0]!);
+    this.p.stats();
+  }
+  // Training belongs to this particular outing with this lead pet. Dismissing
+  // it, changing leaders, leaving the map or disconnecting ends the run.
+  get course() {
+    return this.pets[0]?.course;
+  }
+  startCourse(letter: number) {
+    if (this.pets[0]) this.pets[0].course = { map: this.p.c.map, letter, started: this.p.channel.now() };
+  }
+  finishCourse(amount: number) {
+    const pet = this.pets[0];
+    if (!pet?.course) return;
+    pet.course = undefined;
+    this.grow(amount);
+    this.p.dirty = true;
     this.p.stats();
   }
   activePets() {
