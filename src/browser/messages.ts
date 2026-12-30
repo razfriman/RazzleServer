@@ -1,5 +1,6 @@
 import type { CarnivalView } from '../game/carnival.ts';
 import type { CoconutView, QuizView, SnowballView } from '../game/gmevents.ts';
+import type { inbox } from '../game/mail.ts';
 import type { marketView } from '../game/market.ts';
 import type { MobShow } from '../game/mobai.ts';
 import type { journal } from '../game/quests.ts';
@@ -276,6 +277,23 @@ export const command = z.discriminatedUnion('type', [
     uid: uid.optional(),
     quantity: z.int().min(1).max(32767).optional(),
     amount: z.int().min(1).max(2147483647).optional(),
+  }),
+  z.object({
+    type: z.literal('mail'),
+    request: z.discriminatedUnion('op', [
+      z.object({ op: z.literal('open') }),
+      z.object({ op: z.literal('claim'), id: uid }),
+      z.object({ op: z.literal('return'), id: uid }),
+      z.object({ op: z.literal('recall'), id: uid }),
+      z.object({
+        op: z.literal('send'),
+        seal: uid,
+        to: z.string().trim().min(1).max(12),
+        note: line(160),
+        meso: id,
+        attachment: z.object({ uid, quantity: z.int().min(1).max(32767) }).optional(),
+      }),
+    ]),
   }),
   // The Trading Post: browse a tab, sell from the bag, buy, and collect or take back.
   z.object({
@@ -799,6 +817,8 @@ export type Event =
   | { type: 'snowball'; view?: SnowballView }
   | { type: 'kicked' | 'broadcast'; text: string }
   | ({ type: 'cash' } & ReturnType<typeof cashView>)
+  | { type: 'mailbox' }
+  | ({ type: 'mail'; sent?: boolean; error?: string } & ReturnType<typeof inbox>)
   | ({ type: 'market' } & ReturnType<typeof marketView>)
   | {
       type: 'moderation';

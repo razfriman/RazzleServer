@@ -6977,3 +6977,75 @@ body.boss-bar #quiz-card {
 .petwords .chip:hover {
   border-color: #f0a24a;
 }
+
+/* Mail uses the same frame and tabs as the Trading Post. */
+.w.w-mail {
+  width: min(492px, calc(100vw / var(--ui, 1) - 10px));
+}
+.w-mail article {
+  padding: 9px;
+  border-radius: 7px;
+  background: #fff;
+  color: #213652;
+}
+.w-mail .post-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.w-mail .post-row small {
+  margin-left: auto;
+  color: #546780;
+}
+.w-mail .grow {
+  flex: 1;
+}
+.w-mail .post-icon img {
+  max-width: 32px;
+  max-height: 32px;
+}
+.w-mail article .letter {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-align: left;
+  margin: 6px 0;
+  padding: 0;
+  user-select: text;
+}
+.w-mail .post-error {
+  color: #9e3321;
+  font-weight: 800;
+  margin: 5px 0;
+}
+.w-mail .post-compose {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 9px;
+  padding: 10px;
+}
+.w-mail .post-compose label {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+  color: #384a65;
+  font-weight: 800;
+}
+.w-mail .post-compose label:has(textarea),
+.w-mail .post-compose button {
+  grid-column: 1/-1;
+}
+.w-mail .post-compose :is(input, select, textarea) {
+  min-width: 0;
+  width: 100%;
+  font: inherit;
+  padding: 6px;
+  border: 1px solid #a4b4c8;
+  color: #112b4e;
+  background: #fff;
+  border-radius: 6px;
+  resize: none;
+}
+.w-mail .post-compose input:disabled {
+  background: #e5ebf5;
+}

@@ -9,7 +9,8 @@ import { close, panel } from './panel.ts';
 import { Predictor } from './predict.ts';
 import { music, sfx } from './sound.ts';
 import { refreshDock } from './keyboard.ts';
-import { refreshWindows, signature, signatures, update } from './windows.ts';
+import { receiveMail } from './mail.ts';
+import { openWindow, refreshWindows, signature, signatures, update } from './windows.ts';
 import { announce, clock, ticker } from './notices.ts';
 import { faces } from './faces.ts';
 import { community, profileWindow } from './friends.ts';
@@ -83,6 +84,7 @@ function receive(msg: Message) {
       my.pending = undefined;
       reset();
       my.stats = undefined;
+      receiveMail();
       my.roster = msg;
       el('log').replaceChildren();
       if (my.pendingCreate && msg.characters.length) {
@@ -252,6 +254,12 @@ function receive(msg: Message) {
         catalog: msg.catalog ?? my.cashData?.catalog,
       };
       refreshWindows('cash');
+      break;
+    case 'mailbox':
+      openWindow('mail');
+      break;
+    case 'mail':
+      receiveMail(msg);
       break;
     case 'market':
       my.marketData = msg;
