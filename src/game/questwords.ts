@@ -6,6 +6,18 @@ import type { QuestData } from './questdata.ts';
 type Patch = (q: QuestData) => void;
 
 const words = new Map<number, Patch>([
+  // The nest's original world interaction consumed the egg. The cached
+  // quest omits that check, so require and consume it at hand-in instead.
+  [
+    3706,
+    (q) => {
+      const egg = 4001094;
+      const needs = (q.check[1].items ??= []);
+      if (!needs.some(([id]) => id === egg)) needs.push([egg, 1]);
+      const rewards = (q.act[1].items ??= []);
+      if (!rewards.some((i) => i.id === egg && i.count < 0)) rewards.push({ id: egg, count: -1 });
+    },
+  ],
   // Fanzy's Red Furball: a stray Korean place name in the journal.
   [2104, (q) => void (q.text[1] = q.text[1].replace('엘리니아', ' '))],
   // The Storybook on Hongbu and Nolbu: the English line, then its Korean twin.

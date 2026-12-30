@@ -48,7 +48,11 @@ function defeat(finalHit: Player, m: Mob) {
       best = dealt;
     }
     const amount =
-      (dealt / m.info.MaxHealth) * (m.info.Experience ?? 0) * channel.world.ExperienceRate * taunted;
+      (dealt / m.info.MaxHealth) *
+      (m.info.Experience ?? 0) *
+      channel.world.ExperienceRate *
+      channel.expBonus *
+      taunted;
     const group = p.social
       .nearby(p)
       .filter((q) => q === p || q.c.level >= Math.min(p.c.level, m.info.Level) - 5);
@@ -75,7 +79,7 @@ function defeat(finalHit: Player, m: Mob) {
   const drops = rollLoot(
     channel.loot,
     m.spawn.MapleId,
-    channel.world.DropRate * taunted,
+    channel.world.DropRate * channel.dropBonus * taunted,
     channel.world.MesoRate,
     channel.random,
     (quest, item) => wantsItem(owner, quest, item),
@@ -178,7 +182,10 @@ export function attack(p: Player, swing: Swing) {
       // The second half of the hits are Shadow Partner's, weaker than the thief's own.
       const limit =
         j >= Math.ceil(hits / 2) && shadowPercent ? Math.ceil((bound * shadowPercent) / 100) : bound;
-      total += Math.min(limit, roll.damage);
+      const hit = Math.min(limit, roll.damage);
+      // Echo also applies when the server's cap exceeds the rolled hit.
+      const echo = id === snipe ? 0 : p.buffs.value(Effect.echo);
+      total += echo ? Math.floor((hit * (100 + echo)) / 100) : hit;
     }
     damage.set(m, total);
   }

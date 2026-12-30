@@ -1,3 +1,4 @@
+import { damageMob, shielded } from './combat.ts';
 import type { Player } from './player.ts';
 import { mobGuard } from './mobai.ts';
 import { near, type Mob } from './field.ts';
@@ -116,11 +117,45 @@ export function cast(p: Player, id: number, level: number) {
   const reagent =
     s.CostItem &&
     c.items.find((i) => i.id === s.CostItem && i.slot > 0 && i.quantity >= (s.ItemCount ?? 1));
-  if (s.CostItem && !reagent) return p.stats();
+  if (s.CostItem && !reagent) {
+    p.notice(
+      'You need ' + (s.ItemCount ?? 1) + ' ' + (p.data.names.Items[s.CostItem] ?? 'skill item') + '.',
+    );
+    return p.stats();
+  }
   if (cooling(p, id)) return p.stats();
   if (!p.ready('skill', 300)) return p.stats();
   const now = p.channel.now();
-  if (id === 2301002 && s.Hp) {
+  if (id === 1000) {
+    // Three Snails uses the level's shell, not the equipped weapon's ammo.
+    const target = ahead(p, 400, (m) => !shielded(p.field, m));
+    if (!target || p.field.zone(p.body.position, 'restricted')) return p.stats();
+    const amount = [0, 10, 25, 40][level];
+    if (!amount) return p.stats();
+    // Pay before a killing blow so a level-up never leaves the caller
+    // holding a reference to a stack from an earlier inventory snapshot.
+    if (reagent) remove(c, reagent, s.ItemCount ?? 1);
+    if (!infinite) c.mp -= s.CostMp ?? 0;
+    p.stats('mp');
+    const damage = target.guard === 140 && (target.guardUntil ?? 0) > now ? 1 : amount;
+    p.field.broadcast({
+      type: 'strike',
+      id: c.id,
+      left: (p.body.stance & 1) === 1,
+      skill: id,
+      targets: [{ at: { ...target.position }, damage }],
+    });
+    damageMob(p, target, damage);
+    return;
+  } else if (id === 1005 && s.Lt && s.Rb) {
+    const origin = p.body.position;
+    for (const member of p.field.players.values()) {
+      const dx = member.body.position.x - origin.x,
+        dy = member.body.position.y - origin.y;
+      if (member.c.hp && dx >= s.Lt.X && dx <= s.Rb.X && dy >= s.Lt.Y && dy <= s.Rb.Y)
+        member.buffs.cast(id, level);
+    }
+  } else if (id === 2301002 && s.Hp) {
     const members = targets(p);
     for (const q of members) {
       const healed = Math.max(1, Math.floor((q.buffs.maxHp * s.Hp) / (100 * members.length)));
