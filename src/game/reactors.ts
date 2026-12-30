@@ -202,14 +202,16 @@ export class Reactors {
   }
   /** What viewers need to draw each reactor. */
   view() {
-    return [...this.list.values()].map((r) => ({
-      id: r.oid,
-      path: r.spawn.kind.path,
-      state: r.state,
-      hits: r.hits,
-      x: r.spawn.x,
-      y: r.spawn.y,
-      flip: r.spawn.flip || undefined,
-    }));
+    return [...this.list.values()]
+      .filter((r) => !(r.spawn.kind.path === 'Reactor/0.img' && r.resetAt))
+      .map((r) => ({
+        id: r.oid,
+        path: r.spawn.kind.path,
+        state: r.state,
+        hits: r.hits,
+        x: r.spawn.x,
+        y: r.spawn.y,
+        flip: r.spawn.flip || undefined,
+      }));
   }
 }

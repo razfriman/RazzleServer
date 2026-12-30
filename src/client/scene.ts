@@ -1,6 +1,6 @@
 import type { Actor, Companion, Frame, MapView, Point, ReactorView } from '../browser/messages.ts';
 import type { SnowballView } from '../game/gmevents.ts';
-import { hero, monster, treasure } from './sprites.ts';
+import { hero, monster, petSprite, treasure } from './sprites.ts';
 import * as art from './art.ts';
 import { figures, measure, words } from './kept.ts';
 import { fitWindow } from './screen.ts';
@@ -563,8 +563,8 @@ export class Scene {
         this.effects.push({ frames, start: performance.now(), at, follow: id, flip: false });
     });
   }
-  petSays(owner: number, act: string, text: string) {
-    this.answers.set(owner * 4, { act, lines: this.wrap(text), start: performance.now() });
+  petSays(owner: number, act: string, text: string, petId = owner * 4) {
+    this.answers.set(petId, { act, lines: this.wrap(text), start: performance.now() });
   }
   private pops: { text: string; at: Point; start: number; color: string }[] = [];
   private camera?: Point;
@@ -698,7 +698,12 @@ export class Scene {
     this.pops = [];
     this.effects = [];
     this.opened = performance.now();
-    this.backdrop.src = field.id < 100000000 ? '/valley.webp' : '/woods.webp';
+    this.backdrop.src =
+      field.id >= 260000000 && field.id <= 260000004
+        ? '/saltwind.svg'
+        : field.id < 100000000
+          ? '/valley.webp'
+          : '/woods.webp';
     this.tune = undefined;
     if (!this.active) {
       this.active = true;
@@ -1049,6 +1054,7 @@ export class Scene {
     }
     if (frames?.length)
       art.animate(c, frames, loop ? now + m.id * 131 : Math.min(t, 1500), x, y, !m.left);
+    else if (m.kind === 'pet') petSprite(c, m.template, x, y, 2, m.left);
     // A pet's hat has a frame for each of the pet's, without their timing.
     if (m.kind === 'pet' && m.hat && frames?.length) {
       const hat = `Character/PetEquip/0${m.hat}.img/${m.template}/`;
@@ -1368,6 +1374,23 @@ export class Scene {
       }
       const idle = art.frames(`${r.path}/${r.state}`);
       if (idle?.length) art.animate(c, idle, now, r.x, r.y, r.flip);
+      else {
+        c.save();
+        c.translate(r.x, r.y);
+        c.fillStyle = '#774831';
+        c.fillRect(-15, -28, 30, 28);
+        c.fillStyle = '#e5a951';
+        c.fillRect(-12, -25, 24, 22);
+        c.strokeStyle = '#8b512e';
+        c.lineWidth = 3;
+        c.beginPath();
+        c.moveTo(-12, -25);
+        c.lineTo(12, -3);
+        c.moveTo(12, -25);
+        c.lineTo(-12, -3);
+        c.stroke();
+        c.restore();
+      }
     }
     for (const n of field.npcs) {
       if (n.x + ox < -80 || n.x + ox > w + 80 || n.y + oy < -40 || n.y + oy > h + 130) continue;

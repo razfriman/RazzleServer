@@ -1,3 +1,4 @@
+import { Publications } from './publications.ts';
 import { WorldEdits } from './worldEdits.ts';
 import { TICKS } from '../client/physics.ts';
 import { Metrics } from './metrics.ts';
@@ -16,6 +17,7 @@ import { Visitors } from './visitors.ts';
 // through the browser server in src/browser/host.ts.
 export class Runtime {
   readonly edits: WorldEdits;
+  readonly publications: Publications;
   readonly metrics = new Metrics();
   readonly config: Config;
   readonly data: Data;
@@ -33,7 +35,7 @@ export class Runtime {
   private steps = 0;
   constructor(config: Config, data = loadData(config.CacheFolder)) {
     this.config = config;
-    this.data = data;
+    this.data = data = { ...data };
     this.settings = new LiveSettings(config, this.channels);
     this.visitors = new Visitors(config.TrustedProxies);
     if (!data.maps.get(config.DefaultMapId)?.Portals.length) throw Error('Invalid DefaultMapId');
@@ -58,10 +60,12 @@ export class Runtime {
       this.art = new ArtLibrary(this.client.archive, config.ReplacementFolder, data, this.store);
     for (const channel of this.channels) {
       channel.look = (mob) => this.client?.mobGait(mob);
-      channel.reactors = (map) => this.client?.reactors(map) ?? [];
-      channel.reactorKind = (id) => this.client?.reactorKind(id);
+      channel.reactors = (map) =>
+        this.client?.reactors(map) ?? data.mechanics?.maps[map]?.reactors ?? [];
+      channel.reactorKind = (id) => this.client?.reactorKind(id) ?? data.mechanics?.templates[id];
     }
     this.edits = new WorldEdits(this);
+    this.publications = new Publications(this);
   }
   channel(world: number, index: number) {
     return this.channels.find((ch) => ch.world.Id === world && ch.index === index);
@@ -109,7 +113,10 @@ export class Runtime {
    */
   step(now: number) {
     this.steps++;
-    if (this.steps % TICKS === 0) this.edits.tick(now);
+    if (this.steps % TICKS === 0) {
+      this.edits.tick(now);
+      this.publications.tick(now);
+    }
     this.channels.forEach((channel, i) => {
       if ((this.steps + i * 7) % TICKS === 0) channel.guard('Channel failed', () => channel.tick(now));
       channel.step(now);

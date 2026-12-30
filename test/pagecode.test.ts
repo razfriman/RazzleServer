@@ -17,10 +17,10 @@ test('the page is served only once every part of its code is there', (t) => {
   assert.equal(readPage(folder), undefined);
   write('b.js', 'export {};\n');
   const page = readPage(folder)!;
-  for (const file of ['admin.js', 'world.js', 'inspector.js']) write(file, 'export {};');
+  for (const file of ['admin.js', 'world.js', 'inspector.js', 'content.js']) write(file, 'export {};');
   const game = readPage(folder)!;
   assert.equal(game.build, page.build);
-  assert.doesNotMatch(game.links, /\/(?:admin|world|inspector)\.js/);
+  assert.doesNotMatch(game.links, /\/(?:admin|world|inspector|content)\.js/);
   const html = String(page.home.body);
   // Everything the page names is served, under this build's own path.
   for (const file of ['main.js', 'boot.js', 'style.css']) {

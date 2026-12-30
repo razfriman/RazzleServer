@@ -18,6 +18,7 @@ export type RockResult = 'changed' | 'offline' | 'unreachable' | 'forbidden' | '
 export type Signal =
   /** The player is on a new map. */
   | { type: 'entered' }
+  | { type: 'mailbox' }
   | { type: 'terrain' }
   /** Something the stat, skill, quest or item windows show has changed. */
   | { type: 'stats' }
@@ -61,7 +62,7 @@ export type Signal =
   /** Someone pulled a face, by its number in client/faces.ts. */
   | { type: 'face'; id: number; face: number }
   /** A pet answered its owner. */
-  | { type: 'petSays'; owner: number; act: string; text: string }
+  | { type: 'petSays'; owner: number; petId?: number; act: string; text: string }
   /** Someone picked a drop up. */
   | { type: 'pickup'; id: number; by: number }
   | { type: 'rock'; result: RockResult }

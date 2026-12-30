@@ -31,7 +31,7 @@ export function prizeFor(c: Character, prize: QuestPrize) {
 
 /** Why a check fails: the reason the NPC's stop lines are keyed by, or another. */
 export type Missing =
-  'level' | 'job' | 'quest' | 'item' | 'mob' | 'fame' | 'pet' | 'skill' | 'time' | 'state';
+  'level' | 'job' | 'quest' | 'item' | 'mob' | 'fame' | 'pet' | 'skill' | 'time' | 'state' | 'meso';
 
 /** What a check still wants, or undefined when it is met. The NPC is checked by the caller. */
 export function unmet(p: Player, q: QuestData, phase: 0 | 1): Missing | undefined {
@@ -45,6 +45,8 @@ export function unmet(p: Player, q: QuestData, phase: 0 | 1): Missing | undefine
       if (!every || p.channel.now() - c.completed[q.id]! < every * 60000) return 'state';
     }
   } else if (state !== 1) return 'state';
+  const cost = q.act[phase].meso ?? 0;
+  if (cost < 0 && c.meso < -cost) return 'meso';
   if (check.lvmin && c.level < check.lvmin) return 'level';
   if (check.lvmax && c.level > check.lvmax) return 'level';
   if (check.jobs?.length && !check.jobs.includes(c.job)) return 'job';
@@ -71,7 +73,7 @@ export function questPet(p: Player, ids: readonly number[], tameness = 0) {
 }
 
 /** Quests v55 lists but cannot be played: the place they lead to is not in its client. */
-const missingContent = new Map<number, string>([[2127, 'Nihal Desert']]);
+const desert = 260000000;
 
 export const startNpc = (q: QuestData) => q.check[0].npc;
 export const endNpc = (q: QuestData) => q.check[1].npc ?? q.check[0].npc;
@@ -85,7 +87,7 @@ let index:
     }
   | undefined;
 let indexed: Map<number, QuestData> | undefined;
-function lookup(p: Player) {
+function lookup(p: Pick<Player, 'data'>) {
   const all = p.data.quests;
   if (!index || indexed !== all) {
     const starts = new Map<number, QuestData[]>(),
@@ -106,11 +108,28 @@ function lookup(p: Player) {
     // is never offered; nor is one that leads where v55's client has no maps.
     const placed = new Set<number>();
     for (const m of p.data.maps.values()) for (const n of m.Npcs ?? []) placed.add(n.MapleId);
-    const closed = new Set(missingContent.keys());
+    const closed = new Set<number>();
+    if (!p.data.maps.has(desert)) closed.add(2127);
     for (const q of all.values()) {
       const end = endNpc(q);
       if (end !== undefined && !placed.has(end) && !q.check[1].fieldEnter?.length) closed.add(q.id);
     }
+    // Suppress dangling prerequisites too. A quest with no starting NPC
+    // placement must not send the journal to a nonexistent location.
+    for (const q of all.values()) {
+      const npc = startNpc(q);
+      if (npc !== undefined && !placed.has(npc) && !q.check[0].auto) closed.add(q.id);
+    }
+    let previous = 0;
+    while (previous !== closed.size) {
+      previous = closed.size;
+      for (const q of all.values())
+        if (q.check.some((phase) => phase.quests?.some(([id, state]) => state > 0 && closed.has(id))))
+          closed.add(q.id);
+    }
+    // Manji's two lead-ins direct players solely to an unavailable hand-in.
+    if (closed.has(2124)) closed.add(2123);
+    if (closed.has(2126)) closed.add(2125);
     index = { starts, ends, kills: killers, closed };
     indexed = all;
   }
@@ -129,6 +148,9 @@ export const canStart = (p: Player, q: QuestData) =>
   !unmet(p, q, 0);
 /** Whether a quest is one v55 lists but that cannot be finished in this game. */
 export const unplayable = (p: Player, id: number) => lookup(p).closed.has(id);
+export function closedQuests(data: Player['data']): ReadonlySet<number> {
+  return lookup({ data }).closed;
+}
 export const canFinish = (p: Player, q: QuestData) => !unmet(p, q, 1);
 
 /** Apply a start's or finish's items in a copy of the character; false when the bag is full. */
@@ -175,7 +197,11 @@ function rewards(p: Player, act: QuestAct) {
   }
   for (const s of act.skills ?? [])
     if (!s.jobs.length || s.jobs.includes(c.job)) {
-      if ((c.skills[s.id] ?? 0) < s.level) teach(p, s.id, s.level, s.master);
+      // Fourth-job trials usually award a *cap* with zero free levels.
+      // A later chapter may lift that cap on a skill already in use.
+      const level = c.skills[s.id] ?? 0;
+      if (level < s.level || (c.masters?.[s.id] ?? 0) < s.master)
+        teach(p, s.id, Math.max(level, s.level), s.master);
     }
   for (const [id, state] of act.quests ?? []) setState(p, id, state);
   if (act.exp) award(p, Math.round(act.exp * p.channel.world.ExperienceRate));
@@ -218,6 +244,7 @@ export function fits(p: Player, q: QuestData, choice?: number, act: QuestAct = q
 
 /** Begin a quest: its start's items and rewards, then it is under way. False when the bag is full. */
 export function startQuest(p: Player, q: QuestData) {
+  if (p.c.quests[q.id] !== undefined) return false;
   const c = structuredClone(p.c);
   if (!exchange(p, c, q.act[0])) return false;
   Object.assign(p.c, c);
@@ -240,13 +267,14 @@ export function finishQuest(
 ) {
   if (!canFinish(p, q)) return false;
   const c = structuredClone(p.c);
-  if (!exchange(p, c, act, choice) || (act.meso && p.c.meso > maxMeso - act.meso)) return false;
+  if (!exchange(p, c, act, choice) || c.meso + (act.meso ?? 0) < 0 || c.meso + (act.meso ?? 0) > maxMeso)
+    return false;
   Object.assign(p.c, c);
   setState(p, q.id, 2);
   p.notice(`Quest complete: ${q.name}.`);
   rewards(p, act);
   const next = act.next !== undefined ? p.data.quests.get(act.next) : undefined;
-  if (followOn && next && !unmet(p, next, 0)) startQuest(p, next);
+  if (followOn && next && !next.check[0].script && canStart(p, next)) startQuest(p, next);
   autoStart(p);
   return true;
 }
@@ -270,15 +298,12 @@ export function questKill(p: Player, mob: number) {
 }
 /** Whether a quest under way still wants this item, so quest-only drops can fall for the player. */
 export function wantsItem(p: Player, quest: number, item: number): boolean {
-  // Manon's Heroic Pentagon and Griffey's Heroic Star are listed for the
-  // warriors' "Hero's Quality" only; every family's fourth-job trial needs them.
-  if (quest === 6904) return [6904, 6914, 6924, 6934].some((q) => wanted(p, q, item));
-  return wanted(p, quest, item);
-}
-function wanted(p: Player, quest: number, item: number) {
+  // The four job families each turn in different item IDs. One Griffey
+  // row also names the magician's relic under the warrior quest.
   const q = p.data.quests.get(quest);
   if (!q || p.c.quests[quest] === undefined) return false;
   const need = q.check[1].items?.find(([id]) => id === item)?.[1];
+  if (quest === 6904 && need === undefined) return false;
   return need === undefined || held(p.c, item) < need;
 }
 /**
@@ -318,6 +343,7 @@ function* pages(list: readonly string[], last = false) {
 /** The words for a check that is not met, by what is missing. */
 function stopLine(p: Player, q: QuestData, phase: 0 | 1) {
   const why = unmet(p, q, phase);
+  if (why === 'meso') return 'Bring ' + Math.abs(q.act[phase].meso ?? 0) + ' mesos to continue.';
   const stop = q.say[phase].stop;
   const keyed = why === 'item' || why === 'mob' || why === 'quest' ? stop?.[why] : undefined;
   return (
@@ -331,6 +357,31 @@ export function questDialogue(p: Player, q: QuestData, npc?: number): Script {
     const here = npc ?? ctx.npc;
     if (p.c.quests[q.id] !== undefined) {
       const say1 = q.say[1];
+      // The statue fills the Holy Cup earned from the Cave of Life. Only
+      // exchange it once, while the Paladin's quest is still in progress.
+      if (
+        q.id === 6280 &&
+        here === 2030005 &&
+        p.c.job === 122 &&
+        !held(p.c, 4031455) &&
+        held(p.c, 4031454)
+      ) {
+        if (!(yield confirm('Fill your Holy Cup with Holy Water of Life?'))) return;
+        if (p.c.quests[q.id] === undefined || held(p.c, 4031455) || !held(p.c, 4031454)) return;
+        const copy = structuredClone(p.c);
+        if (
+          !exchange(p, copy, {
+            items: [
+              { id: 4031454, count: -1 },
+              { id: 4031455, count: 1 },
+            ],
+          })
+        )
+          return void (yield say('Please make room in your inventory first.'));
+        p.c.items = copy.items;
+        p.dirty = true;
+        p.stats();
+      }
       if (!canFinish(p, q)) {
         // A lost item from the start can be had again.
         const lost = q.say[0].lost;

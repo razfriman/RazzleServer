@@ -1,3 +1,6 @@
+import { Carnival } from './carnival.ts';
+import { carnivalMiss } from './mobai.ts';
+import { multiplier, onDeath } from './benefits.ts';
 import { levelGrowth } from './ability.ts';
 import { gainExp, type Item } from './character.ts';
 import { near, type Field, type Mob } from './field.ts';
@@ -16,6 +19,7 @@ import {
   venom,
 } from './skills.ts';
 import { Effect } from './buffs.ts';
+import { recordFieldBoss } from './achievements.ts';
 import { onKill } from './quests.ts';
 import { rollEquipment } from './equipment.ts';
 import { rollLoot } from './loot.ts';
@@ -48,7 +52,11 @@ function defeat(finalHit: Player, m: Mob) {
       best = dealt;
     }
     const amount =
-      (dealt / m.info.MaxHealth) * (m.info.Experience ?? 0) * channel.world.ExperienceRate * taunted;
+      (dealt / m.info.MaxHealth) *
+      (m.info.Experience ?? 0) *
+      channel.world.ExperienceRate *
+      channel.expBonus *
+      taunted;
     const group = p.social
       .nearby(p)
       .filter((q) => q === p || q.c.level >= Math.min(p.c.level, m.info.Level) - 5);
@@ -62,12 +70,18 @@ function defeat(finalHit: Player, m: Mob) {
   }
   for (const [p, share] of shares) {
     // A monster's curse halves what the player earns.
-    const amount = Math.floor(share * (1 + p.buffs.active(2311003) / 100) * (p.ailing(124) ? 0.5 : 1));
+    const amount = Math.floor(
+      share *
+        multiplier(p.c, 'exp', channel.now()) *
+        (1 + p.buffs.active(2311003) / 100) *
+        (p.ailing(124) ? 0.5 : 1),
+    );
     if (amount > 0) award(p, Math.min(2147483647, amount));
     if (p !== finalHit) p.flush();
   }
   owner.c.kills++;
   onKill(owner, m.spawn.MapleId);
+  recordFieldBoss(owner, m.spawn.MapleId);
   owner.dirty = true;
   if (owner !== finalHit) owner.flush();
   // A party quest stage may hold back its monsters' loot.
@@ -75,10 +89,11 @@ function defeat(finalHit: Player, m: Mob) {
   const drops = rollLoot(
     channel.loot,
     m.spawn.MapleId,
-    channel.world.DropRate * taunted,
+    channel.world.DropRate * channel.dropBonus * taunted * multiplier(owner.c, 'drop', channel.now()),
     channel.world.MesoRate,
     channel.random,
     (quest, item) => wantsItem(owner, quest, item),
+    owner.instance instanceof Carnival ? owner.instance.dropRate(owner) : undefined,
   );
   for (const [index, d] of drops.entries()) {
     // The client spreads drops 25 units apart, alternating right and left.
@@ -178,7 +193,10 @@ export function attack(p: Player, swing: Swing) {
       // The second half of the hits are Shadow Partner's, weaker than the thief's own.
       const limit =
         j >= Math.ceil(hits / 2) && shadowPercent ? Math.ceil((bound * shadowPercent) / 100) : bound;
-      total += Math.min(limit, roll.damage);
+      const hit = Math.min(limit, roll.damage);
+      // Echo also applies when the server's cap exceeds the rolled hit.
+      const echo = id === snipe ? 0 : p.buffs.value(Effect.echo);
+      total += echo ? Math.floor((hit * (100 + echo)) / 100) : hit;
     }
     damage.set(m, total);
   }
@@ -276,6 +294,7 @@ export function hurt(p: Player, m: Mob, amount: number, knock = true, magic = fa
   if (p.buffs.value(0x400) || !p.c.hp || p.invulnerable) return -1;
   const now = p.channel.now();
   if (inSmoke(p, now) || p.field.zone(p.body.position, 'safe')) return -1;
+  if (m.info.CarnivalPoints && carnivalMiss(p, m)) return miss(p, 'MISS');
   // A blinded monster's touch often misses.
   if ((m.blindUntil ?? 0) > now && p.channel.random() * 100 < (m.blindness ?? 0)) return miss(p, 'MISS');
   const own = (id: number) => p.data.skills.get(id)?.[p.c.skills[id] ?? 0];
@@ -321,10 +340,7 @@ export function hurt(p: Player, m: Mob, amount: number, knock = true, magic = fa
   p.c.hp = Math.max(0, p.c.hp - damage);
   p.stats('hp');
   if (!p.c.hp) {
-    p.closeInteraction();
-    p.buffs.clear();
-    p.companions.close();
-    p.cure();
+    onDeath(p);
     return damage;
   }
   // The blow knocks the player back, unless Power Stance holds them.

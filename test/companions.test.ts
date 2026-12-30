@@ -43,6 +43,8 @@ test(
 
     // Train in a field next to Henesys, where doors work.
     await admin('warp', 100010000);
+    // Keep stray monster hits from killing the fixture during the low-HP potion check.
+    me().invulnerable = true;
     await admin('item', 5000001);
     const stats = await ada.read('stats', (s) => s.items.some((i) => i.id === 5000001));
     const puppy = stats.items.find((i) => i.id === 5000001)!;
@@ -138,6 +140,43 @@ test(
     ada.send({ type: 'item', uid: at(5000001) });
     await until(() => companions.petUid === undefined);
 
+    // Follow the Lead activates three independent companions at once.
+    me().c.skills[8] = 1;
+    await admin('item', 5000000);
+    await admin('item', 5000002);
+    for (const id of [5000001, 5000000, 5000002]) ada.send({ type: 'item', uid: at(id) });
+    const group = await ada.read(
+      'frame',
+      (f) => f.companions.filter((c) => c.kind === 'pet').length === 3,
+    );
+    const pets = group.companions.filter((c) => c.kind === 'pet');
+    assert.equal(new Set(pets.map((c) => c.id)).size, 3);
+    assert.equal(pets.filter((c) => c.hat).length, 1);
+    await ada.read(
+      'frame',
+      (f) => new Set(f.companions.filter((c) => c.kind === 'pet').map((c) => c.x)).size === 3,
+    );
+    ada.send({ type: 'petLead', uid: at(5000002) });
+    const changed = await ada.read('stats', (s) =>
+      s.items.some((i) => i.id === 5000002 && i.pet?.order === 1),
+    );
+    assert.equal(changed.items.filter((i) => i.pet?.out).length, 3);
+    assert.equal(companions.petUid, at(5000002));
+    ada.send({ type: 'item', uid: at(5000000) });
+    const pair = await ada.read(
+      'frame',
+      (f) => f.companions.filter((c) => c.kind === 'pet').length === 2,
+    );
+    assert.deepEqual(
+      pair.companions
+        .filter((c) => c.kind === 'pet')
+        .map((c) => c.id)
+        .sort(),
+      pets
+        .filter((c) => c.template !== 5000000)
+        .map((c) => c.id)
+        .sort(),
+    );
     // A Silver Hawk hovers near its owner and strikes nearby monsters.
     await admin('spawn', 100100, 3);
     const hawk = me().data.skills.get(3111005)![1]!;

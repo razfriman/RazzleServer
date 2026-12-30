@@ -1,3 +1,4 @@
+import { readLadders } from './mechanics.ts';
 // Turn the client archive into renderer-friendly scenes, animations and images.
 // Every sprite names the canonical canvas path that the HTTP layer serves as PNG.
 import {
@@ -396,25 +397,9 @@ export class ClientAssets {
   }
 
   ladders(id: number): Ladder[] {
-    return this.cached('ladders/' + id, () => {
-      const list = props(this.archive.get(mapPath(id) + '/ladderRope'));
-      const out: Ladder[] = [];
-      if (list)
-        for (const [k, v] of list) {
-          const l = props(v);
-          if (!l) continue;
-          const y1 = num(l, 'y1'),
-            y2 = num(l, 'y2');
-          out.push({
-            id: Number(k),
-            x: num(l, 'x'),
-            y1: Math.min(y1, y2),
-            y2: Math.max(y1, y2),
-            rope: num(l, 'l') === 0,
-          });
-        }
-      return out;
-    });
+    return this.cached('ladders/' + id, () =>
+      readLadders(this.archive.get(mapPath(id) + '/ladderRope')),
+    );
   }
 
   /** The reactors a map places, with their behaviour from Reactor.img. */

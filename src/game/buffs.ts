@@ -7,6 +7,7 @@ interface Effect {
   value: number;
   /** How long it was given for, in milliseconds. */
   duration: number;
+  nextHeal?: number;
 }
 type Bonuses = Record<number, number | undefined>;
 // Weapon categories accepted by each v40 job's booster.
@@ -35,6 +36,9 @@ export const mapleWarriors = new Set([
 ]);
 // Effects of the fourth job's own buffs, kept by the server alone.
 export const Effect = {
+  // These entries are keys in the effects map, independent of legacy flags.
+  recovery: 0x80000000,
+  echo: 0x100000000,
   speed: 0x80,
   jump: 0x100,
   mapleWarrior: 0x8000000,
@@ -100,12 +104,12 @@ export class Buffs {
   apply(source: number, duration: number, values: Bonuses) {
     const list = Object.entries(values).filter(([, value]) => value);
     if (!list.length) return false;
-    const bits = list.reduce((mask, [key]) => mask | Number(key), 0);
+    const clamp = list.some(([key]) => Number(key) === 0x2000 || Number(key) === 0x4000);
     const expires = this.player.channel.now() + duration;
     for (const [key, value] of list)
       this.effects.set(Number(key), { source, value: value!, expires, duration });
     this.player.send({ type: 'buffs' });
-    if (bits & 0x6000) this.clamp();
+    if (clamp) this.clamp();
     return true;
   }
   consume(info: ItemInfo) {
@@ -182,6 +186,14 @@ export class Buffs {
       return kind === (id % 2 ? 0 : 2) && this.apply(id, duration, { [Effect.charge]: 1 });
     }
     switch (id) {
+      case 1001:
+        if (!this.apply(id, duration, { [Effect.recovery]: s.ParameterA })) return false;
+        this.effects.get(Effect.recovery)!.nextHeal = p.channel.now() + 3000;
+        return true;
+      case 1002:
+        return this.apply(id, duration, { [Effect.speed]: s.Speed });
+      case 1005:
+        return this.apply(id, duration, { [Effect.echo]: s.ParameterA });
       case 3121002:
       case 3221002:
         // Critical chance and the critical hit's damage percentage.
@@ -250,16 +262,18 @@ export class Buffs {
     });
   }
   private remove(predicate: (effect: Effect) => boolean) {
-    let mask = 0;
+    let removed = false,
+      clamp = false;
     for (const [bit, effect] of this.effects) {
       if (predicate(effect)) {
-        mask |= bit;
+        removed = true;
+        if (bit === 0x2000 || bit === 0x4000) clamp = true;
         this.effects.delete(bit);
       }
     }
-    if (!mask) return;
+    if (!removed) return;
     this.player.send({ type: 'buffs' });
-    if (mask & 0x6000) this.clamp();
+    if (clamp) this.clamp();
   }
   clear() {
     this.remove(() => true);
@@ -268,6 +282,19 @@ export class Buffs {
     this.remove((e) => e.source === source);
   }
   tick(now: number) {
-    if (this.effects.size) this.remove((e) => e.expires <= now);
+    if (!this.effects.size) return;
+    const healing = this.effects.get(Effect.recovery);
+    // Recover every three seconds, including the last pulse. Keep the
+    // deadline with the buff when changing channels or catching up a tick.
+    if (healing?.nextHeal !== undefined && now >= healing.nextHeal) {
+      const pulses = Math.floor((Math.min(now, healing.expires) - healing.nextHeal) / 3000) + 1;
+      healing.nextHeal += pulses * 3000;
+      const c = this.player.c;
+      if (c.hp > 0 && c.hp < this.maxHp && pulses > 0) {
+        c.hp = Math.min(this.maxHp, c.hp + pulses * healing.value);
+        this.player.stats('hp');
+      }
+    }
+    this.remove((e) => e.expires <= now);
   }
 }

@@ -234,7 +234,7 @@ const skip = existsSync(clientPath) ? false : 'client archive not installed at '
 
 test('the data cache matches the client archive for maps, life and portals', { skip }, () => {
   const client = ClientAssets.open(clientPath)!;
-  const data = loadData('Data/DataCache');
+  const data = loadData('Data/DataCache', { supplementMaps: false });
   try {
     const a = client.archive;
     const maps = new Set<number>();

@@ -1,3 +1,4 @@
+import { isPet } from '../client/benefits.ts';
 import type { Player } from './player.ts';
 import type { ItemInfo, Point, Skill } from './data.ts';
 import type { Line } from '../browser/messages.ts';
@@ -16,6 +17,20 @@ type Summon = Body & {
   power: number;
   puppet: boolean;
 };
+interface Follower extends Body {
+  uid: number;
+  slot: number;
+  act: number;
+  left: boolean;
+  idleSince: number;
+  nextHunger: number;
+  goal?: Drop;
+  course?: { map: number; letter: number; started: number };
+}
+// The original slot keeps owner * 4. Extra slots sit above every 32-bit
+// owner's pets, doors, summons and stalls. Position changes never change IDs.
+const petKey = (owner: number, slot: number) => owner * 4 + slot * 2 ** 34;
+
 interface Door {
   from: number;
   to: number;
@@ -36,6 +51,7 @@ export const summonActs = ['stand', 'fly', 'attack1', 'summoned'] as const;
 /** What a browser draws for a pet, summon or door. */
 export interface CompanionView {
   kind: 0 | 1 | 2;
+  key?: number;
   x: number;
   y: number;
   act: number;
@@ -47,13 +63,9 @@ export interface CompanionView {
 }
 export class Companions {
   private p: Player;
-  private pet?: Body & { uid: number };
+  private readonly pets: Follower[] = [];
   private summon?: Summon;
   private door?: Door;
-  private petAct = 0;
-  private petLeft = false;
-  private idleSince = 0;
-  private nextHunger = 0;
   private nextLoot = 0;
   private nextPotion = 0;
   private summonAct = 0;
@@ -88,25 +100,72 @@ export class Companions {
   /** Follow the player onto a new map. */
   arrive() {
     if (this.summon) Object.assign(this.summon, this.p.body);
-    if (this.pet) Object.assign(this.pet, this.p.body);
+    for (const pet of this.pets) {
+      Object.assign(pet, this.p.body);
+      pet.goal = undefined;
+      if (pet.course?.map !== this.p.c.map) pet.course = undefined;
+    }
   }
-  /** Call a pet out, or send the one that is out back to the bag. */
+  /** Follow the Lead lets three pets follow. Before the lesson a new
+   * pet simply replaces the current one as it did in the single-pet UI. */
   toggle(item: Item) {
     const p = this.p;
-    if (!item.pet || !item.cash) return p.stats();
-    const same = item.uid === this.pet?.uid;
-    this.pet = undefined;
-    if (!same) {
-      if (item.pet.fullness <= 5) {
-        p.notice(`${item.pet.name} is too hungry to come out. Feed it Pet Food first.`);
-        return p.stats();
-      }
-      this.pet = { ...p.body, uid: item.uid };
-      this.petAct = 0;
-      this.idleSince = p.channel.now();
-      this.nextHunger = p.channel.now() + 60000;
+    if (!isPet(item.id) || !item.pet || !item.cash || item.slot <= 0 || !p.c.items.includes(item))
+      return p.stats();
+    const at = this.pets.findIndex((pet) => pet.uid === item.uid);
+    if (at >= 0) this.pets.splice(at, 1);
+    else {
+      if (item.pet.fullness <= 5) return p.notice(item.pet.name + ' is too hungry to come out.');
+      if (!p.c.skills[8]) this.pets.length = 0;
+      if (this.pets.length >= 3) return p.notice('Send one of your three pets back first.');
+      const slot = [0, 1, 2].find((n) => !this.pets.some((other) => other.slot === n))!;
+      const now = p.channel.now();
+      this.pets.push({
+        ...p.body,
+        uid: item.uid,
+        slot,
+        act: 0,
+        left: false,
+        idleSince: now,
+        nextHunger: now + 60000,
+      });
     }
     p.stats();
+  }
+  /** One-based order for the bag. Zero means the pet is put away. */
+  order(uid: number) {
+    return this.pets.findIndex((pet) => pet.uid === uid) + 1;
+  }
+  lead(uid: number) {
+    const at = this.order(uid) - 1;
+    if (at <= 0) return;
+    this.pets[0]!.course = undefined;
+    this.pets.unshift(this.pets.splice(at, 1)[0]!);
+    this.p.stats();
+  }
+  // Training belongs to this particular outing with this lead pet. Dismissing
+  // it, changing leaders, leaving the map or disconnecting ends the run.
+  get course() {
+    return this.pets[0]?.course;
+  }
+  startCourse(letter: number) {
+    if (this.pets[0]) this.pets[0].course = { map: this.p.c.map, letter, started: this.p.channel.now() };
+  }
+  finishCourse(amount: number) {
+    const pet = this.pets[0];
+    if (!pet?.course) return;
+    pet.course = undefined;
+    this.grow(amount);
+    this.p.dirty = true;
+    this.p.stats();
+  }
+  activePets() {
+    return this.pets.flatMap((pet) => {
+      const item = this.petItem(pet);
+      return item?.pet
+        ? [{ id: item.id, name: item.pet.name, level: item.pet.level, closeness: item.pet.closeness }]
+        : [];
+    });
   }
   openDoor(seconds: number) {
     const p = this.p,
@@ -154,34 +213,39 @@ export class Companions {
   tick(now: number) {
     if (this.summon && this.summon.expires <= now) this.cancel(this.summon.id);
     if (this.door && this.door.expires <= now) this.cancel(2311002);
-    if (this.pet && !this.p.c.items.some((i) => i.uid === this.pet?.uid)) this.pet = undefined;
-    if (this.pet && now >= this.nextHunger) this.hunger(now);
+    for (let i = this.pets.length - 1; i >= 0; i--) {
+      const pet = this.pets[i]!;
+      const item = this.petItem(pet);
+      if (!item?.pet || (i > 0 && !this.p.c.skills[8])) {
+        this.pets.splice(i, 1);
+        this.p.stats();
+      } else if (now >= pet.nextHunger) this.hunger(now, pet, item);
+    }
   }
   /** The skill of the summon that is out. */
   get summonId() {
     return this.summon?.id;
   }
-  /** The bag item of the pet that is out. */
+  /** The lead pet receives commands, food, hats and name tags. */
   get petUid() {
-    return this.pet?.uid;
+    return this.pets[0]?.uid;
   }
-  private petItem() {
-    const uid = this.pet?.uid;
+  private petItem(pet = this.pets[0]) {
+    const uid = pet?.uid;
     return uid ? this.p.c.items.find((i) => i.uid === uid) : undefined;
   }
   // Pets grow hungrier each minute out, by their own rate, and go back to
   // the bag when they are starving.
-  private hunger(now: number) {
-    const p = this.p,
-      item = this.petItem();
-    this.nextHunger = now + 60000;
+  private hunger(now: number, pet: Follower, item: Item) {
+    const p = this.p;
+    pet.nextHunger = now + 60000;
     if (!item?.pet) return;
     const rate = p.data.items.get(item.id)?.PetHunger ?? 1;
     item.pet.fullness = Math.max(0, item.pet.fullness - rate);
     p.dirty = true;
     if (item.pet.fullness <= 5) {
       item.pet.fullness = 15;
-      this.pet = undefined;
+      this.pets.splice(this.pets.indexOf(pet), 1);
       p.notice(`${item.pet.name} is starving and went back to your bag. Feed it Pet Food.`);
     } else if (item.pet.fullness <= 30 && item.pet.fullness + rate > 30)
       p.notice(`${item.pet.name} is getting hungry.`);
@@ -216,6 +280,20 @@ export class Companions {
     p.stats();
     return true;
   }
+  /** Premium snacks work for every pet, even one that is already full. */
+  treat() {
+    const pet = this.petItem()?.pet;
+    if (!pet || (pet.fullness === 100 && pet.closeness === 30000)) {
+      this.p.notice(
+        pet ? 'Your pet is already full and at maximum closeness.' : 'Call a pet out first.',
+      );
+      return false;
+    }
+    pet.fullness = 100;
+    this.grow(100);
+    this.p.notice(pet.name + ' enjoyed the treat!');
+    return true;
+  }
   /**
    * The pet hears what its owner says aloud. A word it knows at its level, as
    * "sit" or "good boy", it may obey, which brings the two closer.
@@ -247,6 +325,7 @@ export class Companions {
     if (!answer) return;
     p.field.broadcast({
       type: 'petSays',
+      ...(this.pets[0]!.slot && { petId: petKey(p.c.id, this.pets[0]!.slot) }),
       owner: p.c.id,
       act: answer.Act,
       text: pick(answer.Says) ?? '',
@@ -271,9 +350,8 @@ export class Companions {
     return skills.has(d.item ? 'pickupItem' : 'pickupMeso');
   }
   /** The hat the pet out wears, when it fits that pet. */
-  private hat() {
-    const item = this.petItem(),
-      hat = find(this.p.c, 1, -14);
+  private hat(item: Item) {
+    const hat = find(this.p.c, 1, -14);
     return item && hat && this.p.data.items.get(hat.id)?.PetsWorn?.includes(item.id)
       ? hat.id
       : undefined;
@@ -310,48 +388,82 @@ export class Companions {
   follow(dt: number, lines: Line[]) {
     const p = this.p,
       now = p.channel.now();
-    if (this.pet) this.walkPet(dt, lines, now);
+    if (this.pets.length) {
+      // A single set of worn gear, one potion check, and one pickup
+      // budget per character no matter how many pets follow.
+      if (now >= this.nextLoot || now >= this.nextPotion) {
+        const skills = petSkills(p.c, p.data);
+        this.autoPotion(now, skills);
+        if (now >= this.nextLoot) {
+          this.nextLoot = now + 150;
+          this.lookForDrops(skills, now);
+        }
+      }
+      for (const [i, pet] of this.pets.entries()) this.walkPet(pet, i, dt, lines, now);
+    }
     if (this.summon) this.flySummon(dt, now);
   }
-  private walkPet(dt: number, lines: Line[], now: number) {
+  private lookForDrops(skills: Set<string>, now: number) {
     const p = this.p,
-      pet = this.pet!,
+      o = p.body.position;
+    for (const pet of this.pets) pet.goal = undefined;
+    if (!skills.has('pickupItem') && !skills.has('pickupMeso')) return;
+    const reach = skills.has('longRange') ? 150 : 50;
+    const sweep = skills.has('sweepForDrop');
+    for (const d of p.field.drops.values()) {
+      if (!this.mayLoot(d, skills) || (d.owner && d.owner !== p.c.id && now - d.created < 15000))
+        continue;
+      let best: Follower | undefined;
+      let distance = Infinity;
+      for (const pet of this.pets) {
+        if (Math.abs(pet.position.x - o.x) > 520 || Math.abs(pet.position.y - o.y) > 380) continue;
+        const dx = Math.abs(d.position.x - pet.position.x);
+        if (dx < reach && Math.abs(d.position.y - pet.position.y) < 45) {
+          // Only one attempt per drop, including when the inventory is full.
+          if (takeDrop(p, d)) return;
+          best = undefined;
+          break;
+        }
+        if (
+          sweep &&
+          dx < distance &&
+          Math.abs(d.position.x - o.x) < 260 &&
+          Math.abs(d.position.y - o.y) < 60 &&
+          (!pet.goal || dx < Math.abs(pet.goal.position.x - pet.position.x))
+        ) {
+          distance = dx;
+          best = pet;
+        }
+      }
+      if (best) best.goal = d;
+    }
+  }
+  private walkPet(pet: Follower, index: number, dt: number, lines: Line[], now: number) {
+    const p = this.p,
       o = p.body.position,
       ownerLeft = (p.body.stance & 1) === 1,
       climbing = [14, 16].includes(p.body.stance & ~1);
-    const skills = petSkills(p.c, p.data);
-    this.autoPotion(now, skills);
     let { x, y } = pet.position;
     // Too far behind, as after a portal or a fall, it catches up at once.
     if (Math.abs(o.x - x) > 520 || Math.abs(o.y - y) > 380) {
       x = o.x;
       y = o.y;
     }
-    // With Wing Boots it runs to loot it may take near its owner.
-    let goal: Drop | undefined;
-    if (skills.has('sweepForDrop'))
-      for (const d of p.field.drops.values())
-        if (
-          Math.abs(d.position.x - o.x) < 260 &&
-          Math.abs(d.position.y - o.y) < 60 &&
-          this.mayLoot(d, skills) &&
-          (!goal || Math.abs(d.position.x - x) < Math.abs(goal.position.x - x))
-        )
-          goal = d;
-    const tx = goal ? goal.position.x : o.x + (ownerLeft ? 52 : -52),
+    const goal = pet.goal && p.field.drops.has(pet.goal.oid) ? pet.goal : undefined;
+    const tx = goal ? goal.position.x : o.x + (ownerLeft ? 1 : -1) * (52 + index * 56),
       dx = tx - x;
     let act = 0;
     if (climbing) {
       x = o.x + (ownerLeft ? 26 : -26);
-      y = o.y - 10;
+      y = o.y - 10 + index * 40;
       act = 3;
     } else {
       if (Math.abs(dx) > 8) {
         const speed = Math.abs(dx) > 140 ? 260 : 165;
         x += Math.sign(dx) * Math.min(Math.abs(dx), speed * dt);
-        this.petLeft = dx < 0;
+        pet.left = dx < 0;
         act = 1;
-      } else this.petLeft = ownerLeft;
+      } else pet.left = ownerLeft;
       // Stand on the ground nearest the owner's height below or level with it.
       let ground: number | undefined;
       for (const l of lines) {
@@ -368,24 +480,11 @@ export class Companions {
         act = 2;
       } else y = ground;
     }
-    if (act) this.idleSince = now;
-    if (act === 0 && now - this.idleSince > 8000) act = 4;
+    if (act) pet.idleSince = now;
+    if (act === 0 && now - pet.idleSince > 8000) act = 4;
     pet.position = { x: Math.round(x), y: Math.round(y) };
-    pet.stance = this.petLeft ? 1 : 0;
-    this.petAct = act;
-    if (now >= this.nextLoot) {
-      this.nextLoot = now + 150;
-      // The Binocular lets it reach three times as far.
-      const reach = skills.has('longRange') ? 150 : 50;
-      for (const d of p.field.drops.values())
-        if (
-          this.mayLoot(d, skills) &&
-          Math.abs(d.position.x - pet.position.x) < reach &&
-          Math.abs(d.position.y - pet.position.y) < 45 &&
-          takeDrop(p, d)
-        )
-          break;
-    }
+    pet.stance = pet.left ? 1 : 0;
+    pet.act = act;
   }
   private flySummon(dt: number, now: number) {
     const p = this.p,
@@ -469,17 +568,21 @@ export class Companions {
   /** The pet and summon as a browser draws them. */
   views(): CompanionView[] {
     const out: CompanionView[] = [];
-    const item = this.petItem();
-    if (this.pet && item?.pet)
+    for (const pet of this.pets) {
+      const item = this.petItem(pet);
+      if (!item?.pet) continue;
+      const hat = pet === this.pets[0] ? this.hat(item) : undefined;
       out.push({
         kind: 0,
-        ...this.pet.position,
-        act: this.petAct,
-        left: this.petLeft,
+        key: petKey(this.p.c.id, pet.slot),
+        ...pet.position,
+        act: pet.act,
+        left: pet.left,
         template: item.id,
         name: item.pet.name,
-        ...(this.hat() && { hat: this.hat() }),
+        ...(hat && { hat }),
       });
+    }
     const s = this.summon;
     if (s)
       out.push({
@@ -510,6 +613,6 @@ export class Companions {
   close() {
     if (this.summon) this.cancel(this.summon.id);
     this.cancel(2311002);
-    this.pet = undefined;
+    this.pets.length = 0;
   }
 }

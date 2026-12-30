@@ -1,8 +1,10 @@
+import { questObjects } from './questobjects.ts';
 // Party quests: a party enters private copies of a set of maps for a limited
 // time, clears stages together and shares the rewards. One engine runs them
 // all; each quest adds its own rules for reactors, kills, portals and time.
 // Rules follow the game of the v55 client's day; the code is our own.
 import { Field, near, type Mob } from './field.ts';
+import { recordClear } from './achievements.ts';
 import { award } from './combat.ts';
 import { discard, held } from '../scripts/exchange.ts';
 import { guildRules, Rank } from './guilds.ts';
@@ -87,6 +89,7 @@ export class PartyQuest implements Instance {
   joining = false;
   private readonly fields = new Map<number, Field>();
   private active = true;
+  private started: number;
 
   /** Start a run for the leader's party, or say why it cannot start. */
   static start(p: Player, spec: QuestSpec): string | undefined {
@@ -184,6 +187,7 @@ export class PartyQuest implements Instance {
   /** Strategy time is over: the members who joined are the team from now on. */
   setOut(minutes: number) {
     this.joining = false;
+    this.started = this.channel.now();
     this.size = this.players.length;
     this.setTime(minutes * 60);
   }
@@ -205,7 +209,8 @@ export class PartyQuest implements Instance {
     this.leader = leader;
     this.players = [...players];
     this.size = players.length;
-    this.deadline = leader.channel.now() + spec.minutes * 60000;
+    this.started = leader.channel.now();
+    this.deadline = this.started + spec.minutes * 60000;
     for (const q of players) q.instance = this;
   }
 
@@ -216,6 +221,7 @@ export class PartyQuest implements Instance {
       const channel = this.leader.channel;
       f = new Field(channel, channel.data.maps.get(map)!, map);
       f.quest = this;
+      questObjects(f);
       this.fields.set(map, f);
     }
     return f;
@@ -274,13 +280,13 @@ export class PartyQuest implements Instance {
       }
   }
   /** The last stage is beaten: count the clear and credit guild points. */
-  finish() {
-    if (this.finished) return;
+  finish(kind: 'party' | 'boss' = 'party') {
+    if (this.finished || !this.active) return;
     this.finished = true;
-    for (const q of this.players) {
-      q.c.flags['pq_' + this.spec.key] = (q.c.flags['pq_' + this.spec.key] ?? 0) + 1;
-      q.dirty = true;
-    }
+    const elapsed = this.channel.now() - this.started;
+    const key = (kind === 'boss' ? 'boss_' : 'pq_') + this.spec.key;
+    for (const q of this.players) recordClear(q, key, elapsed);
+    if (kind === 'boss') return;
     this.leader.social.guilds.credit(this.players, guildRules.partyQuestPoints, this.spec.title);
   }
   /** Hand one member a random prize. False when their inventory is full. */

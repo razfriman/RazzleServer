@@ -1,0 +1,113 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { world } from './world.ts';
+import { cards, active } from '../src/client/benefits.ts';
+import { multiplier, renamePet, useBenefit } from '../src/game/benefits.ts';
+import { cashView, catalogue, shopCommand } from '../src/game/shop.ts';
+import { damageMob, hurt } from '../src/game/combat.ts';
+import { experience } from '../src/game/experience.ts';
+import type { Player } from '../src/game/player.ts';
+
+function buy(p: Player, id: number, count = 1) {
+  const offer = [...catalogue(p.data)].find(([, o]) => o.item === id && o.count === count);
+  assert(offer);
+  const [sn, { cost }] = offer;
+  p.c.meso = cost * p.channel.world.NxPrice;
+  shopCommand(p, 'exchange', String(cost));
+  shopCommand(p, 'buy', String(sn));
+  const uid = cashView(p).locker[0]!.uid;
+  shopCommand(p, 'claim', String(uid));
+  const item = p.c.items.find((i) => i.uid === uid);
+  assert(item);
+  assert.equal(item.quantity, count);
+  return item;
+}
+
+test('card windows rotate at UTC boundaries including Friday/Saturday', () => {
+  const friday = Date.UTC(2026, 0, 2, 23, 59, 59, 999);
+  assert(active(cards.get(5211043)!, friday));
+  assert(!active(cards.get(5211044)!, friday));
+  assert(!active(cards.get(5211045)!, friday + 1));
+  assert(active(cards.get(5211009)!, friday + 1));
+  assert(!active(cards.get(5211004)!, friday + 1));
+  for (let hour = 0; hour < 24; hour++) {
+    const now = friday + 1 + hour * 3600000;
+    const running = [...cards.values()].filter((c) => c.start !== undefined && active(c, now));
+    assert.equal(running.filter((c) => c.boost === 'exp').length, 2);
+    assert.equal(running.filter((c) => c.boost === 'drop').length, 1);
+  }
+});
+test('EXP cards double the share once, combine with events, and expire at purchase +4h', async (t) => {
+  let now = Date.UTC(2026, 0, 2, 10);
+  const { add, channel } = await world(t, ':memory:', () => now);
+  const p = await add('Rates');
+  p.warp(40000);
+  p.c.level = 50;
+  const mob = [...p.field.mobs.values()][0]!;
+  channel.expBonus = 3;
+  const coupon = buy(p, 5211048);
+  assert.equal(coupon.expires, now + 4 * 3600000);
+  buy(p, 5211048);
+  buy(p, 5360000);
+  assert.equal(multiplier(p.c, 'drop', now), 2);
+  damageMob(p, mob, mob.hp);
+  assert.equal(p.c.exp, Math.floor(mob.info.Experience! * channel.world.ExperienceRate * 6));
+  assert(p.c.exp > 0);
+  now = coupon.expires!;
+  assert.equal(multiplier(p.c, 'exp', now), 1);
+  assert.equal(multiplier(p.c, 'drop', now), 2);
+  now += 20 * 3600000;
+  assert.equal(multiplier(p.c, 'drop', now), 1);
+});
+test('charms only protect real losses, never stack on one death and expire even between ticks', async (t) => {
+  let now = Date.UTC(2026, 0, 2);
+  const { add } = await world(t, ':memory:', () => now);
+  const p = await add('Fighter');
+  p.warp(40000);
+  p.c.level = 20;
+  p.c.exp = 1500;
+  const charm = buy(p, 5130000, 5);
+  const mob = [...p.field.mobs.values()][0]!;
+  hurt(p, mob, 9999);
+  assert.equal(charm.quantity, 5);
+  p.c.hp = 5;
+  p.c.job = 100;
+  hurt(p, mob, 9999);
+  hurt(p, mob, 9999);
+  assert.equal(charm.quantity, 4);
+  assert.equal(p.c.exp, 1500);
+  now = charm.expires!;
+  p.c.hp = 5;
+  hurt(p, mob, 9999);
+  assert.equal(p.c.exp, 1500 - Math.floor(experience[20]! / 20));
+  p.c.exp = 3;
+  p.c.hp = 5;
+  hurt(p, mob, 9999);
+  assert.equal(p.c.exp, 0);
+  assert.equal(p.c.level, 20);
+});
+test('a treat pack uses one slot and only pets can be called, fed and renamed', async (t) => {
+  const { add } = await world(t);
+  const p = await add('Puppy');
+  buy(p, 5240002, 11);
+  buy(p, 5170000);
+  const dog = buy(p, 5000001);
+  const food = p.c.items.find((i) => i.id === 5240002)!;
+  const tag = p.c.items.find((i) => i.id === 5170000)!;
+  assert.equal(food.pet, undefined);
+  useBenefit(p, food);
+  assert.equal(food.quantity, 11);
+  p.companions.toggle(dog);
+  dog.pet!.fullness = 60;
+  useBenefit(p, food);
+  assert.equal(food.quantity, 10);
+  assert.equal(dog.pet!.fullness, 100);
+  assert.equal(dog.pet!.closeness, 100);
+  renamePet(p, '***');
+  assert(p.c.items.includes(tag));
+  renamePet(p, 'Fido', food.uid);
+  assert(p.c.items.includes(tag));
+  renamePet(p, 'Fido', tag.uid);
+  assert.equal(dog.pet!.name, 'Fido');
+  assert(!p.c.items.includes(tag));
+});

@@ -1,4 +1,5 @@
 // Equipment and inventory, and what can be done with an item in them.
+import { petSprite } from './sprites.ts';
 import type { Stats } from '../browser/messages.ts';
 import { button, content, log, node, say } from './page.ts';
 import { clientButton, drawPortrait, frame, iconOf } from './parts.ts';
@@ -325,7 +326,10 @@ export function equipWindow(s: Stats) {
   const face = node('canvas', '', 'portrait');
   face.width = 288;
   face.height = equipTab === 'character' ? 360 : 288;
-  const pet = s.items.find((it) => it.pet?.out);
+  const followers = s.items
+    .filter((it) => it.pet?.out)
+    .sort((a, b) => (a.pet?.order ?? 0) - (b.pet?.order ?? 0));
+  const pet = followers[0];
   const steed = s.items.find((it) => it.slot === -18);
   if (equipTab === 'pet') {
     if (pet) drawPet(face, pet.id, s.items.find((it) => it.slot === -14)?.id);
@@ -367,7 +371,25 @@ export function equipWindow(s: Stats) {
       node('output', `${worn} / ${slots.length}`, 'box'),
     );
   equip.append(tabs, doll);
-  if (equipTab === 'pet' && pet?.pet) equip.append(petWords(pet.id, pet.pet));
+  if (equipTab === 'pet' && pet?.pet) {
+    if (followers.length > 1) {
+      const team = node('div', '', 'petwords');
+      team.append(node('small', 'Choose who leads, eats and wears the hat'));
+      for (const it of followers) {
+        const info = it.pet!;
+        const choose = button(
+          (it === pet ? '★ ' : '') + info.name + ' · ' + info.fullness + '%',
+          () => send({ type: 'petLead', uid: it.uid }),
+          'chip',
+        );
+        choose.disabled = it === pet;
+        choose.title = 'Level ' + info.level + ' · Closeness ' + info.closeness;
+        team.append(choose);
+      }
+      equip.append(team);
+    }
+    equip.append(petWords(pet.id, pet.pet));
+  }
   equip.append(summary);
   return equip;
 }
@@ -417,6 +439,10 @@ function drawPet(canvas: HTMLCanvasElement, pet: number, hat: number | undefined
     const y = canvas.height / k - 14;
     if (art.draw(c, body[0]!, 40, y, true) && (!worn?.[0] || art.draw(c, worn[0], 40, y, true))) return;
   }
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.clearRect(0, 0, canvas.width, canvas.height);
+  petSprite(c, pet, canvas.width / 2, canvas.height * 0.83, 10);
+  if (!art.available) return;
   if (attempt < 40) setTimeout(() => canvas.isConnected && drawPet(canvas, pet, hat, attempt + 1), 100);
 }
 

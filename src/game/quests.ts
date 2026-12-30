@@ -1,3 +1,4 @@
+import { elementalTrial } from '../scripts/elemental.ts';
 // Quests as players meet them: NPC talk, kills, the journal and the marks over
 // NPCs' heads. The quests are v55's own, from the client (see questbook.ts).
 import type { Script } from '../scripts/dialogue.ts';
@@ -20,15 +21,17 @@ export function onKill(p: Player, mob: number) {
 }
 /** An NPC's quests in front of its own script, or undefined when it has neither. */
 export function questScript(p: Player, npc: number, own?: Script) {
-  return questMenu(p, npc, own);
+  return questMenu(p, npc, elementalTrial(p, npc, own));
 }
 
 // Where each NPC stands, for "talk to X in Y". Built once from the map data.
-let homes: Map<number, number> | undefined;
+const locations = new WeakMap<Player['data'], Map<number, number>>();
 function home(p: Player, npc: number | undefined) {
   if (npc === undefined) return '';
+  let homes = locations.get(p.data);
   if (!homes) {
     homes = new Map();
+    locations.set(p.data, homes);
     for (const [id, m] of p.data.maps)
       for (const n of m.Npcs) if (!homes.has(n.MapleId)) homes.set(n.MapleId, id);
   }
@@ -138,10 +141,84 @@ export function journal(p: Player) {
 export function showQuests(p: Player) {
   const { active } = journal(p);
   if (!active.length) return p.notice('No quests in progress. Look for a ! over an NPC.');
+  p.notice(
+    'Use ' +
+      p.config.CommandIndicator +
+      'recover ID for lost delivery items or ' +
+      p.config.CommandIndicator +
+      'abandon ID to restart a simple quest.',
+  );
   for (const q of active)
     p.notice(
-      q.title +
+      '[' +
+        q.id +
+        '] ' +
+        q.title +
         (q.goals.length ? ': ' + q.goals.map((g) => `${g.text} ${g.have}/${g.need}`).join(', ') : '') +
         (q.ready ? ` (report to ${q.npc})` : ''),
     );
+}
+
+/** Only start objectives with no side effects may be restarted freely. */
+export function manageQuest(p: Player, command: string, argument: string | undefined) {
+  const q = argument && /^\d+$/.test(argument) ? p.data.quests.get(Number(argument)) : undefined;
+  if (!q || p.c.quests[q.id] === undefined)
+    return p.notice('Choose an active quest ID from ' + p.config.CommandIndicator + 'quests.');
+  if (!p.c.hp || p.busy || p.instance || p.inTransit)
+    return p.notice('Finish your current activity before changing quests.');
+  const c = p.c;
+  if (command === 'abandon') {
+    if (
+      q.check[0].auto ||
+      q.check[0].script ||
+      startNpc(q) === undefined ||
+      Object.keys(q.act[0]).length ||
+      Object.keys(c.quests).some((id) =>
+        p.data.quests
+          .get(Number(id))
+          ?.check.some((phase) => phase.quests?.some(([other, state]) => other === q.id && state === 1)),
+      )
+    )
+      return p.notice(
+        'This quest has linked progress or a starting exchange. Continue it or ask for help.',
+      );
+    delete c.quests[q.id];
+    if (c.questKills) delete c.questKills[q.id];
+    p.dirty = true;
+    p.stats();
+    return p.notice('Abandoned ' + q.name + '.');
+  }
+  if (command === 'recover') return recoverObjective(p, q);
+}
+
+// Restore only a matching, fixed, single quest delivery from the start of
+// this quest. Never repeat a random prize, trade, cash item or scripted gift.
+function recoverObjective(p: Player, q: QuestData) {
+  const start = q.act[0];
+  const token = 'recovered:' + q.id;
+  const parcel = start.items?.find(
+    (i) =>
+      i.id >= 4030000 &&
+      i.id < 4040000 &&
+      i.count === 1 &&
+      i.prop === undefined &&
+      prizeFor(p.c, i) &&
+      q.check[1].items?.some(([id, n]) => id === i.id && n === 1),
+  );
+  if (
+    !parcel ||
+    q.check[0].script ||
+    q.check[0].interval ||
+    start.items?.length !== 1 ||
+    start.meso ||
+    p.c.flags[token] ||
+    held(p.c, parcel.id) ||
+    p.vault.items.some((i) => i.id === parcel.id)
+  )
+    return p.notice('No missing delivery item can be replaced for this quest.');
+  if (!p.give(parcel.id, 1)) return p.notice('Make room in your Etc inventory first.');
+  p.c.flags[token] = 1;
+  p.notice(
+    'Replaced ' + (p.data.names.Items[parcel.id] ?? 'quest item') + '. This is a one-time replacement.',
+  );
 }

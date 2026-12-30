@@ -130,7 +130,7 @@ export interface Listing {
   proceeds: number;
 }
 /** The places an item can be, each a column of the items table. */
-type Place = 'character' | 'vault' | 'wallet' | 'listing';
+type Place = 'character' | 'vault' | 'wallet' | 'listing' | 'parcel';
 /** What one place holds now. */
 interface Holding {
   place: Place;
@@ -344,6 +344,174 @@ export class Store {
   /** Save both sides of a trade at once. */
   saveTrade(a: Character, b: Character) {
     this.now(() => this.keep([this.write(a), this.write(b)]));
+  }
+  // ---- Mail ----
+  inbox(character: number, outgoing = false) {
+    return this.prepare(
+      `SELECT p.id,p.sender,p.name,p.note,p.meso,p.created,p.returned,c.name AS destination,
+               i.uid,i.item,i.slot,i.quantity,i.more
+         FROM parcels p JOIN characters c ON c.id=p.recipient LEFT JOIN items i ON i.parcel=p.id
+         WHERE ${outgoing ? 'p.sender=? AND p.returned=0' : 'p.recipient=?'} ORDER BY p.id DESC`,
+    )
+      .all(character)
+      .map((r) => ({
+        destination: String(r.destination),
+        id: Number(r.id),
+        sender: r.sender === null ? undefined : Number(r.sender),
+        name: String(r.name),
+        note: String(r.note),
+        meso: Number(r.meso),
+        created: Number(r.created),
+        returned: !!r.returned,
+        item: r.uid === null ? undefined : itemOf(r as ItemRow),
+      }));
+  }
+  mailCount(recipient: number) {
+    return Number(this.prepare('SELECT count(*) n FROM parcels WHERE recipient=?').get(recipient)!.n);
+  }
+  hasDelivery(recipient: number) {
+    return !!this.prepare(
+      `SELECT 1 FROM parcels p WHERE recipient=? AND
+      (meso>0 OR EXISTS(SELECT 1 FROM items WHERE parcel=p.id)) LIMIT 1`,
+    ).get(recipient);
+  }
+  /** Mail and its attachment commit with the sender's updated bag and balance. */
+  post(
+    c: Character,
+    recipient: number,
+    note: string,
+    meso: number,
+    item: Item | undefined,
+    now: number,
+  ) {
+    return this.now(() => {
+      if (
+        c.id === recipient ||
+        !this.prepare('SELECT 1 FROM characters WHERE id=? AND world=?').get(recipient, c.world)
+      )
+        return 'Choose another character in your world.';
+      const awaiting = Number(
+        this.prepare('SELECT count(*) n FROM parcels WHERE recipient=? AND returned=0').get(recipient)!
+          .n,
+      );
+      if (awaiting >= 20) return 'Their inbox is full.';
+      const pending = Number(
+        this.prepare(
+          `SELECT count(*) n FROM parcels WHERE
+        (sender=? AND returned=0) OR (recipient=? AND returned=1)`,
+        ).get(c.id, c.id)!.n,
+      );
+      if (pending >= 20)
+        return 'You already have 20 pending deliveries. Collect returns or wait for recipients to collect.';
+      if (
+        Number(
+          this.prepare(
+            'SELECT count(*) n FROM parcels WHERE sender=? AND recipient=? AND returned=0',
+          ).get(c.id, recipient)!.n,
+        ) >= 4
+      )
+        return 'Wait for that character to collect a delivery before sending more.';
+      const id = Number(
+        this.prepare(
+          'INSERT INTO parcels(sender,name,recipient,note,meso,created) VALUES(?,?,?,?,?,?)',
+        ).run(c.id, c.name, recipient, note, meso, now).lastInsertRowid,
+      );
+      if (
+        this.waiting.has(c.id) ||
+        !this.keep([this.write(c), { place: 'parcel', id, items: item ? [item] : [] }])
+      )
+        throw Error('Could not save delivery');
+    });
+  }
+  /** The first of a claim and a recall wins. IDs are never reused. */
+  collectMail(c: Character, id: number, recall = false) {
+    return this.now(() => {
+      const where = recall ? 'sender=? AND returned=0' : 'recipient=?';
+      if (!this.prepare(`SELECT 1 FROM parcels WHERE id=? AND ${where}`).get(id, c.id)) return false;
+      if (this.waiting.has(c.id) || !this.keep([{ place: 'parcel', id, items: [] }, this.write(c)]))
+        throw Error('Could not collect delivery');
+      this.prepare(`DELETE FROM parcels WHERE id=? AND ${where}`).run(id, c.id);
+      return true;
+    });
+  }
+  returnMail(c: Character, id: number, now: number) {
+    return !!this.prepare(
+      `UPDATE parcels SET recipient=sender,sender=?,name=?,note='',created=?,returned=1
+      WHERE id=? AND recipient=? AND returned=0 AND sender IS NOT NULL
+      AND (meso>0 OR EXISTS(SELECT 1 FROM items WHERE parcel=parcels.id))`,
+    ).run(c.id, c.name, now, id, c.id).changes;
+  }
+  couple(id: number) {
+    return this.prepare('SELECT * FROM couples WHERE first=? OR second=?').get(id, id) as
+      | { id: number; first: number; second: number; venue: number; reserved: number; married: number }
+      | undefined;
+  }
+  engage(left: number, right: number) {
+    if (left === right) return false;
+    return this.together(() => {
+      if (this.couple(left) || this.couple(right)) return false;
+      return !!this.prepare(
+        `INSERT INTO couples(first,second) SELECT a.id,b.id FROM characters a,characters b WHERE
+       a.id=? AND b.id=? AND a.world=b.world AND a.account<>b.account`,
+      ).run(Math.min(left, right), Math.max(left, right)).changes;
+    });
+  }
+  reserveWedding(who: number, id: number, venue: number, now: number) {
+    return this.together(() => {
+      if (
+        this.prepare('SELECT 1 FROM couples WHERE venue=? AND reserved>? AND id<>?').get(
+          venue,
+          now - 900000,
+          id,
+        )
+      )
+        return false;
+      return !!this.prepare(
+        'UPDATE couples SET venue=?,reserved=? WHERE id=? AND (first=? OR second=?) AND married=0 AND reserved<=?',
+      ).run(venue, now, id, who, who, now - 900000).changes;
+    });
+  }
+  marry(id: number, a: Character, b: Character, venue: number, now: number) {
+    return this.now(() => {
+      const changed = this.prepare(
+        `UPDATE couples SET married=? WHERE id=? AND first=? AND second=? AND married=0 AND venue=? AND reserved>?`,
+      ).run(now, id, Math.min(a.id, b.id), Math.max(a.id, b.id), venue, now - 900000);
+      if (!changed.changes) return false;
+      if (this.waiting.has(a.id) || this.waiting.has(b.id) || !this.keep([this.write(a), this.write(b)]))
+        throw Error('Cannot save wedding');
+      return true;
+    });
+  }
+  separate(id: number, who: number) {
+    return !!this.prepare('DELETE FROM couples WHERE id=? AND (first=? OR second=?)').run(id, who, who)
+      .changes;
+  }
+  contentHistory(latest = false) {
+    return this.prepare(
+      latest
+        ? 'SELECT * FROM content_revisions WHERE id IN (SELECT MAX(id) FROM content_revisions GROUP BY resource) ORDER BY id'
+        : 'SELECT * FROM content_revisions ORDER BY id DESC LIMIT 100',
+    ).all() as unknown as {
+      id: number;
+      resource: string;
+      actor: string;
+      at: number;
+      reason: string;
+      payload: string;
+    }[];
+  }
+  publishContent(resource: string, payload: string, revision: number, actor: string, reason: string) {
+    return this.together(() => {
+      const current = this.prepare('SELECT MAX(id) AS id FROM content_revisions WHERE resource=?').get(
+        resource,
+      );
+      if (Number(current?.id ?? 0) !== revision) return;
+      const result = this.prepare(
+        'INSERT INTO content_revisions(resource,payload,actor,at,reason) VALUES(?,?,?,?,?)',
+      ).run(resource, payload, actor, Date.now(), reason);
+      this.audit(actor, 'content', resource + ' · revision ' + result.lastInsertRowid + ' · ' + reason);
+      return Number(result.lastInsertRowid);
+    });
   }
   worldEdits() {
     return this.prepare('SELECT world,channel,map,edits FROM world_edits').all() as unknown as {
@@ -760,13 +928,20 @@ export class Store {
     ).get(id);
   }
   delete(account: number, world: number, id: number) {
-    this.commit();
-    this.bags.delete(id);
-    return !!this.prepare('DELETE FROM characters WHERE account=? AND world=? AND id=?').run(
-      account,
-      world,
-      id,
-    ).changes;
+    return this.now(() => {
+      if (
+        !this.prepare('SELECT 1 FROM characters WHERE account=? AND world=? AND id=?').get(
+          account,
+          world,
+          id,
+        ) ||
+        this.hasDelivery(id)
+      )
+        return false;
+      this.prepare('DELETE FROM parcels WHERE recipient=?').run(id);
+      this.bags.delete(id);
+      return !!this.prepare('DELETE FROM characters WHERE id=?').run(id).changes;
+    });
   }
   // ---- Guilds ----
   /** Every guild of a world with its members' names, levels and jobs. */
@@ -956,8 +1131,61 @@ export class Store {
       .all(seller)
       .map(this.marketRow);
   }
-  marketListing(id: number) {
-    const row = this.prepare('SELECT * FROM market WHERE id=?').get(id);
+  /** Anonymous public sales. The optional item ID limits comparisons to one product. */
+  prices(world: number, item?: number) {
+    const rows = this.prepare(
+      `SELECT item,name,quantity,price,sold,buyer IS NULL AS legacy
+      FROM market_sales WHERE world=? ${item === undefined ? '' : 'AND item=?'}
+      ORDER BY sold DESC,id DESC LIMIT 30`,
+    ).all(world, ...(item === undefined ? [] : [item]));
+    return rows as unknown as {
+      item: number;
+      name: string;
+      quantity: number;
+      price: number;
+      sold: number;
+      legacy: number;
+    }[];
+  }
+  /** Private Trading Post receipts are scoped to this character's ID. */
+  receipts(c: Character) {
+    const rows = this.prepare(
+      `
+      SELECT * FROM (
+        SELECT item,name,quantity,price,sold,id,1 AS sale,buyer_name AS other,proceeds,buyer IS NULL AS legacy
+        FROM market_sales WHERE seller=? AND world=? ORDER BY sold DESC,id DESC LIMIT 30)
+      UNION ALL SELECT * FROM (
+        SELECT item,name,quantity,price,sold,id,0 AS sale,seller_name AS other,0 AS proceeds,0 AS legacy
+        FROM market_sales WHERE buyer=? AND world=? ORDER BY sold DESC,id DESC LIMIT 30)
+      ORDER BY sold DESC,id DESC LIMIT 30`,
+    ).all(c.id, c.world, c.id, c.world);
+    return rows.map((r) => ({
+      name: String(r.name),
+      item: Number(r.item),
+      quantity: Number(r.quantity),
+      price: Number(r.price),
+      sold: Number(r.sold),
+      sale: !!r.sale,
+      other: String(r.other),
+      legacy: !!r.legacy,
+      ...(r.sale ? { proceeds: Number(r.proceeds) } : {}),
+    }));
+  }
+  /** Rank the last committed characters. Never force saves to satisfy a read. */
+  playerRanks(world: number, family?: number) {
+    const list = this.prepare(
+      `SELECT c.name,c.job,c.level FROM characters c
+      JOIN accounts a ON a.id=c.account WHERE c.world=? AND a.admin=0 AND a.banned<=?
+      AND ${family === undefined ? 'c.job BETWEEN 0 AND 499' : 'c.job / 100 = ?'} ORDER BY c.level DESC,c.id LIMIT 30`,
+    ).all(world, Date.now(), ...(family === undefined ? [] : [family]));
+    let rank = 1;
+    return list.map((r, index) => {
+      if (index && r.level !== list[index - 1]!.level) rank = index + 1;
+      return { rank, name: String(r.name), job: Number(r.job), level: Number(r.level) };
+    });
+  }
+  marketListing(id: number, world: number) {
+    const row = this.prepare('SELECT * FROM market WHERE id=? AND world=?').get(id, world);
     return row ? this.marketRow(row) : undefined;
   }
   /** Listings past their time go back to their sellers. */
@@ -971,10 +1199,20 @@ export class Store {
   buyListing(id: number, buyer: Character, proceeds: number, now: number) {
     return this.now(() => {
       const done = this.prepare(
-        "UPDATE market SET status='sold', buyer_name=?, proceeds=?, closed=? WHERE id=? AND status='open' AND expires>?",
-      ).run(buyer.name, proceeds, now, id, now).changes;
-      if (done) this.keep([this.write(buyer), { place: 'listing', id, items: [] }]);
-      return !!done;
+        "UPDATE market SET status='sold', buyer_name=?, proceeds=?, closed=? WHERE id=? AND status='open' AND expires>? AND world=? AND seller<>?",
+      ).run(buyer.name, proceeds, now, id, now, buyer.world, buyer.id).changes;
+      if (!done) return false;
+      if (
+        this.waiting.has(buyer.id) ||
+        !this.keep([this.write(buyer), { place: 'listing', id, items: [] }])
+      )
+        throw Error('Could not transfer purchase');
+      this.prepare(
+        `INSERT INTO market_sales(world,seller,buyer,seller_name,buyer_name,item,name,quantity,price,proceeds,sold)
+        SELECT world,seller,?,seller_name,buyer_name,item,name,json_extract(state,'$.quantity'),price,proceeds,closed
+        FROM market WHERE id=?`,
+      ).run(buyer.id, id);
+      return true;
     });
   }
   /** Close a listing the seller takes back or collects, with the seller's updated character. */

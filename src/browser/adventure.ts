@@ -1,5 +1,5 @@
 import type { Player } from '../game/player.ts';
-import { portalScripts } from '../game/portals.ts';
+import { portalScripts, scriptedDestinations } from '../game/portals.ts';
 import { mountNeed, mountSlot, mountState, riding } from '../game/mounts.ts';
 import { Carnival } from '../game/carnival.ts';
 import { point, type Skill } from '../game/data.ts';
@@ -55,7 +55,11 @@ import { REACH } from '../game/reactors.ts';
 import { moderate, online } from '../game/moderation.ts';
 import { Merchant, permits, stallRefusal } from '../game/merchant.ts';
 import { gameSets, MiniGame, roomRefusal } from '../game/minigame.ts';
+import { achievements } from '../game/achievements.ts';
+import { deliver, inbox } from '../game/mail.ts';
 import { buy, marketView, sell, settle } from '../game/market.ts';
+import { useBenefit, renamePet } from '../game/benefits.ts';
+import { isPet, isBenefit, nameTag } from '../client/benefits.ts';
 import { cashView, shopCommand } from '../game/shop.ts';
 import { expandCost, guildRules } from '../game/guilds.ts';
 export { appearance, lookKey };
@@ -160,13 +164,18 @@ export class Adventure {
     this.asked = false;
     this.forget();
     const lines = terrain(field.info);
-    const base = this.client?.ladders(c.map) ?? [];
+    const base = this.client?.ladders(c.map) ?? data.mechanics?.maps[c.map]?.ladders ?? [];
     const ladders = field.info.climbs ? base.concat(field.info.climbs) : base;
     const sides = walls(field.info);
     const original = data.maps.get(c.map);
     const overlay =
-      original && (original.Footholds !== field.info.Footholds || field.info.climbs)
-        ? { lines: terrain(original).length, walls: walls(original).length, ladders: base.length }
+      original &&
+      (original.Footholds !== field.info.Footholds || field.info.climbs || (!this.client && base.length))
+        ? {
+            lines: terrain(original).length,
+            walls: walls(original).length,
+            ladders: this.client ? base.length : 0,
+          }
         : undefined;
     this.motion = new Motion(lines, body.position, ladders, sides);
     this.since = 0;
@@ -190,7 +199,8 @@ export class Adventure {
           (data.maps.has(t.DestinationMapId ?? 0) ||
             (!!t.Script && (!!this.p.instance?.portal || t.Script in portalScripts))),
       ).map((t) =>
-        data.maps.has(t.DestinationMapId ?? 0)
+        data.maps.has(t.DestinationMapId ?? 0) ||
+        (t.Script && scriptedDestinations(c.map, t.Script).length)
           ? { ...point(t.Position), name: t.Label }
           : { ...point(t.Position), name: t.Label, hidden: true as const },
       ),
@@ -328,6 +338,8 @@ export class Adventure {
       case 'rock':
         if (signal.result === 'changed') return this.rocks();
         return this.notice(rockProblems[signal.result]);
+      case 'mailbox':
+        return this.send(signal);
       case 'dialogue':
         return this.page(signal.npc, signal.prompt);
       case 'shop':
@@ -505,20 +517,22 @@ export class Adventure {
       ...(this.p.admin && { admin: { ...this.tools.flags } }),
       items: c.items.map((item) => {
         const { uid, id, slot, quantity, bonus, successes, pet } = item;
+        const order = pet ? this.p.companions.order(uid) : 0;
         const slots = item.slots ?? (slotsLeft(data, item) || undefined);
         return {
           uid,
           id,
           slot,
           quantity,
-          ...(pet && { pet: { ...pet, out: this.p.companions.petUid === uid } }),
+          ...(pet && isPet(id) && { pet: { ...pet, out: order > 0, ...(order && { order }) } }),
           ...(bonus && Object.values(bonus).some(Boolean) && { bonus }),
           ...(slots !== undefined && { slots }),
           ...(successes && { successes }),
           name: data.names.Items[id] ?? 'Item ' + id,
           usable:
             tab(id) <= 2 ||
-            !!pet ||
+            (!!pet && isPet(id)) ||
+            isBenefit(id) ||
             permits.includes(id) ||
             gameSets.includes(id) ||
             specials.has(id) ||
@@ -1549,6 +1563,7 @@ export class Adventure {
   private special(msg: Extract<Command, { type: 'special' }>) {
     const { p } = this,
       item = held(p.c, msg.uid);
+    if (item?.id === nameTag) return p.act(() => renamePet(p, msg.name, item.uid));
     if (!item || !specials.has(item.id)) return;
     const kind = specialKind(item.id);
     if (kind === 'rock' && msg.map === undefined && !msg.name)
@@ -1621,7 +1636,7 @@ export class Adventure {
     const q = this.someone(id);
     if (!q) return;
     const { c } = q,
-      pet = c.items.find((i) => i.uid === q.companions.petUid),
+      pets = q.companions.activePets(),
       mount = c.items.find((i) => i.slot === mountSlot);
     this.send({
       type: 'profile',
@@ -1633,9 +1648,7 @@ export class Adventure {
       style: appearance(c),
       look: lookKey(c),
       ...(q.social.guilds.of(q) && { guild: q.social.guilds.of(q)!.name }),
-      ...(pet?.pet && {
-        pet: { id: pet.id, name: pet.pet.name, level: pet.pet.level, closeness: pet.pet.closeness },
-      }),
+      ...(pets.length && { pet: pets[0], ...(pets.length > 1 && { pets }) }),
       ...(mount && { mount: { id: mount.id, level: mountState(q).level } }),
     });
   }
@@ -1657,6 +1670,7 @@ export class Adventure {
     if (face) this.express(face);
     else if (ref.Chair) this.sit(item);
     else if (tab(item.id) === 2) p.act(() => economy.useItem(p, item));
+    else if (isBenefit(item.id)) p.act(() => useBenefit(p, item));
     else if (tab(item.id) === 5 && item.pet) p.act(() => p.companions.toggle(item));
     else if (tab(item.id) === 1) {
       const slots = bodySlots(ref);
@@ -1735,6 +1749,8 @@ export class Adventure {
       case 'guild':
         this.communityDirty = true;
         return this.guild(msg);
+      case 'petLead':
+        return p.act(() => p.companions.lead(msg.uid));
       case 'item':
         return this.use(c.items.find((i) => i.uid === msg.uid));
       case 'scroll': {
@@ -1851,6 +1867,21 @@ export class Adventure {
       case 'buddy':
         this.communityDirty = true;
         return this.buddy(msg);
+      case 'mail': {
+        const request = msg.request;
+        const error = request.op === 'open' ? undefined : deliver(p, request);
+        if (request.op !== 'open' && !error) this.statsDirty = true;
+        return this.send({ type: 'mail', ...inbox(p), error, sent: request.op === 'send' && !error });
+      }
+      case 'achievements':
+        return this.send({ type: 'achievements', view: achievements(c) });
+      case 'marketRecords': {
+        const { type, mode, item, family } = msg;
+        if (mode === 'sales')
+          return this.send({ type, mode, item, rows: p.store.prices(c.world, item) });
+        if (mode === 'receipts') return this.send({ type, mode, rows: p.store.receipts(c) });
+        return this.send({ type, mode, family, rows: p.store.playerRanks(c.world, family) });
+      }
       case 'market': {
         const view = this.marketAt;
         const tabIndex = msg.tab ?? view.tab,

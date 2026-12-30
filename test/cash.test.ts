@@ -41,7 +41,8 @@ test(
     assert.equal(megaphone.cost, 300);
     assert(shop.catalog!.find((p) => p.sn === 30100001)?.count === 11);
     assert(shop.tabs!.some((t) => t.name === 'Messenger'));
-    assert(!shop.catalog!.some((p) => p.id === 5130000), 'no Safety Charm: it does nothing here yet');
+    for (const id of [5130000, 5170000, 5211048, 5360042, 5240002])
+      assert(shop.catalog!.some((p) => p.id === id));
 
     me.send({ type: 'cash', op: 'exchange', n: 700 });
     const after = await me.read('cash');
@@ -67,6 +68,21 @@ test(
     assert.equal((await me.read('cash')).locker.length, 0);
     await me.read('stats', (s) => s.items.some((i) => i.id === 5071000 && i.slot > 0));
 
+    // A megaphone is never a pet. Buy a coupon, claim it, then inspect it in the bag.
+    me.send({ type: 'admin', op: 'meso', value: 200000 });
+    await me.read('stats', (s) => s.meso === 330000);
+    me.send({ type: 'cash', op: 'exchange', n: 1900 });
+    assert.equal((await me.read('cash')).points, 2000);
+    me.send({ type: 'cash', op: 'buy', n: 50200069 });
+    const coupon = (await me.read('cash')).locker[0]!;
+    assert.equal(coupon.id, 5211048);
+    me.send({ type: 'cash', op: 'claim', uid: coupon.uid });
+    assert.equal((await me.read('cash')).locker.length, 0);
+    const claimed = await me.read('stats', (s) => s.items.some((i) => i.id === 5211048));
+    assert(!claimed.items.some((i) => i.pet));
+    assert(claimed.items.find((i) => i.id === 5211048)?.usable);
+    me.send({ type: 'item', uid: coupon.uid });
+    await me.read('notice', (n) => n.text.includes('EXP active.'));
     // Too few points says so.
     me.send({ type: 'cash', op: 'buy', n: 60000000 });
     await me.read('notice', (n) => n.text === 'Check the product, recipient, balance and locker space.');

@@ -1,4 +1,5 @@
 // The Cash Shop.
+import { cards, hiredMerchants, merchantSlots, schedule, treats } from './benefits.ts';
 import type { Stats } from '../browser/messages.ts';
 import { clientButton, frame } from './parts.ts';
 import { my } from './state.ts';
@@ -147,7 +148,11 @@ export function cashWindow(s: Stats) {
     give.title = "Sends it to the named player's locker";
     const note = node('small');
     note.append(node('b', `${p.cost.toLocaleString()} NX`, 'nx'));
-    note.append(' · ' + (p.days ? `${p.days} days` : 'Permanent'));
+    const card = cards.get(p.id);
+    if (!card?.hours) note.append(' · ' + (p.days ? `${p.days} days` : 'Permanent'));
+    if (hiredMerchants.has(p.id)) note.append(' · +' + merchantSlots + ' Trading Post slots (once)');
+    if (card) note.append(' · ' + schedule(card));
+    if (treats.has(p.id)) note.append(' · All pets, +100 closeness');
     list.append(tradeRow(p.id, p.name + (p.count ? ` ×${p.count}` : ''), note, buy, give));
   }
   if (!shown.length) list.append(node('p', words ? 'Nothing by that name.' : 'Nothing here.', 'hint'));
@@ -163,14 +168,19 @@ export function cashWindow(s: Stats) {
   const kept = node('div', '', 'well list');
   kept.dataset.scroll = 'cash-locker';
   shop.locker.forEach((i) => {
-    const left = i.expires ? Math.max(0, Math.ceil((i.expires - Date.now()) / 86400000)) : 0;
+    const hours = i.expires ? Math.max(0, Math.ceil((i.expires - Date.now()) / 3600000)) : 0;
+    const left = Math.ceil(hours / 24);
     kept.append(
       tradeRow(
         i.id,
         i.name,
         [
           i.quantity > 1 ? '× ' + i.quantity : '',
-          i.expires ? `${left} day${left === 1 ? '' : 's'} left` : 'Ready',
+          i.expires
+            ? hours < 24
+              ? `${hours}h left`
+              : `${left} day${left === 1 ? '' : 's'} left`
+            : 'Ready',
         ]
           .filter(Boolean)
           .join(' · '),

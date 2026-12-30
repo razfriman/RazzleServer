@@ -3,6 +3,7 @@
 // an administrator, ban, mute and kick, resolve reports, read the audit log
 // and change the live server settings. Everything it changes is written to
 // the same audit log as in-game administrator actions.
+import { contentView, invalidate } from './content.ts';
 import { worldRequest } from './world.ts';
 import { inspector } from './inspector.ts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -135,6 +136,15 @@ export class Portal {
         return { ok: true, cookie: `${COOKIE}=; Path=/admin; HttpOnly; SameSite=Strict; Max-Age=0` };
       case 'GET /me':
         return { name: session.name, account: session.account };
+      case 'GET /content':
+        return contentView(this.runtime, url);
+      case 'POST /content': {
+        const result = this.runtime.publications.publish(body, actor, (status, message) => {
+          throw new Problem(status, message);
+        });
+        invalidate(this.runtime);
+        return result;
+      }
       case 'GET /world':
       case 'POST /world':
         return worldRequest(this.runtime, url, post, body, actor, (status, message) => {

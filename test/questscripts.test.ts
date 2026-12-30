@@ -152,15 +152,41 @@ test('Garnox evolves a Baby Dragon, then re-evolves it into another color', asyn
   assert.equal(held(p.c, 5380000), 0);
 });
 
-test('quests that lead to places v55 lacks are never offered', async (t) => {
+test('the courier chain reaches the new outpost without GM travel', async (t) => {
   const { add } = await world(t);
   const p = await add('Wanderer');
   p.c.level = 25;
   p.c.completed[2122] = Date.now();
-  // Manji's trip to Nihal Desert, and Moppie's box for Eleska, who stands on no map.
-  assert(unplayable(p, 2127) && unplayable(p, 2124) && unplayable(p, 2126));
-  assert(!npcQuests(p, 1022002).starting.some((q) => q.id === 2127));
-  assert(!journal(p).open.some((q) => q.id === 2127));
+  assert(!unplayable(p, 2127) && !unplayable(p, 2124) && !unplayable(p, 2126));
+  goTo(p, 1022002);
+  assert(npcQuests(p, 1022002).starting.some((q) => q.id === 2127));
+  assert(journal(p).open.some((q) => q.id === 2127));
+  talk(p, 1022002);
+  converse(p, /To the Desert/);
+  talk(p, 1022002);
+  converse(p, /To the Desert/);
+  assert(done(p, 2127));
+  assert.equal(p.c.map, 260000000);
+  p.body.position = { x: -580, y: 100 };
+  p.enterPortal('west');
+  assert.equal(p.c.map, 102000000);
+  talk(p, 1022002);
+  converse(p, /A Special Assignment/);
+  goTo(p, 2012019);
+  talk(p, 2012019);
+  converse(p, /A Special Assignment/);
+  if (!under(p, 2124)) {
+    talk(p, 2012019);
+    converse(p, /Supply from/);
+  }
+  assert.equal(held(p.c, 4031619), 1);
+  goTo(p, 1022002);
+  p.body.position = { x: 685, y: 249 };
+  p.enterPortal('caravan');
+  talk(p, 2101002);
+  converse(p, /Supply from/);
+  assert(done(p, 2124));
+  assert.equal(held(p.c, 4031619), 0);
   // The Korean lines left in the client read in English.
   assert(!/[\uac00-\ud7a3]/.test(JSON.stringify(data.quests.get(3833))));
 });

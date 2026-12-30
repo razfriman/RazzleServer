@@ -1,3 +1,4 @@
+import { cards, isBenefit } from '../client/benefits.ts';
 import type { Store } from '../server/store.ts';
 import { newUid, tab, type Item, type Character } from './character.ts';
 import type { Data } from './data.ts';
@@ -35,6 +36,7 @@ const sellable = (id: number) => {
   return (
     (tab(id) === 1 && ((kind >= 100 && kind <= 110) || kind === 180 || kind === 181)) ||
     specials.has(id) ||
+    isBenefit(id) ||
     faceOf(id) !== undefined ||
     permits.includes(id) ||
     (id >= 5000000 && id < 5010000) ||
@@ -90,7 +92,8 @@ function buy(
     uid: newUid(),
     cash: true,
   };
-  if (product.days) item.expires = now + product.days * 86400000;
+  const hours = cards.get(product.item)?.hours ?? (product.days ?? 0) * 24;
+  if (hours) item.expires = now + hours * 3600000;
   wallet.points -= product.cost;
   destination.items.push(item);
   store.saveWallet(

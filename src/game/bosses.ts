@@ -58,6 +58,7 @@ export const papulatusRoom: QuestSpec = {
   },
   kill(pq, _p, mob) {
     if (mob !== Clocktower.papulatus) return;
+    pq.finish('boss');
     pq.notice(
       'Papulatus is defeated, and the Clocktower falls quiet. The Machine Apparatus can take you out.',
     );
@@ -164,6 +165,7 @@ export const horntailBattle: QuestSpec = {
       pq.notice("The head falls, and Horntail's seal on the way ahead is broken.");
     } else if (mob === horntail) {
       pq.state.won = 1;
+      pq.finish('boss');
       pq.notice('Horntail is defeated! The Crystal of Roots can take you out of the cave.');
     }
   },

@@ -38,6 +38,8 @@ export function menu() {
     to('Messenger', 'messenger'),
     to('Skill macros', 'macros'),
     to('Trading Post', 'market'),
+    to('Mail', 'mail'),
+    to('Achievements', 'achievements'),
     button('Return to town', () => {
       close();
       action('town');

@@ -183,6 +183,14 @@ export function salonFor(p: Player, key: string): Script {
 // ---- The town NPCs ----
 type Maker = (p: Player) => Script;
 const towns = new Map<number, Maker>([
+  // Duey opens the same inbox as the Adventure menu.
+  [
+    9010009,
+    (p) =>
+      function* () {
+        p.send({ type: 'mailbox' });
+      },
+  ],
   // Spinel's World Tour runs from Victoria and Ossyria to Zipangu and back.
   [
     9000020,
@@ -323,6 +331,18 @@ for (const id of [1063003, 1063004, 1063005, 1063007, 1063008, 1063009])
 const mapleTv = (p: Player, id: number) => /Maple TV$/.test(p.data.names.Npcs[id] ?? '');
 
 export function townNpc(p: Player, id: number): Script | undefined {
+  if (id === 2010008 && p.c.map === 200000301 && p.c.quests[6230] !== undefined && !p.c.flags.marble)
+    return function* () {
+      if (
+        !(yield confirm('Collect the Maple Marble from the guild office?')) ||
+        p.c.flags.marble ||
+        p.c.quests[6230] === undefined
+      )
+        return;
+      if (!p.give(4031456, 1)) return void (yield say('Make room in the Etc. tab.'));
+      p.c.flags.marble = 1;
+      yield say('Bring the marble to the thief on the hidden balcony.');
+    };
   const make = towns.get(id);
   if (make) return make(p);
   if (mapleTv(p, id))

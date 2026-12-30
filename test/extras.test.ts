@@ -268,6 +268,25 @@ test('a pet obeys the words it knows', async (t) => {
   assert.equal(pet.closeness, 1);
 });
 
+test('the selected follower responds under its own frame ID', async (t) => {
+  const { at, enter } = await stage(t);
+  const { p, send, last, uid, step } = await enter('Leader', 100010000);
+  p.c.skills[8] = 1;
+  for (const id of [5000001, 5000000]) {
+    assert(p.give(id, 1));
+    send({ type: 'item', uid: uid(id) });
+  }
+  step();
+  const kitty = p.companions.views().find((v) => v.template === 5000000)!;
+  assert(kitty.key && kitty.key !== p.c.id * 4);
+  send({ type: 'petLead', uid: uid(5000000) });
+  at.now += 6000;
+  send({ type: 'chat', text: 'Kitty, sit!' });
+  assert.equal(last('petSays')?.petId, kitty.key);
+  assert.equal(p.c.items.find((i) => i.id === 5000000)?.pet?.closeness, 1);
+  assert.equal(p.c.items.find((i) => i.id === 5000001)?.pet?.closeness, 0);
+});
+
 test("the station's ship comes and goes with the timetable", async (t) => {
   const { at, enter } = await stage(t);
   at.now = 600_000 * 5;

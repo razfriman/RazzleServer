@@ -4,6 +4,7 @@
 // pay the price; the seller collects it, less the commission, next visit.
 // Unsold items come back after a week. Every step is one transaction, so an
 // item is never both sold and returned, or bought twice.
+import { extraListings } from './benefits.ts';
 import type { Listing } from '../server/store.ts';
 import { maxMeso, split, tab, type Item } from './character.ts';
 import { canTrade, grant, remove } from './inventory.ts';
@@ -26,6 +27,8 @@ const detail = (i: Item) => ({
   ...(i.successes !== undefined && { successes: i.successes }),
 });
 const now = (p: Player) => p.channel.now();
+
+export const listingLimit = (p: Player) => market.limit + extraListings(p.c, now(p));
 
 /** What the Trading Post window shows: one page of a tab, and your own listings. */
 export function marketView(p: Player, tabIndex: number, query: string, page: number) {
@@ -52,7 +55,7 @@ export function marketView(p: Player, tabIndex: number, query: string, page: num
       buyer: l.buyerName,
       proceeds: l.proceeds,
     })),
-    rules: { commission: market.commission, days: market.days, limit: market.limit },
+    rules: { commission: market.commission, days: market.days, limit: listingLimit(p) },
   };
 }
 
@@ -66,8 +69,9 @@ export function sell(p: Player, item: Item | undefined, quantity: number, price:
     return 'Set a price from 1 to 2,147,483,647 mesos.';
   const n = tab(item.id) === 1 || ref.IsRechargeable ? item.quantity : quantity;
   if (!Number.isInteger(n) || n < 1 || n > item.quantity) return 'You do not have that many.';
-  if (store.marketMine(c.id, now(p)).filter((l) => l.status === 'open').length >= market.limit)
-    return `You can have ${market.limit} items for sale at once.`;
+  const limit = listingLimit(p);
+  if (store.marketMine(c.id, now(p)).filter((l) => l.status === 'open').length >= limit)
+    return `You can have ${limit} items for sale at once.`;
   const copy = structuredClone(c);
   const own = copy.items.find((i) => i.uid === item.uid)!;
   const sold = split(own, n);
@@ -87,7 +91,7 @@ export function sell(p: Player, item: Item | undefined, quantity: number, price:
 /** Buy a listing. Returns why not, or nothing. */
 export function buy(p: Player, id: number) {
   const { c, data, store } = p;
-  const l = store.marketListing(id);
+  const l = store.marketListing(id, c.world);
   if (!l || l.status !== 'open' || l.expires <= now(p) || l.item.id === undefined)
     return 'That item has already sold.';
   if (l.seller === c.id) return 'That is your own listing. Take it back from My listings.';
@@ -110,7 +114,7 @@ export function buy(p: Player, id: number) {
 /** Collect a sale's mesos, or take back an unsold or returned item. Returns why not, or nothing. */
 export function settle(p: Player, id: number) {
   const { c, data, store } = p;
-  const l = store.marketListing(id);
+  const l = store.marketListing(id, c.world);
   if (!l || l.seller !== c.id || l.status === 'done') return 'Nothing to collect there.';
   const copy = structuredClone(c);
   if (l.status === 'sold') {

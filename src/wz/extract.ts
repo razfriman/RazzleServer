@@ -7,6 +7,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isCanvas, isProps, isVector, type Props, type Value, type WzSource } from './archive.ts';
+import { collectMechanics, type Mechanics } from './mechanics.ts';
 import { readQuests } from './quests.ts';
 import { readCatalogue } from './commodity.ts';
 
@@ -857,7 +858,7 @@ function npcs(a: WzSource, base: Record<string, Json>) {
 }
 
 /** Read every table from a client. Tables the client lacks come from base. */
-export function extract(a: WzSource, baseFolder?: string): Extracted {
+export function extract(a: WzSource, baseFolder?: string, mechanics?: Mechanics): Extracted {
   const base = (file: string) => {
     if (!baseFolder) return {};
     try {
@@ -873,7 +874,10 @@ export function extract(a: WzSource, baseFolder?: string): Extracted {
   for (const group of a.list('Map/Map')?.dirs ?? [])
     for (const image of a.list('Map/Map/' + group)?.images ?? []) {
       const img = a.image(`Map/Map/${group}/${image}`);
-      if (img) maps[idOf(image)] = map(idOf(image), img);
+      if (img) {
+        maps[idOf(image)] = map(idOf(image), img);
+        if (mechanics) collectMechanics(a, mechanics, idOf(image), img);
+      }
     }
   const mobs: Record<number, Json> = {};
   for (const image of a.list('Mob')?.images ?? []) {
@@ -905,7 +909,8 @@ export const carried = ['Loot', 'Quizzes', 'CreationData', 'AvailableStyles'] as
  * A table's other top-level fields in base (such as Items' WizetItemIds) are kept.
  */
 export function writeData(a: WzSource, out: string, baseFolder: string) {
-  const data = extract(a, baseFolder);
+  const mechanics: Mechanics = { maps: {}, templates: {} };
+  const data = extract(a, baseFolder, mechanics);
   const read = (name: string) => {
     try {
       return JSON.parse(readFileSync(join(baseFolder, name + '.cache'), 'utf8')) as Json;
@@ -933,6 +938,7 @@ export function writeData(a: WzSource, out: string, baseFolder: string) {
   mkdirSync(out, { recursive: true });
   for (const [name, table] of Object.entries(tables))
     writeFileSync(join(out, name + '.cache'), JSON.stringify(table));
+  writeFileSync(join(out, 'Mechanics.cache'), JSON.stringify(mechanics));
   for (const [name, bytes] of raw) writeFileSync(join(out, name + '.cache'), bytes);
   return data;
 }

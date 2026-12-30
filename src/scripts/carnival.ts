@@ -7,6 +7,7 @@ import { exchange, held } from './exchange.ts';
 import { award } from '../game/combat.ts';
 import {
   Carnival,
+  answerChallenge,
   carnivalExit,
   carnivalLevels,
   enterRoom,
@@ -143,7 +144,7 @@ function spiegelmannInOffice(p: Player): Script {
     });
     const n =
       (yield choose(
-        "Choose a room for your party. In a free room you'll wait for challengers; in a room with a party waiting, the match starts at once.",
+        "Choose a room for your party. In a free room you'll wait for challengers; challenge a waiting party and stay here for their answer.",
         [...names, 'Back to town'],
       )) + 1;
     if (n === 7) {
@@ -159,10 +160,18 @@ function spiegelmannInOffice(p: Player): Script {
 function lobby(p: Player): Script {
   return function* () {
     const n = Math.floor((p.c.map - office) / 100);
+    const pending = room(p, n);
+    if (pending && !(pending instanceof Carnival) && pending.leader === p && pending.challenge) {
+      const request = pending.challenge;
+      const yes = yield confirm(`Accept ${request.leader.c.name}'s challenge and start the match now?`);
+      const why = answerChallenge(p, n, request, !!yes);
+      if (why) yield say(why);
+      return;
+    }
     const options = ['Keep waiting', 'Leave the room'];
     if (p.admin) options.push('Start the match alone (administrator)');
     const pick = yield choose(
-      'Your party is waiting for challengers. The match starts as soon as another party of your size chooses this room.',
+      'Your party is waiting for challengers. When challenged, your party leader has one minute to speak to me and accept.',
       options,
     );
     if (pick === 1) leaveLobby(p);

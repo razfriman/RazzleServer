@@ -210,3 +210,58 @@ const treasures = { '#': ink, g: '#ffb20d', w: '#fff7b2', r: '#f25635', b: '#bd6
 export function treasure(c: Pen, item: number) {
   stamp(c, item ? sack : coin, treasures, -4, -9);
 }
+
+// Small companions for worlds without pet frames. Use the same cached layers
+// for the lead pet's portrait and for each follower in the field.
+const ears = [
+  ['  ##        ##', '  #h##    ##h#', '  #hph####hph#', '  #hpllllllph#', '  #lllhhhllll#'],
+  [
+    '    ########',
+    '  ##ddllllld##',
+    ' #dddhlllllhdd#',
+    '#dddhlhhhhhlddd#',
+    '#dd#llhhhhll#dd#',
+    '#d#llllllllll#d#',
+    ' #            #',
+  ],
+  [
+    '    ##    ##',
+    '   #lh#  #hl#',
+    '   #lp#  #pl#',
+    '   #lp#  #pl#',
+    '   #hp####ph#',
+    '   #hllllllh#',
+    '  #lllhhhllll#',
+  ],
+];
+const paws = [
+  '  #lhhhhhhhhl#',
+  ' #lhhhhhhhhhhl#',
+  ' #hh##hhhh##hh#',
+  ' #hl#wllllw#lh#',
+  ' #pp##wwww##pp#',
+  '  #hwww##wwwh#',
+  '   #wwwwwwww#',
+  '    #tttytt#',
+  '    #hlwwwlh#',
+  '   #llhwwhll#',
+  '   #www##www#',
+  '    ###  ###',
+];
+const coats = [
+  { h: '#bc7554', l: '#f9bf7c', d: '#904732', t: '#398979' },
+  { h: '#cb864c', l: '#f2bb73', d: '#824739', t: '#428ec9' },
+  { h: '#fc9fbb', l: '#ffd7e5', d: '#db728f', t: '#9067be' },
+  { h: '#8598b0', l: '#becfdb', d: '#586688', t: '#e57561' },
+].map((coat) => ({ ...coat, '#': ink, p: '#ff8f97', w: '#fff9e0', y: '#ffce38' }));
+export function petSprite(c: Pen, id: number, x: number, y: number, scale = 2, left = true) {
+  const index = Math.abs(id - 5000000);
+  const top = ears[index % 3]!,
+    coat = coats[index % coats.length]!;
+  c.save();
+  c.translate(Math.round(x), Math.round(y));
+  c.scale(left ? scale : -scale, scale);
+  stamp(c, paws, coat, -8, -paws.length);
+  stamp(c, top, coat, -8, -paws.length - top.length + 1);
+  c.restore();
+}

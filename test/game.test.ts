@@ -27,7 +27,7 @@ function temp(t: TestContext) {
 test('all cached fields load and serialize with their NPCs, monsters and controllers', async (t) => {
   const { add, channel, signals } = await world(t);
   const p = await add('Explorer');
-  assert.equal(data.maps.size, 1149);
+  assert.equal(data.maps.size, 1149 + 5);
   for (const [id, info] of data.maps) {
     signals.length = 0;
     assert(p.warp(id));
@@ -97,9 +97,9 @@ test('experience limits, world validation and drop table filtering', (t) => {
   assert(c.level > 3);
   assert.throws(() => settings.parse({ ...config, PublicHosts: ['bad host'] }));
   assert.throws(() => settings.parse({ ...config, Worlds: [config.Worlds[0], config.Worlds[0]] }));
-  assert.equal(loot.size, 570);
-  assert.equal([...loot.values()].flat().length, 11017);
-  assert.equal([...loot.values()].flat().filter((r) => r.quest).length, 289);
+  assert.equal(loot.size, 580);
+  assert.equal([...loot.values()].flat().length, 11047);
+  assert.equal([...loot.values()].flat().filter((r) => r.quest).length, 294);
   assert.equal(rollLoot(loot, 100100, 0, 10, () => 0).length, 0);
   assert.deepEqual(rollLoot(loot, 100100, 10, 10, () => 0)[0], { item: 0, quantity: 40 });
   const path = join(temp(t), 'drops.sql');

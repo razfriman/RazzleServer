@@ -1,5 +1,7 @@
 import type { CarnivalView } from '../game/carnival.ts';
 import type { CoconutView, QuizView, SnowballView } from '../game/gmevents.ts';
+import type { achievements } from '../game/achievements.ts';
+import type { inbox } from '../game/mail.ts';
 import type { marketView } from '../game/market.ts';
 import type { MobShow } from '../game/mobai.ts';
 import type { journal } from '../game/quests.ts';
@@ -9,7 +11,7 @@ import { settingKeys, type SettingsView } from '../server/settings.ts';
 import { moderationOps, type online } from '../game/moderation.ts';
 import type { cashView } from '../game/shop.ts';
 import { faces } from '../client/faces.ts';
-import type { AuditEntry, ReportEntry } from '../server/store.ts';
+import type { AuditEntry, ReportEntry, Store } from '../server/store.ts';
 
 export const creationKeys = [
   'Faces',
@@ -165,6 +167,7 @@ export const command = z.discriminatedUnion('type', [
   z.object({ type: z.literal('carnival'), tab: z.int().min(0).max(2), index: z.int().min(0).max(31) }),
   z.object({ type: z.literal('npc'), id }),
   z.object({ type: z.literal('item'), uid }),
+  z.object({ type: z.literal('petLead'), uid }),
   /** Try an upgrade scroll on a piece of equipment, with a White Scroll to guard its slot or without. */
   z.object({ type: z.literal('scroll'), uid, gear: uid, white: z.boolean().optional() }),
   /** Move an item to another place in its tab of the bag. */
@@ -277,6 +280,30 @@ export const command = z.discriminatedUnion('type', [
     quantity: z.int().min(1).max(32767).optional(),
     amount: z.int().min(1).max(2147483647).optional(),
   }),
+  z.object({
+    type: z.literal('mail'),
+    request: z.discriminatedUnion('op', [
+      z.object({ op: z.literal('open') }),
+      z.object({ op: z.literal('claim'), id: uid }),
+      z.object({ op: z.literal('return'), id: uid }),
+      z.object({ op: z.literal('recall'), id: uid }),
+      z.object({
+        op: z.literal('send'),
+        seal: uid,
+        to: z.string().trim().min(1).max(12),
+        note: line(160),
+        meso: id,
+        attachment: z.object({ uid, quantity: z.int().min(1).max(32767) }).optional(),
+      }),
+    ]),
+  }),
+  z.object({
+    type: z.literal('marketRecords'),
+    mode: z.enum(['sales', 'receipts', 'ranks']),
+    item: id.optional(),
+    family: z.int().min(0).max(4).optional(),
+  }),
+  z.object({ type: z.literal('achievements') }),
   // The Trading Post: browse a tab, sell from the bag, buy, and collect or take back.
   z.object({
     type: z.literal('market'),
@@ -615,7 +642,14 @@ export interface Stats {
     slots?: number;
     successes?: number;
     /** Pets: their name, level, closeness, fullness and whether this one is out. */
-    pet?: { name: string; level: number; closeness: number; fullness: number; out: boolean };
+    pet?: {
+      name: string;
+      level: number;
+      closeness: number;
+      fullness: number;
+      out: boolean;
+      order?: number;
+    };
   }[];
   /** Present for administrators: the behaviours switched on for this session. */
   admin?: AdminFlags;
@@ -721,7 +755,7 @@ export type Event =
   /** Someone pulled a face. */
   | { type: 'face'; id: number; face: number }
   /** A pet answered its owner. */
-  | { type: 'petSays'; owner: number; act: string; text: string }
+  | { type: 'petSays'; owner: number; petId?: number; act: string; text: string }
   /** Whether this map's ship stands at the dock. */
   | { type: 'ship'; docked: boolean }
   /** Another player's details, as asked for. */
@@ -736,6 +770,7 @@ export type Event =
       look: string;
       guild?: string;
       pet?: { id: number; name: string; level: number; closeness: number };
+      pets?: { id: number; name: string; level: number; closeness: number }[];
       mount?: { id: number; level: number };
     }
   /** Your summon hit a monster at this point. */
@@ -799,6 +834,12 @@ export type Event =
   | { type: 'snowball'; view?: SnowballView }
   | { type: 'kicked' | 'broadcast'; text: string }
   | ({ type: 'cash' } & ReturnType<typeof cashView>)
+  | { type: 'achievements'; view: ReturnType<typeof achievements> }
+  | { type: 'mailbox' }
+  | ({ type: 'mail'; sent?: boolean; error?: string } & ReturnType<typeof inbox>)
+  | { type: 'marketRecords'; mode: 'sales'; item?: number; rows: ReturnType<Store['prices']> }
+  | { type: 'marketRecords'; mode: 'receipts'; rows: ReturnType<Store['receipts']> }
+  | { type: 'marketRecords'; mode: 'ranks'; family?: number; rows: ReturnType<Store['playerRanks']> }
   | ({ type: 'market' } & ReturnType<typeof marketView>)
   | {
       type: 'moderation';

@@ -31,6 +31,13 @@ test('the shipped data is exactly what the client holds', { skip }, () => {
 // A small client in the layout of GMS v55: split files, keyed strings, the
 // newer String.wz images, and an NPC whose script sits under info/script.
 const v55 = {
+  Reactor: {
+    '2401001.img': {
+      action: '2401001',
+      '0': { event: { '0': { type: 0, state: 1 } } },
+      '1': { end: 1 },
+    },
+  },
   Map: {
     'Map/Map9/910000000.img': {
       info: {
@@ -43,6 +50,8 @@ const v55 = {
         VRLeft: -500,
         VRTop: -400,
       },
+      ladderRope: { '1': { x: 25, y1: 200, y2: 50, l: 1 } },
+      reactor: { '0': { id: '2401001', x: -10, y: 200 } },
       foothold: { '0': { '1': { '1': { x1: -500, y1: 200, x2: 500, y2: 200, force: -100 } } } },
       portal: {
         '0': { pn: 'sp', pt: 0, x: 0, y: 150, tm: 999999999, tn: '' },
@@ -149,6 +158,10 @@ test('a v55-style client of split files becomes complete server data', (t) => {
   }
   const data = loadData(out);
   const market = data.maps.get(910000000)!;
+  const mechanics = data.mechanics!;
+  assert.deepEqual(mechanics.maps[910000000]?.ladders, [{ id: 1, x: 25, y1: 50, y2: 200, rope: false }]);
+  assert.equal(mechanics.maps[910000000]?.reactors?.[0]?.kind.states[0]?.hit, 1);
+  assert.equal(mechanics.templates[2401001]?.states[1]?.end, true);
   assert.equal(market.Bgm, 'Bgm05/FreeMarket');
   assert.equal(market.IsTown, true);
   assert.deepEqual(

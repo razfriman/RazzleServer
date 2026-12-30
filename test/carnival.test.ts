@@ -1,9 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { guardianFactor, cancels } from '../src/game/guardian.ts';
+import { mobDamage, carnivalMiss } from '../src/game/mobai.ts';
+import { rollLoot } from '../src/game/loot.ts';
 import { point } from '../src/game/data.ts';
 import {
   Carnival,
+  answerChallenge,
   battleMap,
+  room,
   carnivalExit,
   enterRoom,
   lobbyMap,
@@ -30,14 +35,9 @@ const artifact: ReactorKind = {
 };
 
 /** Two parties of two, level 35, in Spiegelmann's office, on a clock the test moves. */
-async function teams(t: Parameters<typeof world>[0]) {
+async function teams(t: Parameters<typeof world>[0], random = () => 0) {
   let now = 1_000_000;
-  const w = await world(
-    t,
-    ':memory:',
-    () => now,
-    () => 0,
-  );
+  const w = await world(t, ':memory:', () => now, random);
   w.channel.reactorKind = () => artifact;
   const make = async (name: string) => {
     const p = await w.add(name);
@@ -57,6 +57,9 @@ function match(red: Player[], blue: Player[]) {
   assert.equal(enterRoom(red[0]!, 1), undefined);
   for (const q of red) assert.equal(q.c.map, lobbyMap(1));
   assert.equal(enterRoom(blue[0]!, 1), undefined);
+  assert.equal(blue[0]!.c.map, office);
+  talk(red[0]!, 2042001);
+  converse(red[0]!);
   const run = red[0]!.instance;
   assert(run instanceof Carnival);
   return run;
@@ -88,6 +91,9 @@ test('A party waits in its room, and the next party takes it on', async (t) => {
   assert.match(enterRoom(blue[0]!, 1) ?? '', /level 30 to 50/);
   blue[1]!.c.level = 35;
   assert.equal(enterRoom(blue[0]!, 1), undefined);
+  assert.equal(blue[0]!.c.map, office);
+  talk(red[0]!, 2042001);
+  converse(red[0]!);
   assert(red[0]!.instance instanceof Carnival);
   // A room with a match on takes no one else.
   assert.match(enterRoom(red[0]!, 1) ?? '', /match is on|free/);
@@ -126,6 +132,7 @@ test('Match: kills and points items earn CP, and CP sends monsters, curses and g
   const stun = run.rules.Curses.indexOf(3);
   assert.equal(run.buy(r0, 1, stun), undefined);
   assert(blue.some((q) => q.ailing(123)));
+  delete r0.channel.reactorKind; // Older extracts have no guardian templates.
   // A guardian stands until the other party breaks it; red can't strike its own.
   run.earn(r0, 40);
   assert.equal(run.buy(r0, 2, 0), undefined);
@@ -138,7 +145,7 @@ test('Match: kills and points items earn CP, and CP sends monsters, curses and g
   // Red's monsters are stronger while it stands.
   advance(100);
   const teddy = [...field.mobs.values()].find((m) => run.sent[0].has(m.spawn))!;
-  assert.equal(teddy.boosts?.get(100)?.x, 140);
+  const strengthened = mobDamage(b0, teddy, 100, false);
   b0.body.position = { x: guardian.spawn.x, y: guardian.spawn.y };
   for (let i = 0; i < 2; i++) {
     advance(500);
@@ -150,7 +157,8 @@ test('Match: kills and points items earn CP, and CP sends monsters, curses and g
   }
   assert.equal(run.guardians.size, 0);
   assert.equal(field.reactors.list.has(oid!), false);
-  void red00;
+  assert.equal(strengthened - mobDamage(b0, teddy, 100, false), 34);
+  assert.equal(run.score(r0).cp, red00);
 });
 
 test('Falling costs 10 CP, and the resurrection room leads back to the team’s side', async (t) => {
@@ -232,4 +240,108 @@ test('Spiegelmann trades Maple Coins for prizes, and sends players back where th
   talk(p, 2042002);
   converse(p);
   assert.equal(p.c.map, 103000000);
+});
+
+test('Only the waiting leader can accept a current challenge from an intact party', async (t) => {
+  const { red, blue, advance } = await teams(t);
+  const a = red[0]!,
+    b = blue[0]!;
+  enterRoom(a, 1);
+  function challenge() {
+    assert.equal(enterRoom(b, 1), undefined);
+    const pending = room(a, 1);
+    assert(pending && !(pending instanceof Carnival) && pending.challenge);
+    return pending.challenge;
+  }
+  const first = challenge();
+  assert.match(answerChallenge(red[1]!, 1, first, true)!, /no longer/);
+  assert.equal(answerChallenge(a, 1, first, false), undefined);
+  const second = challenge();
+  advance(60001);
+  assert.match(answerChallenge(a, 1, second, true)!, /no longer/);
+  const third = challenge();
+  blue[1]!.warp(carnivalExit);
+  assert.match(answerChallenge(a, 1, third, true)!, /together/);
+  assert.equal(a.c.map, lobbyMap(1));
+  assert.equal(b.c.map, office);
+});
+
+test('Score gaps rebalance consumable and coin drops without changing meso odds', async (t) => {
+  const { red, blue, advance } = await teams(t);
+  const run = match(red, blue);
+  const a = red[0]!,
+    b = blue[0]!;
+  run.earn(a, 19);
+  assert.equal(run.dropRate(a), undefined);
+  run.earn(a, 1);
+  assert(run.dropRate(a)!(mapleCoin) > 1);
+  run.earn(a, 60);
+  const leading = run.dropRate(a)!,
+    trailing = run.dropRate(b)!;
+  assert.equal(leading(0), 1);
+  assert.equal(trailing(2022157), 2);
+  assert(trailing(2022164) > 1 && leading(2022164) < 1);
+  assert(trailing(2022174) > 1 && leading(2022174) < 1);
+  const table = new Map([
+    [9300127, [2022157, mapleCoin].map((item) => ({ item, denominator: 5, min: 1, max: 1 }))],
+  ]);
+  const roll = (rate: typeof leading) =>
+    rollLoot(table, 9300127, 1, 1, () => 0.3, undefined, rate).map((r) => r.item);
+  assert.deepEqual(roll(leading), [mapleCoin]);
+  assert.deepEqual(roll(trailing), [2022157]);
+  advance(551000);
+  assert(run.dropRate(b)!(2022157) > 2);
+});
+
+test('Guardian effects follow sent spawns through respawn, stack independently and never leak to rivals', async (t) => {
+  let dice = 0;
+  const { red, blue, now } = await teams(t, () => dice);
+  const run = match(red, blue);
+  const a = red[0]!,
+    b = blue[0]!,
+    field = a.field;
+  run.earn(a, 500);
+  run.earn(b, 500);
+  assert.equal(run.buy(a, 0, 0), undefined);
+  assert.equal(run.buy(b, 0, 0), undefined);
+  const teddy = [...field.mobs.values()].find((m) => run.sent[0].has(m.spawn))!;
+  const rival = [...field.mobs.values()].find((m) => run.sent[1].has(m.spawn))!;
+  Object.assign(b.c, { dex: 100, luk: 100 });
+  dice = 0.55;
+  assert(carnivalMiss(b, teddy));
+  for (let kind = 1; kind <= 8; kind++) assert.equal(run.buy(a, 2, kind), undefined);
+  assert(!carnivalMiss(b, teddy));
+  assert(carnivalMiss(b, rival));
+  assert.equal(guardianFactor(teddy, 155), 1.3);
+  assert.equal(guardianFactor(teddy, 156), 1.5);
+  assert.equal(guardianFactor(rival, 156), 1);
+  assert.equal(guardianFactor(teddy, 151), 1.5);
+  assert.equal(guardianFactor(teddy, 153), 1.5);
+  assert(mobDamage(b, teddy, 100, true) > mobDamage(b, rival, 100, true));
+  assert.equal(mobDamage(b, teddy, 100, false), mobDamage(b, rival, 100, false));
+  field.kill(teddy);
+  const replacement = field.spawn(teddy.spawn)!;
+  assert(cancels(replacement, true, now()) && cancels(replacement, false, now()));
+  const [oid] = [...run.guardians].find(([, g]) => g.kind === 7)!;
+  run.reactor(b, field, field.reactors.list.get(oid)!);
+  assert(cancels(replacement, true, now()) && !cancels(replacement, false, now()));
+});
+
+test('Personal potions act on pickup and party cures lift only the specified ailments', async (t) => {
+  const { red, blue } = await teams(t);
+  const run = match(red, blue);
+  const a = red[0]!,
+    b = blue[0]!;
+  a.c.hp = 30;
+  const drop = a.field.drop(0, 0, a.body.position, 2022174, 1)!;
+  assert(drop);
+  assert(takeDrop(a, [...a.field.drops.values()].at(-1)!));
+  assert.equal(a.c.hp, 330);
+  assert.equal(held(a, 2022174), 0);
+  assert(run.picked(b, 2022165));
+  assert(red.every((q) => q.ailing(120)));
+  assert(run.picked(a, 2022178));
+  assert(!a.ailing(120) && red[1]!.ailing(120));
+  assert(run.picked(a, 2022163));
+  assert(red.every((q) => !q.ailing(120)));
 });

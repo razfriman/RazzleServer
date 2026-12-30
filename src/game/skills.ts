@@ -1,3 +1,5 @@
+import { cancels, guardianFactor } from './guardian.ts';
+import { damageMob, shielded } from './combat.ts';
 import type { Player } from './player.ts';
 import { mobGuard } from './mobai.ts';
 import { near, type Mob } from './field.ts';
@@ -116,11 +118,45 @@ export function cast(p: Player, id: number, level: number) {
   const reagent =
     s.CostItem &&
     c.items.find((i) => i.id === s.CostItem && i.slot > 0 && i.quantity >= (s.ItemCount ?? 1));
-  if (s.CostItem && !reagent) return p.stats();
+  if (s.CostItem && !reagent) {
+    p.notice(
+      'You need ' + (s.ItemCount ?? 1) + ' ' + (p.data.names.Items[s.CostItem] ?? 'skill item') + '.',
+    );
+    return p.stats();
+  }
   if (cooling(p, id)) return p.stats();
   if (!p.ready('skill', 300)) return p.stats();
   const now = p.channel.now();
-  if (id === 2301002 && s.Hp) {
+  if (id === 1000) {
+    // Three Snails uses the level's shell, not the equipped weapon's ammo.
+    const target = ahead(p, 400, (m) => !shielded(p.field, m));
+    if (!target || p.field.zone(p.body.position, 'restricted')) return p.stats();
+    const amount = [0, 10, 25, 40][level];
+    if (!amount) return p.stats();
+    // Pay before a killing blow so a level-up never leaves the caller
+    // holding a reference to a stack from an earlier inventory snapshot.
+    if (reagent) remove(c, reagent, s.ItemCount ?? 1);
+    if (!infinite) c.mp -= s.CostMp ?? 0;
+    p.stats('mp');
+    const damage = cancels(target, false, now) ? 1 : amount;
+    p.field.broadcast({
+      type: 'strike',
+      id: c.id,
+      left: (p.body.stance & 1) === 1,
+      skill: id,
+      targets: [{ at: { ...target.position }, damage }],
+    });
+    damageMob(p, target, damage);
+    return;
+  } else if (id === 1005 && s.Lt && s.Rb) {
+    const origin = p.body.position;
+    for (const member of p.field.players.values()) {
+      const dx = member.body.position.x - origin.x,
+        dy = member.body.position.y - origin.y;
+      if (member.c.hp && dx >= s.Lt.X && dx <= s.Rb.X && dy >= s.Lt.Y && dy <= s.Rb.Y)
+        member.buffs.cast(id, level);
+    }
+  } else if (id === 2301002 && s.Hp) {
     const members = targets(p);
     for (const q of members) {
       const healed = Math.max(1, Math.floor((q.buffs.maxHp * s.Hp) / (100 * members.length)));
@@ -231,7 +267,10 @@ export function attackLimit(
     int = p.buffs.stat(c.int) + equipped(p, 'Intelligence');
   const accuracy =
     dex * 0.8 + luk * 0.5 + equipped(p, 'Accuracy') + p.buffs.value(16) + (skill?.MagicAttack ? int : 0);
-  const needed = (m.info.Avoidability ?? 0) * (1 + Math.max(0, m.info.Level - c.level) * 0.04);
+  const needed =
+    (m.info.Avoidability ?? 0) *
+    guardianFactor(m, 155) *
+    (1 + Math.max(0, m.info.Level - c.level) * 0.04);
   if (
     (p.blindUntil > p.channel.now() && p.channel.random() < 0.5) ||
     (needed > accuracy && p.channel.random() > accuracy / needed)
@@ -251,7 +290,9 @@ export function attackLimit(
   const passive = expert ?? learned(p, mastery[kind] ?? (c.job >= 120 ? 1200000 : 1100000));
   const magic = int + equipped(p, 'MagicAttack') + p.buffs.value(4);
   const taunted = (m.tauntUntil ?? 0) > p.channel.now() ? 1 + (m.taunt ?? 0) / 100 : 1;
-  const defense = (skill?.MagicAttack ? m.info.MagicDefense : m.info.WeaponDefense) ?? 0;
+  const defense =
+    ((skill?.MagicAttack ? m.info.MagicDefense : m.info.WeaponDefense) ?? 0) *
+    guardianFactor(m, skill?.MagicAttack ? 153 : 151);
   const base = skill?.MagicAttack
     ? ((magic * 1.2 + int * 0.5) * skill.MagicAttack) / 100
     : ((main * attack) / 100 + (passive?.Mastery ?? 0)) *
@@ -269,7 +310,7 @@ export function attackLimit(
     attr = m.info.ElementAttribute ?? '';
   const resistance = element && attr.includes(element) ? attr[attr.indexOf(element) + 1] : undefined;
   const factor = resistance === '1' ? 0 : resistance === '2' ? 0.5 : resistance === '3' ? 1.5 : 1;
-  if ((m.guardUntil ?? 0) > p.channel.now() && m.guard === (skill?.MagicAttack ? 141 : 140)) return 1;
+  if (cancels(m, !!skill?.MagicAttack, p.channel.now())) return 1;
   // A monster's defence power-up lets through only its share.
   const guarded = mobGuard(m, !!skill?.MagicAttack, p.channel.now());
   return Math.ceil(

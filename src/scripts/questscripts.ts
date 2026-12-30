@@ -2,8 +2,7 @@
 // endscript), in our own words. What each takes and gives follows the game:
 // Shanks's free crossing, Dr. Kim's and Mr. Ku's thanks, Bartos's lesson,
 // Athena's arrows and Garnox's dragon evolutions. Roger's Apple is in island.ts.
-// The Sand Crew quests (2124, 2126, 2127) lead to Nihal Desert, which v55's
-// client does not have, so the quest book never offers them.
+import { outpost } from '../game/outpost.ts';
 import { choose, confirm, say, type Script } from './dialogue.ts';
 import {
   finishQuest,
@@ -204,3 +203,33 @@ function dragons(again: boolean): (p: Player, q: QuestData) => Script {
 }
 questScripts.set('q8185e', dragons(false));
 questScripts.set('q8189e', dragons(true));
+
+// The supplied courier boxes have no scripted reward data. Consume one
+// at hand-in, and never grant a duplicate on a repeated answer.
+questScripts.set(
+  'q2127e',
+  (p) =>
+    function* () {
+      const q = p.data.quests.get(2127)!;
+      if (
+        !p.data.maps.has(outpost) ||
+        !(yield confirm('Travel to the desert caravan? You can return to Perion through its west gate.'))
+      )
+        return;
+      if (finishQuest(p, q)) p.warp(outpost);
+    },
+);
+for (const [quest, box, exp] of [
+  [2124, 4031619, 1500],
+  [2126, 4031624, 3000],
+] as const) {
+  questScripts.set(
+    'q' + quest + 'e',
+    (p, q) =>
+      function* () {
+        if (!(yield confirm('Deliver the sealed parcel for ' + exp + ' base EXP?'))) return;
+        if (finishQuest(p, q, undefined, true, { items: [{ id: box, count: -1 }], exp }))
+          yield say('The caravan is ready. Thank you for bringing our supplies.');
+      },
+  );
+}

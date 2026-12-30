@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Runtime } from './runtime.ts';
 import { point } from '../game/data.ts';
+import { scriptedDestinations } from '../game/portals.ts';
 import { privateMap } from '../game/instance.ts';
 import { terrain, walls } from '../game/terrain.ts';
 import type { Channel, Field } from '../game/field.ts';
@@ -27,7 +28,7 @@ function directory(runtime: Runtime) {
     mobs: list(d.mobs.keys(), d.names.Mobs),
     npcs: list(d.npcs.keys(), d.names.Npcs),
     tracks: [...new Set([...d.maps.values()].flatMap((m) => (m.Bgm ? [m.Bgm] : [])))].sort(),
-    reactors: !!runtime.client,
+    reactors: !!runtime.client || !!Object.keys(d.mechanics?.templates ?? {}).length,
   };
 }
 export type Directory = ReturnType<typeof directory>;
@@ -116,7 +117,7 @@ function snapshot(runtime: Runtime, ch: Channel, map: number, copy: string, refu
       detail:
         p.Script ??
         (data.maps.has(dest) ? name(data.names.Maps[dest], dest) + ' · ' + p.DestinationLabel : 'Entry'),
-      target: data.maps.has(dest) ? dest : undefined,
+      target: data.maps.has(dest) ? dest : scriptedDestinations(map, p.Script ?? '')[0],
     });
   }
   if (f)
@@ -152,7 +153,10 @@ function snapshot(runtime: Runtime, ch: Channel, map: number, copy: string, refu
     nodes,
     lines: terrain(info),
     walls: walls(info),
-    ladders: [...(runtime.client?.ladders(map) ?? []), ...(info.climbs ?? [])],
+    ladders: [
+      ...(runtime.client?.ladders(map) ?? runtime.data.mechanics?.maps[map]?.ladders ?? []),
+      ...(info.climbs ?? []),
+    ],
     zones: info.zones ?? [],
     track: info.music ?? info.Bgm,
     event: event?.maps.includes(map) ? event.title + ' · ' + ch.events.phase : '',

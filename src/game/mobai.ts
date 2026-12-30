@@ -8,6 +8,7 @@
 import type { Field, Mob } from './field.ts';
 import type { Player } from './player.ts';
 import type { MobAttack, MobSkill } from './data.ts';
+import { guardianFactor } from './guardian.ts';
 import { hurt } from './combat.ts';
 import { equipped } from './equipment.ts';
 
@@ -400,6 +401,7 @@ function blow(f: Field, m: Mob, q: Player, a: MobAttack, now: number) {
  */
 export function mobDamage(q: Player, m: Mob, base: number, magic: boolean) {
   const now = q.channel.now();
+  base *= guardianFactor(m, magic ? 152 : 150);
   const up = m.boosts?.get(magic ? 101 : 100);
   const attack = up && up.until > now ? (base * up.x) / 100 : base;
   const roll = attack * (0.85 + q.channel.random() * 0.15);
@@ -408,7 +410,16 @@ export function mobDamage(q: Player, m: Mob, base: number, magic: boolean) {
     : equipped(q, 'WeaponDefense') + q.buffs.value(2);
   return Math.max(1, Math.floor(roll - defence * 0.75));
 }
-/** The share of a player's blow a monster takes, with a defence power-up (its x, such as 85%) on. */
+export function carnivalMiss(p: Player, m: Mob) {
+  const accuracy = (m.info.Accuracy ?? 0) * guardianFactor(m, 154);
+  const dodge =
+    p.buffs.stat(p.c.dex) / 4 +
+    p.buffs.stat(p.c.luk) / 2 +
+    equipped(p, 'Avoidability') +
+    p.buffs.value(32);
+  return accuracy > 0 && dodge > 0 && p.channel.random() > accuracy / (accuracy + dodge);
+}
+
 export function mobGuard(m: Mob, magic: boolean, now: number) {
   const up = m.boosts?.get(magic ? 103 : 102);
   return up && up.until > now ? up.x / 100 : 1;
