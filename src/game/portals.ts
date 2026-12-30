@@ -4,8 +4,11 @@ import type { Player } from './player.ts';
 import { leaveBreeding } from './breeding.ts';
 import { leaveOffice } from '../scripts/carnival.ts';
 import { CaveOfLife, clocktowerGate, kerobensWatch } from './bosses.ts';
+import { publicRoutes } from './routes.ts';
+export { scriptedDestinations } from './routes.ts';
 
 export const portalScripts: Record<string, (p: Player) => boolean> = {
+  ...publicRoutes,
   tamepig_out2: leaveBreeding,
   mc_out: leaveOffice,
   Populatus00: clocktowerGate,
