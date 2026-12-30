@@ -5,8 +5,9 @@
 // guardians that strengthen a party's monsters until broken. Each field's own
 // data sets its monsters, curses, guardians, costs and times. Rules follow the
 // game of the v55 client's day; the code is our own.
-import { Field, type Mob } from './field.ts';
-import { ail, boost } from './mobai.ts';
+import { Field } from './field.ts';
+import { sentBy } from './guardian.ts';
+import { ail } from './mobai.ts';
 import type { CarnivalField, Portal, Spawn } from './data.ts';
 import type { Instance } from './instance.ts';
 import type { Player } from './player.ts';
@@ -30,6 +31,8 @@ export interface Lobby {
   room: number;
   players: Player[];
   party: number;
+  leader: Player;
+  challenge?: { leader: Player; players: Player[]; expires: number };
 }
 interface Score {
   cp: number;
@@ -53,10 +56,19 @@ export function rooms(channel: object) {
 export function room(p: Player, n: number) {
   const all = rooms(p.channel);
   const at = all.get(n);
-  if (at && !(at instanceof Carnival) && !at.players.some((q) => q.c.map === lobbyMap(n) && online(q))) {
+  if (at && !(at instanceof Carnival) && (!online(at.leader) || at.leader.c.map !== lobbyMap(n))) {
     all.delete(n);
     return undefined;
   }
+  if (
+    at &&
+    !(at instanceof Carnival) &&
+    at.challenge &&
+    (at.challenge.expires <= p.channel.now() ||
+      !online(at.challenge.leader) ||
+      at.challenge.leader.c.map !== office)
+  )
+    delete at.challenge;
   return at;
 }
 
@@ -80,25 +92,62 @@ function team(p: Player, n: number): Player[] | string {
 
 /**
  * Enter a room: an empty one takes the party to its lobby to wait; one with a
- * party waiting starts the match. Undefined when it worked, else why not.
+ * party waiting sends its leader a challenge. Undefined when it worked, else why not.
  */
 export function enterRoom(p: Player, n: number): string | undefined {
   if (n < 1 || n > 6) return 'There is no such room.';
   const at = room(p, n);
   if (at instanceof Carnival) return 'A match is on in that room. Please choose another.';
+  if (p.c.map !== office) return 'Visit the Carnival office first.';
   const group = team(p, n);
   if (typeof group === 'string') return group;
   const party = p.social.party(p)?.id ?? -p.c.id;
   if (!at) {
-    rooms(p.channel).set(n, { room: n, players: group, party });
+    rooms(p.channel).set(n, { room: n, players: group, party, leader: p });
     for (const q of group) q.warp(lobbyMap(n));
     return undefined;
   }
+  if (at.challenge) return 'The party is answering a challenge. Try again in a moment.';
   const waiting = at.players.filter((q) => online(q) && q.c.map === lobbyMap(n));
   if (!p.admin && waiting.length !== group.length)
     return `The party waiting in room ${n} has ${waiting.length}. Bring a party of the same size.`;
-  for (const q of waiting) q.notice(`${p.c.name}'s party has taken up your challenge!`);
-  new Carnival(p, n, waiting, group).start();
+  at.challenge = { leader: p, players: group, expires: p.channel.now() + 60000 };
+  for (const q of waiting)
+    q.notice(`${p.c.name}'s party challenges you! Your leader has a minute to answer at Spiegelmann.`);
+  for (const q of group) q.notice('Challenge sent. Stay together in the office for up to one minute.');
+  return undefined;
+}
+
+export function answerChallenge(
+  p: Player,
+  n: number,
+  request: NonNullable<Lobby['challenge']>,
+  accept: boolean,
+) {
+  const at = room(p, n);
+  if (!at || at instanceof Carnival || at.leader !== p || at.challenge !== request)
+    return 'This challenge is no longer open.';
+  delete at.challenge;
+  const rival = request.leader;
+  if (!accept) {
+    for (const q of request.players) q.notice('The other party declined your challenge.');
+    return undefined;
+  }
+  const waiting = team(p, n),
+    challengers = team(rival, n);
+  if (
+    typeof waiting === 'string' ||
+    typeof challengers === 'string' ||
+    waiting.length !== challengers.length ||
+    waiting.length !== request.players.length ||
+    challengers.some((q) => !request.players.includes(q) || !online(q)) ||
+    waiting.some((q) => !at.players.includes(q) || !online(q)) ||
+    rival.occupied
+  ) {
+    rival.notice('The parties changed or a member is busy. Please challenge again.');
+    return 'Both parties must still be together, free and the same size.';
+  }
+  new Carnival(p, n, waiting, challengers).start();
   return undefined;
 }
 /** The waiting party gives up its room and goes back to the office. */
@@ -106,6 +155,10 @@ export function leaveLobby(p: Player) {
   const n = Math.floor((p.c.map - 980000000) / 100);
   const at = rooms(p.channel).get(n);
   if (at && !(at instanceof Carnival) && at.players.includes(p)) {
+    if (p === at.leader) {
+      rooms(p.channel).delete(n);
+      for (const q of at.players) if (q !== p && online(q) && q.c.map === lobbyMap(n)) q.warp(office);
+    }
     at.players.splice(at.players.indexOf(p), 1);
     if (!at.players.length) rooms(p.channel).delete(n);
   }
@@ -124,6 +177,7 @@ export class Carnival implements Instance {
   readonly personal = new Map<number, Score>();
   /** The monsters each team sent, as the battle field's spawns. */
   readonly sent: [Set<Spawn>, Set<Spawn>] = [new Set(), new Set()];
+  private readonly effects = [new Map<number, number>(), new Map<number, number>()];
   /** Guardians standing, by reactor object id. */
   readonly guardians = new Map<number, Guardian>();
   private readonly fields = new Map<number, Field>();
@@ -220,7 +274,9 @@ export class Carnival implements Instance {
 
   // ---- What players buy with their points ----
   buy(p: Player, tab: number, index: number): string | undefined {
-    if (this.winner !== undefined) return 'The match is over.';
+    if (this.winner !== undefined || !this.active) return 'The match is over.';
+    if (this.teamOf(p) < 0 || !p.c.hp) return 'You must be an active player.';
+    if (tab !== 0 && tab !== 1 && tab !== 2) return 'No such purchase.';
     if (p.c.map !== battleMap(this.room)) return 'Return to the battle field first.';
     const t = this.teamOf(p);
     const data = this.channel.data.carnival;
@@ -249,6 +305,7 @@ export class Carnival implements Instance {
       };
       field.info.SpawnPoints.push(spawn);
       this.sent[t]!.add(spawn);
+      sentBy(spawn, this.effects[t]!);
       field.spawn(spawn);
       this.notice(
         `${p.c.name} (${teamNames[t]}) sent ${this.channel.data.names.Mobs[entry.Id] ?? 'a monster'}.`,
@@ -283,16 +340,27 @@ export class Carnival implements Instance {
     const spots = this.rules.GuardianSpots.map((s, i) => ({ ...s, i })).filter(
       (s) => !taken.has(s.i) && (!this.rules.Divided || s.Team === undefined || s.Team === t),
     );
-    const reactor = this.channel.reactorKind?.(
-      (t ? this.rules.ReactorBlue : this.rules.ReactorRed) ?? 9980000,
-    );
-    if (!spots.length || !reactor) return 'There is no room left for another guardian.';
+    const id = (t ? this.rules.ReactorBlue : this.rules.ReactorRed) ?? 9980000;
+    // Older headless extracts have no templates for dynamically placed guardians.
+    const reactor = this.channel.reactorKind?.(id) ?? {
+      path: `Reactor/${id}.img`,
+      states: [
+        { hit: 1, end: false, hitFrames: true },
+        { hit: 2, end: false, hitFrames: true },
+        { end: true, hitFrames: true },
+      ],
+      actions: [],
+    };
+    if (!spots.length) return 'There is no room left for another guardian.';
     if (!this.spend(p, guardian.Cost)) return `You need ${guardian.Cost} CP.`;
     const spot = spots[Math.floor(this.channel.random() * spots.length)]!;
     const r = field.reactors.add(
       { kind: reactor, x: spot.X, y: spot.Y, flip: false, layer: 0 },
       field.oid(),
     );
+    const skill = guardian.Skill!;
+    const amount = this.channel.data.mobSkills.get(skill)?.[guardian.Level ?? 1]?.ParameterA ?? 0;
+    this.effects[t]!.set(skill, amount);
     this.guardians.set(r.oid, { team: t, kind: kind!, spot: spot.i });
     this.notice(`${p.c.name} (${teamNames[t]}) placed ${guardian.Name}.`);
     return undefined;
@@ -311,11 +379,6 @@ export class Carnival implements Instance {
       } else ail(q, skill, level, now);
     }
   }
-  /** A team's monsters: those it sent. */
-  private teamOfMob(m: Mob) {
-    return this.sent[0].has(m.spawn) ? 0 : this.sent[1].has(m.spawn) ? 1 : -1;
-  }
-
   // ---- Instance ----
   tick(now: number) {
     if (!this.active) return;
@@ -336,25 +399,6 @@ export class Carnival implements Instance {
         q.notice(`You lost ${lost} CP for falling.`);
       }
     }
-    // Guardians keep their party's monsters strengthened while they stand.
-    const field = this.fields.get(battleMap(this.room));
-    if (field && this.guardians.size)
-      for (const m of field.mobs.values()) {
-        const t = this.teamOfMob(m);
-        if (t < 0) continue;
-        for (const g of this.guardians.values()) {
-          if (g.team !== t) continue;
-          const s = this.channel.data.carnival.Guardians[g.kind];
-          const skill = s?.Skill ?? 0;
-          const x = this.channel.data.mobSkills.get(skill)?.[s?.Level ?? 1]?.ParameterA ?? 0;
-          // Power, guard, magic and shield ups raise the matching attack or defence by x%.
-          if (skill >= 150 && skill <= 153) boost(m, skill - 50, 100 + x, now + 2000);
-          else if (skill === 140 || skill === 141) {
-            m.guard = skill;
-            m.guardUntil = now + 2000;
-          } else boost(m, skill, x, now + 2000);
-        }
-      }
     if (now >= this.deadline) this.judge(now);
   }
   /** Time is up: the party with more points earned wins; a draw plays on a while longer. */
@@ -415,6 +459,32 @@ export class Carnival implements Instance {
     }
     this.teams[0].length = this.teams[1].length = 0;
     this.close();
+  }
+  /** Apply the field's odds for the current points gap to Carnival items only. */
+  dropRate(p: Player) {
+    const t = this.teamOf(p);
+    if (t < 0 || this.solo) return;
+    const lead = this.scores[t]!.total - this.scores[1 - t]!.total;
+    const band = this.rules.Gaps.findLastIndex((gap) => Math.abs(lead) >= gap);
+    const odds = this.rules.Odds[band];
+    const side = lead > 0 ? 'win' : 'lose';
+    // Treat the last minute, including overtime, as the climax.
+    const climax = this.seconds <= 60 ? (this.rules.Climax ?? 1) : 1;
+    if (!odds && climax === 1) return;
+    return (item: number) => {
+      const info = this.channel.data.items.get(item);
+      const key =
+        item === mapleCoin
+          ? 'Coin'
+          : info?.CarnivalPoints
+            ? 'CP'
+            : info?.CarnivalCurse !== undefined
+              ? 'Nuff'
+              : item >= 2022157 && item <= 2022178
+                ? 'Recovery'
+                : undefined;
+      return key ? (odds?.[side + key] ?? 1) * climax : 1;
+    };
   }
   kill(p: Player, mob: number) {
     if (p.c.map !== battleMap(this.room)) return;
@@ -501,6 +571,8 @@ export class Carnival implements Instance {
   reactor(p: Player, field: Field, r: Reactor) {
     const g = this.guardians.get(r.oid);
     if (!g) return;
+    const skill = this.channel.data.carnival.Guardians[g.kind]?.Skill;
+    if (skill !== undefined) this.effects[g.team]!.delete(skill);
     this.guardians.delete(r.oid);
     field.reactors.remove(r.oid);
     const name = this.channel.data.carnival.Guardians[g.kind]?.Name ?? 'a guardian';

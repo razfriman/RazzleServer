@@ -1,3 +1,4 @@
+import { guardianFactor } from './guardian.ts';
 // How a map's monsters move, after the original client. Each monster stands or walks in a random direction
 // for a second or two at its own speed, turns at the ends of its platform and
 // at walls, hops if it can, flinches when hit and then follows its attacker.
@@ -124,12 +125,8 @@ export class Herd {
         b.act = 'stand';
         b.until = now + 600;
       }
-      let g = this.gaitOf(m.spawn.MapleId);
-      // Hamstring slows it to a share of its speed.
-      if ((m.slowUntil ?? 0) > now) {
-        const share = (m.slowness ?? 100) / 100;
-        g = { ...g, speed: g.speed * share, flySpeed: g.flySpeed * share };
-      }
+      const g = this.gaitOf(m.spawn.MapleId);
+      const slow = (m.slowUntil ?? 0) > now ? (m.slowness ?? 100) / 100 : 1;
       const frozen = (m.frozenUntil ?? 0) > now;
       // While it attacks or casts, it stands and faces its target, whatever hits it.
       const busy = m.busy && now < m.busy.still ? m.busy : undefined;
@@ -149,7 +146,7 @@ export class Herd {
       } else if (b.act === 'hit') {
         if (now >= b.until) this.decide(m, b, g, now);
       } else if (now >= b.until || this.chasing(m, now)) this.decide(m, b, g, now);
-      if (!frozen) this.move(m, b, g, dt);
+      if (!frozen) this.move(m, b, g, dt, slow * guardianFactor(m, 156));
       m.position = { x: Math.round(b.x), y: Math.round(b.y) };
       m.foothold = b.foothold;
       m.stance = actions[b.act] * 2 + (b.left ? 1 : 0);
@@ -226,10 +223,10 @@ export class Herd {
     b.until = now + this.between(1600, 2600);
   }
 
-  private move(m: Mob, b: Brain, g: Gait, dt: number) {
+  private move(m: Mob, b: Brain, g: Gait, dt: number, share: number) {
     const home = point(m.spawn.Position);
     const walking = b.act === 'move' || b.act === 'jump';
-    const speed = g.fly ? g.flySpeed : g.speed;
+    const speed = (g.fly ? g.flySpeed : g.speed) * share;
     let vx = walking ? (b.left ? -speed : speed) : 0;
     if (b.act === 'hit') {
       vx = b.vx;
