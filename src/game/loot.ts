@@ -83,11 +83,12 @@ export function rollLoot(
   mesoRate: number,
   random: Dice,
   wants: (quest: number, item: number) => boolean = () => false,
+  itemRate?: (item: number) => number,
 ) {
   const drops: { item: number; quantity: number }[] = [];
   for (const rule of table.get(mob) ?? []) {
     if (rule.quest && !wants(rule.quest, rule.item)) continue;
-    if (random() * rule.denominator >= rate) continue;
+    if (random() * rule.denominator >= rate * (itemRate?.(rule.item) ?? 1)) continue;
     const amount = rule.min + Math.floor(random() * (rule.max - rule.min + 1));
     const quantity = rule.item ? amount : Math.floor(amount * mesoRate);
     if (quantity > 0) drops.push({ item: rule.item, quantity });
@@ -99,6 +100,21 @@ export function rollLoot(
 // for the same source win. The remaining rewards use rates comparable with
 // other books from the same tiers of monsters.
 const supplemental: readonly [mob: number, item: number, denominator: number, quest?: number][] = [
+  // Wild encounters with no ordinary reward in the bundled table.
+  [6130201, 2000002, 12],
+  [6130201, 4006001, 40],
+  [8190001, 4000272, 3],
+  [8190001, 2020014, 30],
+  [9400559, 4000400, 8, 4953],
+  [9400559, 2000003, 15],
+  [9400564, 4006000, 30],
+  [9400564, 2000005, 75],
+  [9400554, 2000002, 15],
+  [9400555, 2000003, 15],
+  [9400553, 4006000, 40],
+  [9400572, 2020012, 35],
+  [9400572, 4006001, 25],
+  [8140555, 2020014, 40],
   [8150300, 2280000, 2000], // Red Wyvern
   [8150301, 2280011, 2000], // Blue Wyvern
   [8180000, 2290016, 100], // Manon

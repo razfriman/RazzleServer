@@ -33,9 +33,9 @@ interface Category {
   kind: string;
   rows: { name: string; key: string; id: number }[];
 }
-const index = new WeakMap<Data, Category[]>();
+const index = new WeakMap<Data['quests'], Category[]>();
 function content(d: Data) {
-  const cached = index.get(d);
+  const cached = index.get(d.quests);
   if (cached) return cached;
   function group(
     kind: string,
@@ -57,7 +57,7 @@ function content(d: Data) {
     group('Quest', d.quests.keys(), (id) => d.quests.get(id)?.name),
     group('Skill', d.skills.keys(), (id) => d.names.Skills[id]),
   ];
-  index.set(d, groups);
+  index.set(d.quests, groups);
   return groups;
 }
 

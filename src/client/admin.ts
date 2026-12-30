@@ -2,6 +2,7 @@
 // players, accounts, reports, the audit log and server settings. Everything
 // it shows comes from /admin/api, which only answers signed-in administrators.
 
+import { contentPage } from './content.ts';
 import { worldView } from './world.ts';
 import { installInspector } from './inspector.ts';
 interface Audit {
@@ -114,6 +115,7 @@ const svg = (path: string) => {
   return wrap.firstElementChild!;
 };
 const icons = {
+  content: '<path d="M4 4h16v16H4zM4 10h16M10 10v10"/>',
   world: '<path d="M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16m6-14v16"/>',
   overview:
     '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
@@ -215,6 +217,11 @@ function confirmButton(label: string, run: () => void, cls = 'btn danger small')
 // ---- Shell ----
 const sections = [
   { id: 'overview', label: 'Overview', blurb: 'How the server is doing right now.' },
+  {
+    id: 'content',
+    label: 'Game content',
+    blurb: 'Trace routes, inspect rewards and publish changes to the game.',
+  },
   { id: 'world', label: 'World explorer', blurb: 'Inspect live maps and edit the game world.' },
   { id: 'players', label: 'Players online', blurb: 'Everyone playing in every world.' },
   { id: 'accounts', label: 'Accounts', blurb: 'Find accounts, their characters and their roles.' },
@@ -304,6 +311,9 @@ function searchBox(placeholder: string, value: string, onInput: (v: string) => v
 
 // ---- Views ----
 const views: Record<Section, (view: HTMLElement) => Promise<void>> = {
+  async content(view) {
+    await contentPage(view, { api, h, toast, act });
+  },
   async world(view) {
     await worldView(view, {
       api,

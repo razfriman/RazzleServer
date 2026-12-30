@@ -127,6 +127,9 @@ export class Channel {
   readonly index: number;
   readonly data: Data;
   readonly loot: LootTable;
+  expBonus = 1;
+  dropBonus = 1;
+  readonly conversations = new Map<number, import('../scripts/dialogue.ts').Script>();
   readonly instances = new Set<Instance>();
   /** The game master event open on this channel, if any. */
   readonly events: EventHost = new EventHost(this);

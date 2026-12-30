@@ -294,6 +294,8 @@ class BrowserSession {
     if (!c) return this.error('That character is gone already.');
     if (c.name.toLowerCase() !== name.trim().toLowerCase())
       return this.error("Type the character's name to delete it.");
+    if (store.hasDelivery(id))
+      return this.error('Collect or return the gifts in Mail before deleting this character.');
     if (store.trading(id))
       return this.error(`Collect or take back what ${c.name} has at the Trading Post first.`);
     const left = this.runtime.channel(Id, 0)!.social.guilds.release(store, Id, id);
@@ -348,6 +350,8 @@ class BrowserSession {
     this.game = new Adventure(player, this.send, this.runtime.client);
     this.issue();
     player.join(baggage);
+    if (!baggage && store.mailCount(character.id))
+      player.notice('You have mail. Open Mail in the menu.');
     this.game.snapshot();
   }
   /** Move this player. */
@@ -396,12 +400,13 @@ export async function startBrowser(runtime: Runtime, port = runtime.config.WebPo
   if (portal) {
     add('/admin', 'web/admin.html', 'text/html; charset=utf-8');
     add('/physics.js', 'dist/client/physics.js', 'text/javascript');
-    for (const file of ['admin', 'world', 'inspector']) {
+    for (const file of ['admin', 'world', 'inspector', 'content']) {
       add('/' + file + '.css', 'web/' + file + '.css', 'text/css');
       add('/' + file + '.js', 'dist/client/' + file + '.js', 'text/javascript');
     }
   }
   add('/style.css', 'web/style.css', 'text/css');
+  add('/saltwind.svg', 'web/saltwind.svg', 'image/svg+xml');
   add('/woods.webp', 'web/woods.webp', 'image/webp');
   add(
     '/nunito.woff2',

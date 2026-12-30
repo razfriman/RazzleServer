@@ -73,7 +73,7 @@ export function questPet(p: Player, ids: readonly number[], tameness = 0) {
 }
 
 /** Quests v55 lists but cannot be played: the place they lead to is not in its client. */
-const missingContent = new Set([2127]);
+const desert = 260000000;
 
 export const startNpc = (q: QuestData) => q.check[0].npc;
 export const endNpc = (q: QuestData) => q.check[1].npc ?? q.check[0].npc;
@@ -108,7 +108,8 @@ function lookup(p: Pick<Player, 'data'>) {
     // is never offered; nor is one that leads where v55's client has no maps.
     const placed = new Set<number>();
     for (const m of p.data.maps.values()) for (const n of m.Npcs ?? []) placed.add(n.MapleId);
-    const closed = new Set(missingContent);
+    const closed = new Set<number>();
+    if (!p.data.maps.has(desert)) closed.add(2127);
     for (const q of all.values()) {
       const end = endNpc(q);
       if (end !== undefined && !placed.has(end) && !q.check[1].fieldEnter?.length) closed.add(q.id);

@@ -636,6 +636,11 @@ test('Guild quest is called off when too few of the guild join in strategy time'
 test('Amorian Challenge: both genders, the mirror, ropes, switches, gates and the Geist Balrog', async (t) => {
   const { players, channel, advance } = await team(t, 6, 45, apq.entrance);
   const [a, b] = players as [Player, Player];
+  const time = Date.now();
+  assert(a.store.engage(a.c.id, b.c.id));
+  const engagement = a.store.couple(a.c.id)!;
+  assert(a.store.reserveWedding(a.c.id, engagement.id, 680000110, time));
+  assert(a.store.marry(engagement.id, a.c, b.c, 680000110, time));
   // The fifth stage's seven gates, four hits each, as the client places them.
   const gateAt = [-8189, -6387, -4590, -901, 3596, 6300, 7198];
   channel.reactors = (map) =>
@@ -794,7 +799,10 @@ test('Amorian Challenge: both genders, the mirror, ropes, switches, gates and th
   a.act(() => a.selectNpc(amos));
   assert(pq.cleared.has(6) && pq.finished);
   a.act(() => a.selectNpc(amos));
-  assert(players.every((p) => p.c.map === apq.vault));
+  assert(players.slice(2).every((p) => p.c.map === apq.vault));
+  assert.equal(a.c.map, apq.couples);
+  assert.equal(b.c.map, apq.couples);
+  assert(a.field.reactors.list.size > 0);
   assert.equal(pq.seconds, 60);
   advance(61000);
   assert(players.every((p) => p.c.map === apq.exit && !p.instance));

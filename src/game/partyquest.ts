@@ -1,3 +1,4 @@
+import { questObjects } from './questobjects.ts';
 // Party quests: a party enters private copies of a set of maps for a limited
 // time, clears stages together and shares the rewards. One engine runs them
 // all; each quest adds its own rules for reactors, kills, portals and time.
@@ -220,6 +221,7 @@ export class PartyQuest implements Instance {
       const channel = this.leader.channel;
       f = new Field(channel, channel.data.maps.get(map)!, map);
       f.quest = this;
+      questObjects(f);
       this.fields.set(map, f);
     }
     return f;

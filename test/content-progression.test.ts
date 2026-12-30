@@ -114,7 +114,7 @@ test('the missing cache actors are placed once and the egg is required at the ne
     );
   assert.deepEqual(
     [...data.quests.keys()].filter((q) => unplayable(p, q)),
-    [2123, 2124, 2125, 2126, 2127],
+    [],
   );
   const q = data.quests.get(3706)!;
   p.c.quests[q.id] = 0;

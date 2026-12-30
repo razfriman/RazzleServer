@@ -45,6 +45,8 @@ test('the admin portal signs in administrators only and refuses other sites', as
 
   const anon = portal(host.port);
   assert.equal((await anon.call('/overview')).status, 401);
+  assert.equal((await anon.call('/content')).status, 401);
+  assert.equal((await anon.call('/content', {})).status, 401);
   const pleb = portal(host.port);
   const refused = await pleb.signIn('Pleb');
   assert.equal(refused.status, 401);
@@ -62,6 +64,8 @@ test('the admin portal signs in administrators only and refuses other sites', as
   assert.equal(signed.status, 200);
   assert.match(signed.set!, /HttpOnly; SameSite=Strict/);
   assert.equal((await chief.call('/me')).body.name, 'Chief');
+  assert.equal((await chief.call('/content?group=map&id=240010501')).body.kind, 'map');
+  assert.equal((await chief.call('/content', {})).status, 400);
   assert.equal(
     (await chief.call('/broadcast', { world: 0, text: 'hi' }, 'http://evil.example')).status,
     403,

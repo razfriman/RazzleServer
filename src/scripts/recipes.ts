@@ -2,6 +2,27 @@
 // grouped as each NPC's menu groups them. Facts gathered from the v40 game; see crafting.ts.
 export type Recipe = [item: number, made: number, materials: [number, number][], meso: number];
 export const recipes: Record<number, Recipe[][]> = {
+  // Mos in Leafre. These are local recipes for the cached level 110 weapons.
+  2080000: [
+    [1302059, 1312031, 1322052, 1402036, 1412026, 1422028, 1432038, 1442045],
+    [1332049, 1332050, 1472051, 1472052],
+    [1452044, 1462039],
+    [1382036],
+  ].map((ids) =>
+    ids.map((id): Recipe => [
+      id,
+      1,
+      [
+        [4000273, 50],
+        [4000268, 50],
+        [4000269, 50],
+        [4000270, 50],
+        [4011001, 10],
+        [4006000, 30],
+      ],
+      1500000,
+    ]),
+  ),
   1012002: [
     [
       [4003001, 1, [[4000003, 10]], 0],

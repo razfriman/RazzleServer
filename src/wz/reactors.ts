@@ -112,14 +112,20 @@ export function readReactorKind(archive: WzSource, path: string): ReactorKind | 
 }
 
 /** The reactors a map places: v55's reactor list, or v40's layer objects. */
-export function readReactors(archive: WzSource, map: Props): ReactorSpawn[] {
+export function readReactors(
+  archive: WzSource,
+  map: Props,
+  templates?: Record<string, ReactorKind>,
+): ReactorSpawn[] {
   const out: ReactorSpawn[] = [];
   const listed = node(map.get('reactor'));
   for (const k of listed ? numbered(listed) : []) {
     const o = node(listed!.get(k));
     const id = o && str(o, 'id');
     if (!o || !id) continue;
-    const kind = readReactorKind(archive, `Reactor/${id.padStart(7, '0')}.img`);
+    const key = String(Number(id));
+    const kind = templates?.[key] ?? readReactorKind(archive, `Reactor/${id.padStart(7, '0')}.img`);
+    if (templates && kind?.states.length) templates[key] = kind;
     const time = num(o, 'reactorTime');
     if (kind?.states.length)
       out.push({

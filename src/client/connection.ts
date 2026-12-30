@@ -10,6 +10,7 @@ import { Predictor } from './predict.ts';
 import { music, sfx } from './sound.ts';
 import { refreshDock } from './keyboard.ts';
 import { receiveRecords } from './market.ts';
+import { receiveAchievements } from './achievements.ts';
 import { receiveMail } from './mail.ts';
 import { openWindow, refreshWindows, signature, signatures, update } from './windows.ts';
 import { announce, clock, ticker } from './notices.ts';
@@ -85,6 +86,7 @@ function receive(msg: Message) {
       my.pending = undefined;
       reset();
       my.stats = undefined;
+      receiveAchievements();
       receiveMail();
       receiveRecords();
       my.roster = msg;
@@ -187,7 +189,7 @@ function receive(msg: Message) {
       scene.express(msg.id, faces[msg.face - 1]!);
       break;
     case 'petSays':
-      scene.petSays(msg.owner, msg.act, msg.text);
+      scene.petSays(msg.owner, msg.act, msg.text, msg.petId);
       break;
     case 'ship':
       scene.setShip(msg.docked);
@@ -256,6 +258,9 @@ function receive(msg: Message) {
         catalog: msg.catalog ?? my.cashData?.catalog,
       };
       refreshWindows('cash');
+      break;
+    case 'achievements':
+      receiveAchievements(msg.view);
       break;
     case 'mailbox':
       openWindow('mail');

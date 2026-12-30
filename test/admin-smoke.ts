@@ -32,6 +32,24 @@ try {
   await page.fill('#signin-password', 'testing');
   await page.click('#signin-form button');
   await page.locator('#nav').waitFor();
+  await page.getByRole('link', { name: 'Game content' }).click();
+  await page.getByRole('link', { name: 'Drop rules' }).click();
+  await page.getByLabel('Reason', { exact: true }).fill('Local smoke test');
+  await page.getByRole('button', { name: 'Review change' }).click();
+  await page.getByRole('button', { name: 'Confirm publication' }).click();
+  const withdraw = page.getByRole('button', { name: 'Withdraw' });
+  await withdraw.waitFor();
+  page.once('dialog', (d) => void d.accept('Undo smoke test'));
+  await withdraw.click();
+  await withdraw.waitFor({ state: 'detached' });
+  await page.getByRole('link', { name: 'Explore', exact: true }).click();
+  await page.getByPlaceholder('Name or ID').fill('240010501');
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  await page
+    .getByRole('link', { name: /Forest of the Priest/ })
+    .first()
+    .click();
+  await page.getByRole('button', { name: 'Find route' }).waitFor();
   await page.keyboard.press('Control+k');
   await page.getByRole('combobox', { name: 'Search the game' }).fill('player:Traveler');
   await page.getByRole('option', { name: /Traveler/ }).waitFor();

@@ -214,6 +214,7 @@ function* switches(p: Player, pq: PartyQuest) {
 
 /** Amos in the last three trials. */
 function laterAmos(p: Player): Script {
+  if (p.c.map === apq.couples) return vaultAmos();
   return function* () {
     const pq = isAmoria(p);
     if (!pq) return;
@@ -262,7 +263,16 @@ function laterAmos(p: Player): Script {
     if (stage === 6) {
       if (pq.cleared.has(6)) {
         if (pq.leader !== p) return void (yield say('Your leader will start the bonus stage.'));
-        pq.warpAll(apq.vault);
+        for (const member of pq.players) {
+          const pair = member.store.couple(member.c.id);
+          const together =
+            pair?.married &&
+            pq.players.some(
+              (other) => other !== member && (other.c.id === pair.first || other.c.id === pair.second),
+            );
+          pq.enter(member, together ? apq.couples : apq.vault);
+          member.flush();
+        }
         pq.setTime(60);
         pq.notice('Amos: My vault is yours for one minute. Break open as many boxes as you can!');
         return;

@@ -1,3 +1,6 @@
+import type { Mechanics } from '../wz/mechanics.ts';
+import { addOutpost } from './outpost.ts';
+import { restoreQuestNpcs } from './questsites.ts';
 import { translateQuests } from './questwords.ts';
 import type { QuestData } from './questdata.ts';
 import type { Catalogue } from '../wz/commodity.ts';
@@ -340,7 +343,7 @@ type Creation = Record<
   number[]
 > & { ForbiddenNames: string[] };
 
-export function loadData(folder: string) {
+export function loadData(folder: string, { supplementMaps = true } = {}) {
   function read<T>(file: string): T {
     return JSON.parse(readFileSync(join(folder, file + '.cache'), 'utf8'));
   }
@@ -383,7 +386,15 @@ export function loadData(folder: string) {
     ])
       if (items.has(id) && !luna.ShopItems.some((o) => o.MapleId === id))
         luna.ShopItems.push({ MapleId: id, Price: price });
+  const maps = table<MapInfo>('Maps');
+  const mobs = table<MobInfo>('Mobs');
+  // Archive comparisons use the unmodified map table.
+  if (supplementMaps) {
+    restoreQuestNpcs(maps, npcs);
+    addOutpost(maps, npcs, mobs, names.Maps);
+  }
   return {
+    mechanics: optional<Mechanics>('Mechanics'),
     styles:
       read<Record<'Skins' | 'MaleHairs' | 'FemaleHairs' | 'MaleFaces' | 'FemaleFaces', number[]>>(
         'AvailableStyles',
@@ -392,10 +403,10 @@ export function loadData(folder: string) {
       Faces: [],
       Hairs: [],
     },
-    maps: table<MapInfo>('Maps'),
+    maps,
     npcs,
     items,
-    mobs: table<MobInfo>('Mobs'),
+    mobs,
     mobSkills: table('MobSkills', mobSkills.Data),
     carnival: mobSkills.Carnival ?? { Curses: [], Guardians: [] },
     skills: table('Skills', skills.Data),

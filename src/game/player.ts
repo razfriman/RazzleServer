@@ -1,5 +1,11 @@
+import { excursion } from '../scripts/excursions.ts';
+import { specialRooms } from '../scripts/specialrooms.ts';
+import { petPark } from '../scripts/petpark.ts';
+import { consignment } from '../scripts/consignment.ts';
 import { townNpc } from '../scripts/towns.ts';
 import type { MobShow } from './mobai.ts';
+import { partyBoard } from './partyboard.ts';
+import { wedding, weddingHost, weddingVenue } from './wedding.ts';
 import { partyNpc } from '../scripts/partyquests.ts';
 import { zakum } from '../scripts/zakum.ts';
 import { crafting } from '../scripts/crafting.ts';
@@ -7,6 +13,7 @@ import { island } from '../scripts/island.ts';
 import '../scripts/questscripts.ts';
 import { gatherings } from '../scripts/gatherings.ts';
 import { aliases, labels, LiveSettings } from '../server/settings.ts';
+import { onDeath, renamePet } from './benefits.ts';
 import { shopCommand, expireItems } from './shop.ts';
 import { apGrowth, healthCap, recovery, skillRefusal, statCap } from './ability.ts';
 import { Companions } from './companions.ts';
@@ -14,12 +21,12 @@ import { tire } from './mounts.ts';
 import { portalScripts } from './portals.ts';
 import { type Instance, privateMap } from './instance.ts';
 import { specialNpc, recoverTrip, tickTravel } from './travel.ts';
-import { questScript, showQuests } from './quests.ts';
+import { manageQuest, questScript, showQuests } from './quests.ts';
 import { autoStart, enteredMap } from './questbook.ts';
 import type { Config } from '../config.ts';
 import type { Store } from '../server/store.ts';
 import type { Signal } from './signals.ts';
-import { Dialogue, type Context } from '../scripts/dialogue.ts';
+import { Dialogue, choose, type Script, type Context } from '../scripts/dialogue.ts';
 import { service } from '../scripts/services.ts';
 import { ownScript, resolveScript, scripts } from '../scripts/npcs.ts';
 import { maxMeso, type Character, type Item, type Stat, type Storage } from './character.ts';
@@ -199,6 +206,12 @@ export class Player {
       this.c.portal = 0;
       this.dirty = true;
     }
+    // Wedding invitations are session-bound. Re-enter through the desk.
+    if (weddingVenue(this.c.map)) {
+      this.c.map = 680000000;
+      this.c.portal = 0;
+      this.dirty = true;
+    }
     if (privateMap(this.c.map)) {
       this.c.map = 103000890;
       this.c.portal = 0;
@@ -298,6 +311,7 @@ export class Player {
         !!info.ProtectItem && this.c.items.some((i) => i.slot < 0 && i.id === info.ProtectItem);
       const drain = shielded ? 0 : (info.DecreaseHp ?? 0);
       this.c.hp = Math.max(0, this.c.hp - drain);
+      if (!this.c.hp) onDeath(this);
       this.stats('hp');
     }
     tire(this, now);
@@ -418,6 +432,10 @@ export class Player {
     };
     const own =
       scripts.get(ctx.npc) ??
+      consignment(this, ctx.npc) ??
+      petPark(this, ctx.npc) ??
+      specialRooms(this, ctx.npc) ??
+      weddingHost(this, ctx.npc) ??
       partyNpc(this, ctx.npc) ??
       townNpc(this, ctx.npc) ??
       zakum(this, ctx.script) ??
@@ -426,9 +444,18 @@ export class Player {
       gatherings(this, ctx.script) ??
       specialNpc(this, ctx.script) ??
       service(this, ctx.script) ??
+      excursion(this, ctx.npc) ??
       ownScript(ctx.npc, ctx.script);
+    const extra = this.channel.conversations.get(ctx.npc);
+    const talk: Script | undefined =
+      extra && own
+        ? function* (ctx) {
+            if (yield choose('How can I help?', ['Talk', 'Ask a question'])) yield* extra(ctx);
+            else yield* own(ctx);
+          }
+        : (extra ?? own);
     // The NPC's quests come first, with its own talk as a choice beside them.
-    const script = questScript(this, ctx.npc, own) ?? resolveScript(ctx.npc, ctx.script);
+    const script = questScript(this, ctx.npc, talk) ?? resolveScript(ctx.npc, ctx.script);
     this.dialogue = new Dialogue(ctx, script);
     this.advanceDialogue();
   }
@@ -484,6 +511,9 @@ export class Player {
       this.c.hp
     )
       return shopCommand(this, cmd, arg, count);
+    if (cmd === 'petname' && !this.busy && this.c.hp) return renamePet(this, arg);
+    if (cmd === 'abandon' || cmd === 'recover') return manageQuest(this, cmd, arg);
+    if (cmd === 'wedding') return wedding(this, arg, count);
     if (cmd === 'quests') return showQuests(this);
     if (cmd === 'rates' || ((cmd === 'settings' || cmd === 'set') && this.admin))
       return this.settingsCommand(cmd, text.slice(1).split(/\s+/).slice(1));
@@ -495,6 +525,7 @@ export class Player {
     if (cmd === 'reset' && this.admin) return this.notice(eventCommand(this.channel.events, 'stop'));
     if (cmd === 'leave' && this.instance) return this.leaveInstance();
     if (cmd === 'party' && arg === 'leave') return this.social.leaveParty(this);
+    if (cmd === 'party') return partyBoard(this, arg, count);
     if (cmd === 'town' && this.c.hp && !this.instance && !this.inTransit)
       this.warp(this.field.info.ReturnMapId ?? 0);
     else if (cmd === 'where')
@@ -520,7 +551,19 @@ export class Player {
         this.notice(this.instance ? 'Leave the party quest first: !leave.' : 'Cannot warp there.');
     } else {
       this.notice(
-        ['town', 'where', 'quests', 'rates', 'party leave', 'leave', 'help']
+        [
+          'town',
+          'where',
+          'quests',
+          'rates',
+          'wedding',
+          'abandon <id>',
+          'recover <id>',
+          'party list',
+          'party leave',
+          'leave',
+          'help',
+        ]
           .map((cmd) => prefix + cmd)
           .join('  '),
       );

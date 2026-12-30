@@ -1,3 +1,11 @@
+import { excursion } from '../src/scripts/excursions.ts';
+import { specialRooms } from '../src/scripts/specialrooms.ts';
+import { petPark } from '../src/scripts/petpark.ts';
+import { consignment } from '../src/scripts/consignment.ts';
+import { weddingHost } from '../src/game/wedding.ts';
+import { connections } from '../src/server/content.ts';
+import { closedQuests } from '../src/game/questbook.ts';
+import { loot } from './world.ts';
 import { zakum } from '../src/scripts/zakum.ts';
 import { crafting } from '../src/scripts/crafting.ts';
 import { island } from '../src/scripts/island.ts';
@@ -13,6 +21,19 @@ import { Player } from '../src/game/player.ts';
 import { Store } from '../src/server/store.ts';
 import { Channel } from '../src/game/field.ts';
 import { config, data, character } from './world.ts';
+const graph = connections(data);
+assert.deepEqual(graph.broken, [], 'Broken registered route');
+const unavailable = [...closedQuests(data)];
+assert.deepEqual(unavailable, [], 'Blocked quest dependencies or missing NPCs');
+const bookSources = new Set([...loot.values()].flatMap((rs) => rs.map((r) => r.item)));
+for (const q of data.quests.values())
+  for (const a of q.act)
+    for (const reward of a.items ?? []) if (reward.count > 0) bookSources.add(reward.id);
+for (const n of data.npcs.values()) for (const i of n.ShopItems) bookSources.add(i.MapleId);
+const missingBooks = [...data.items]
+  .filter(([id, i]) => i.Book && !bookSources.has(id))
+  .map(([id]) => id);
+assert.deepEqual(missingBooks, [], 'Book without an acquisition source');
 const placed = new Set<number>(),
   monsters = new Set<number>(),
   missing = new Set<number>();
@@ -81,6 +102,11 @@ for (const id of placed) {
     participants.has(id) ||
     scripts.has(id) ||
     scripts.has(key) ||
+    consignment(player, id) ||
+    petPark(player, id) ||
+    specialRooms(player, id) ||
+    weddingHost(player, id) ||
+    excursion(player, id) ||
     partyNpc(player, id) ||
     townNpc(player, id) ||
     key.startsWith('begin') ||
@@ -97,20 +123,20 @@ for (const id of placed) {
 store.close();
 // v55 placed many NPCs v40 lacked; they talk through the generic fallback until
 // they are scripted. The cap only goes down as scripts are written.
-const unscriptedCap = Number(process.env.RAZZLE_UNSCRIPTED_CAP ?? 68);
+const unscriptedCap = Number(process.env.RAZZLE_UNSCRIPTED_CAP ?? 4);
 assert(
   unhandled.length <= unscriptedCap,
   `${unhandled.length} NPCs without a script (cap ${unscriptedCap})`,
 );
-assert.deepEqual(
-  [...missing].filter((id) => id !== 800020100),
-  [],
-  'Unknown portal destinations',
-);
+assert.deepEqual([...missing], [], 'Unknown portal destinations');
 console.log(
   JSON.stringify(
     {
       maps: data.maps.size,
+      unavailable,
+      missingBooks,
+      noInboundRoute: [...data.maps.keys()].filter((i) => !graph.incoming.has(i)).length,
+      otherPortalScripts: new Set(graph.unknown.map((p) => p.script)).size,
       missingPortalDestinations: [...missing],
       monsters: monsters.size,
       items: data.items.size,
