@@ -1,4 +1,5 @@
 // Equipment and inventory, and what can be done with an item in them.
+import { petSprite } from './sprites.ts';
 import type { Stats } from '../browser/messages.ts';
 import { button, content, log, node, say } from './page.ts';
 import { clientButton, drawPortrait, frame, iconOf } from './parts.ts';
@@ -438,6 +439,10 @@ function drawPet(canvas: HTMLCanvasElement, pet: number, hat: number | undefined
     const y = canvas.height / k - 14;
     if (art.draw(c, body[0]!, 40, y, true) && (!worn?.[0] || art.draw(c, worn[0], 40, y, true))) return;
   }
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.clearRect(0, 0, canvas.width, canvas.height);
+  petSprite(c, pet, canvas.width / 2, canvas.height * 0.83, 10);
+  if (!art.available) return;
   if (attempt < 40) setTimeout(() => canvas.isConnected && drawPet(canvas, pet, hat, attempt + 1), 100);
 }
 

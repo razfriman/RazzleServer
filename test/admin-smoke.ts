@@ -129,6 +129,29 @@ try {
   }
   await page.waitForTimeout(300);
   assert.equal(avatar.field.info.climbs?.length, 2);
+  // The fallback world needs a visible lead pet even without WZ frames.
+  avatar.c.skills[8] = 1;
+  for (const id of [5000001, 5000000, 5000002]) {
+    assert(avatar.give(id, 1));
+    avatar.companions.toggle(avatar.c.items.find((i) => i.id === id)!);
+  }
+  avatar.stats();
+  avatar.flush();
+  await page.keyboard.press('q');
+  await page.getByRole('tab', { name: 'Pet', exact: true }).click();
+  await page.getByRole('button', { name: /Brown Kitty/ }).waitFor();
+  assert(
+    await page.locator('.w-equip canvas.portrait').evaluate((node) => {
+      const canvas = node as HTMLCanvasElement;
+      return canvas
+        .getContext('2d')!
+        .getImageData(0, 0, canvas.width, canvas.height)
+        .data.some((x) => x !== 0);
+    }),
+  );
+  await page.getByRole('button', { name: /Brown Kitty/ }).click();
+  await page.getByRole('button', { name: /★ Brown Kitty/ }).waitFor();
+  assert.equal(avatar.companions.petUid, avatar.c.items.find((i) => i.id === 5000000)?.uid);
   assert.equal(runtime.metrics.failures, 0);
   assert.deepEqual(errors, []);
   console.log('Browser smoke passed');

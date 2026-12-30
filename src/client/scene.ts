@@ -1,6 +1,6 @@
 import type { Actor, Companion, Frame, MapView, Point, ReactorView } from '../browser/messages.ts';
 import type { SnowballView } from '../game/gmevents.ts';
-import { hero, monster, treasure } from './sprites.ts';
+import { hero, monster, petSprite, treasure } from './sprites.ts';
 import * as art from './art.ts';
 import { figures, measure, words } from './kept.ts';
 import { fitWindow } from './screen.ts';
@@ -1054,6 +1054,7 @@ export class Scene {
     }
     if (frames?.length)
       art.animate(c, frames, loop ? now + m.id * 131 : Math.min(t, 1500), x, y, !m.left);
+    else if (m.kind === 'pet') petSprite(c, m.template, x, y, 2, m.left);
     // A pet's hat has a frame for each of the pet's, without their timing.
     if (m.kind === 'pet' && m.hat && frames?.length) {
       const hat = `Character/PetEquip/0${m.hat}.img/${m.template}/`;
