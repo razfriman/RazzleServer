@@ -1,3 +1,4 @@
+import { isPet } from '../client/benefits.ts';
 import type { Player } from './player.ts';
 import type { ItemInfo, Point, Skill } from './data.ts';
 import type { Line } from '../browser/messages.ts';
@@ -93,7 +94,7 @@ export class Companions {
   /** Call a pet out, or send the one that is out back to the bag. */
   toggle(item: Item) {
     const p = this.p;
-    if (!item.pet || !item.cash) return p.stats();
+    if (!isPet(item.id) || !item.pet || !item.cash) return p.stats();
     const same = item.uid === this.pet?.uid;
     this.pet = undefined;
     if (!same) {
@@ -214,6 +215,20 @@ export class Companions {
     }
     p.dirty = true;
     p.stats();
+    return true;
+  }
+  /** Premium snacks work for every pet, even one that is already full. */
+  treat() {
+    const pet = this.petItem()?.pet;
+    if (!pet || (pet.fullness === 100 && pet.closeness === 30000)) {
+      this.p.notice(
+        pet ? 'Your pet is already full and at maximum closeness.' : 'Call a pet out first.',
+      );
+      return false;
+    }
+    pet.fullness = 100;
+    this.grow(100);
+    this.p.notice(pet.name + ' enjoyed the treat!');
     return true;
   }
   /**

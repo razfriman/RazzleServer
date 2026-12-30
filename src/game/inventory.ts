@@ -1,3 +1,4 @@
+import { isPet, safetyCharm, treats } from '../client/benefits.ts';
 import { faceOf } from '../client/faces.ts';
 import { bagSize, newUid, tab, type Character, type Item } from './character.ts';
 import { permits, specials, type Data, type ItemInfo } from './data.ts';
@@ -32,7 +33,13 @@ export function grant(c: Character, data: Data, id: number, quantity: number, so
     quantity <= 0
   )
     return false;
-  const limit = tab(id) === 1 || ref.IsCash ? 1 : (ref.MaxPerStack ?? 1);
+  // Keep each pack together, never merging cash purchases with different expirations.
+  const limit =
+    id === safetyCharm || treats.has(id)
+      ? quantity
+      : tab(id) === 1 || ref.IsCash
+        ? 1
+        : (ref.MaxPerStack ?? 1);
   if (limit < 1 || limit > 32767) return false;
   const changes: { item: Item; amount: number }[] = [];
   for (const item of c.items) {
@@ -56,7 +63,7 @@ export function grant(c: Character, data: Data, id: number, quantity: number, so
   for (const { item, amount } of changes) {
     item.quantity += amount;
     if (c.items.includes(item)) continue;
-    if (tab(id) === 5)
+    if (isPet(id))
       item.pet ??= {
         level: 1,
         name: (data.names.Items[id] ?? 'Pet').slice(0, 13),

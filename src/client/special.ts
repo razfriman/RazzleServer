@@ -1,4 +1,5 @@
 // Items that need more than a click: megaphones, weather, teleport rocks and the like.
+import { nameTag } from './benefits.ts';
 import type { SpecialKind } from './cashitems.ts';
 import type { Item } from './bag.ts';
 import { isPermit, specialKind } from './cashitems.ts';
@@ -16,7 +17,7 @@ import { nameForm } from './panel.ts';
 
 // Teleport Rock and AP reset each open a small window; sacks of mesos and the
 // congratulatory song work at once. ----
-export let specialItem: { uid: number; id: number; kind: SpecialKind } | undefined;
+export let specialItem: { uid: number; id: number; kind: SpecialKind | 'nameTag' } | undefined;
 
 /** Use an item: cash items that need a choice open their window first. */
 export function useItem(item: Item | undefined) {
@@ -26,7 +27,7 @@ export function useItem(item: Item | undefined) {
   if (isGameSet(item.id)) return nameRoom(item.id);
   if (isScroll(item.id)) return scrollWindow(item);
   if (item.id === whiteScroll) return log('Use an upgrade scroll and tick the White Scroll there.');
-  const kind = specialKind(item.id);
+  const kind = item.id === nameTag ? 'nameTag' : specialKind(item.id);
   if (!kind) return send({ type: 'item', uid });
   if (kind === 'instant') return send({ type: 'special', uid });
   specialItem = { uid, id: item.id, kind };
@@ -160,6 +161,18 @@ function specialWindow() {
       node('small', 'A trip uses one rock. Saving and forgetting are free.', 'hint'),
       clientButton('Close', close, 'blue'),
     );
+  } else if (sp.kind === 'nameTag') {
+    const pet = my.stats?.items.find((i) => i.pet?.out)?.pet;
+    if (!pet) w.append(node('p', 'Call your pet out first.', 'hint'));
+    else
+      w.append(
+        node('p', 'Rename ' + pet.name + ' using 4–12 letters or numbers. This uses one tag.'),
+        nameForm('New pet name', 'Rename', (name) => {
+          send({ type: 'special', uid: sp.uid, name });
+          close();
+        }),
+      );
+    foot.append(clientButton('Cancel', close, 'blue'));
   } else if (sp.kind === 'reset') {
     const s = my.stats!;
     const keysAp = ['str', 'dex', 'int', 'luk'] as const;
