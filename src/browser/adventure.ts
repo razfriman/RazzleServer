@@ -155,18 +155,25 @@ export class Adventure {
   changed() {
     this.statsDirty = this.communityDirty = true;
   }
-  private field() {
+  private field(revision = false) {
     const { field, body, c, data, channel } = this.p;
     this.asked = false;
     this.forget();
     const lines = terrain(field.info);
-    // Ladders and ropes exist only in the client archive, not in the data cache.
-    const ladders = this.client?.ladders(c.map) ?? [];
+    const base = this.client?.ladders(c.map) ?? [];
+    const ladders = field.info.climbs ? base.concat(field.info.climbs) : base;
     const sides = walls(field.info);
+    const original = data.maps.get(c.map);
+    const overlay =
+      original && (original.Footholds !== field.info.Footholds || field.info.climbs)
+        ? { lines: terrain(original).length, walls: walls(original).length, ladders: base.length }
+        : undefined;
     this.motion = new Motion(lines, body.position, ladders, sides);
     this.since = 0;
     this.map = {
       type: 'field',
+      ...(overlay && { overlay }),
+      ...(field.info.music && { music: field.info.music }),
       id: c.map,
       name: data.names.Maps[c.map] ?? 'Field ' + c.map,
       channel: channel.index + 1,
@@ -188,7 +195,7 @@ export class Adventure {
           : { ...point(t.Position), name: t.Label, hidden: true as const },
       ),
     };
-    this.send(this.map);
+    this.send(revision ? { ...this.map, revision: true } : this.map);
   }
   /** The browser starts afresh, on a new map or connection: send everything again as it comes up. */
   private forget() {
@@ -196,7 +203,7 @@ export class Adventure {
     this.viewer.reset();
     // The browser forgets the reactors with each new map, even one entered again from inside it.
     this.reactorField = undefined;
-    this.lastOwn = '';
+    this.lastOwn = undefined;
     this.lastShip = undefined;
   }
   /** The connection dropped: stand still, and end what cannot wait for it to come back. */
@@ -247,6 +254,8 @@ export class Adventure {
     const { p } = this,
       { names } = p.data;
     switch (signal.type) {
+      case 'terrain':
+        return this.field(true);
       case 'entered':
         this.tune = '';
         this.weather = undefined;
@@ -267,7 +276,11 @@ export class Adventure {
         // An NPC that appeared after the map was drawn, as one a quest calls up.
         if (this.map?.id !== p.c.map) return;
         const npcs = this.npcList();
-        if (npcs.every((n) => this.map.npcs.some((old) => old.id === n.id))) return;
+        if (
+          npcs.length === this.map.npcs.length &&
+          npcs.every((n) => this.map.npcs.some((old) => old.id === n.id))
+        )
+          return;
         this.map.npcs = npcs;
         return this.send({ type: 'npcs', npcs });
       }
@@ -1203,7 +1216,15 @@ export class Adventure {
   private since = 0;
   /** Counts what moves the player that their browser cannot foresee: blows, and turning to face a target. */
   private pushes = 0;
-  private lastOwn = '';
+  private lastOwn?: {
+    reached: number;
+    dir: number;
+    vdir: number;
+    speed: number;
+    jumpPower: number;
+    holding: number;
+    pushes: number;
+  };
   private ownAt = 0;
   /** Why the player's keys may be ignored. */
   private holding() {
@@ -1220,14 +1241,28 @@ export class Adventure {
    * foresee happened, and twice a second while moving in case they part ways.
    */
   private own() {
-    const m = this.motion.save(),
-      holding = this.holding();
-    const key = [this.reached, m.dir, m.vdir, m.speed, m.jumpPower, holding, this.pushes].join();
-    const moving = m.vx || m.vy || (m.climb && m.vdir);
-    if (key === this.lastOwn && !(moving && this.since - this.ownAt >= TICKS / 2)) return;
-    this.lastOwn = key;
+    // The common case sends nothing. Avoid copying Motion and building a
+    // string signature for every connected player 30 times per second.
+    const m = this.motion,
+      holding = this.holding(),
+      last = this.lastOwn;
+    const { dir, vdir, speed, jumpPower } = m;
+    const moving = m.vx || m.vy || (m.climb && vdir);
+    if (
+      last &&
+      last.reached === this.reached &&
+      last.dir === dir &&
+      last.vdir === vdir &&
+      last.speed === speed &&
+      last.jumpPower === jumpPower &&
+      last.holding === holding &&
+      last.pushes === this.pushes &&
+      !(moving && this.since - this.ownAt >= TICKS / 2)
+    )
+      return;
+    this.lastOwn = { reached: this.reached, dir, vdir, speed, jumpPower, holding, pushes: this.pushes };
     this.ownAt = this.since;
-    const { x, y, vx, vy, floor, climb, dir, vdir, left, speed, jumpPower } = m;
+    const { x, y, vx, vy, floor, climb, left } = m.save();
     const own: OwnWire = [
       this.reached,
       this.since,

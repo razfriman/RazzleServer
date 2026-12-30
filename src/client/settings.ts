@@ -4,8 +4,9 @@ import { frame } from './parts.ts';
 import { setVolume, sfx, soundOn, toggle, volume } from './sound.ts';
 import { button, el, node } from './page.ts';
 import { refreshWindows, signature, signatures } from './windows.ts';
-import { desk, my } from './state.ts';
+import { desk, keymap, my } from './state.ts';
 import { uiScale } from './hud.ts';
+import { refreshDock } from './keyboard.ts';
 import { toggleMap } from './controls.ts';
 
 const artHelp: Record<art.ArtMode, string> = {
@@ -49,7 +50,13 @@ export function settingsWindow() {
     const box = node('input');
     box.type = 'checkbox';
     box.checked = on;
+    // Pointer clicks on a toggle should hand controls straight back to the
+    // game. A keyboard user keeps focus through the window refresh.
+    let pointer = false;
+    t.onpointerdown = () => (pointer = true);
+    box.onkeydown = () => (pointer = false);
     box.onchange = () => {
+      if (pointer) box.blur();
       flip();
       refreshWindows('settings');
     };
@@ -67,6 +74,7 @@ export function settingsWindow() {
     const b = button(label, () => {
       art.setArtMode(mode);
       // Item icons in open windows pick up the new art when redrawn.
+      refreshDock();
       refreshWindows(...desk.kinds());
     });
     b.setAttribute('aria-pressed', String(art.artMode() === mode));
@@ -98,6 +106,17 @@ export function settingsWindow() {
       switchRow('Sound', 'Music and effects from the game.', soundOn(), toggle),
       slider('Music', 'music'),
       slider('Effects', 'effects'),
+    ),
+    group(
+      'Controls',
+      switchRow(
+        'Jump on landing',
+        'Remember a jump pressed up to 110 ms before landing.',
+        keymap.bufferJumps,
+        () => {
+          keymap.bufferJumps = !keymap.bufferJumps;
+        },
+      ),
     ),
     group('Interface size', sizes),
     group('Art', artModes, node('p', artHelp[art.artMode()], 'hint')),

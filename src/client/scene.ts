@@ -5,7 +5,7 @@ import * as art from './art.ts';
 import { figures, measure, words } from './kept.ts';
 import { fitWindow } from './screen.ts';
 import { Sharpness } from './sharpness.ts';
-import { Turf } from './turf.ts';
+import { Turf, type Piece } from './turf.ts';
 import { music, sfx } from './sound.ts';
 import type { Minimap } from './minimap.ts';
 import { drawEmblem } from './emblem.ts';
@@ -319,6 +319,17 @@ function ledge(c: Pen, x: number, y: number, x2: number, y2: number, id: number)
 }
 // Drops take this long to fly out of a monster and rise this high above the line.
 type Mob = Frame['mobs'][number];
+// Consecutive wire frames share arrays until that group actually changes.
+function index<T extends { id: number }>(
+  items: T[],
+  previous: T[] | undefined,
+  prior: Map<number, T> | undefined,
+) {
+  if (items === previous && prior) return prior;
+  const entries = new Map<number, T>();
+  for (const item of items) entries.set(item.id, item);
+  return entries;
+}
 interface Snap {
   t: number;
   players: Map<number, Actor>;
@@ -401,6 +412,44 @@ function ground(line: MapView['lines'][number]) {
 }
 const dropFlight = 600,
   dropArc = 60;
+/** The original scenery has no pixels for platforms built in the editor. */
+function additions(field: MapView) {
+  const start = field.overlay;
+  if (!start) return;
+  const pieces: Piece[] = field.lines.slice(start.lines).map(ground);
+  function vertical(x: number, top: number, bottom: number, kind: 'rope' | 'ladder' | 'wall') {
+    pieces.push({
+      left: x - 14,
+      right: x + 14,
+      top,
+      bottom,
+      draw(c) {
+        const height = bottom - top;
+        const beam = (x: number, width: number) => {
+          c.fillStyle = '#55372a';
+          c.fillRect(x, top, width, height);
+          c.fillStyle = '#e0a45e';
+          c.fillRect(x + 1, top, width - 3, height);
+        };
+        if (kind === 'ladder') {
+          for (let y = top + 6; y < bottom - 4; y += 14) {
+            c.fillStyle = '#603923';
+            c.fillRect(x - 10, y, 20, 5);
+            c.fillStyle = '#efbf76';
+            c.fillRect(x - 10, y, 20, 3);
+          }
+          beam(x - 12, 5);
+          beam(x + 7, 5);
+        } else if (kind === 'rope') beam(x - 2, 5);
+        else beam(x - 6, 12);
+      },
+    });
+  }
+  for (const [x, y1, y2] of field.walls.slice(start.walls)) vertical(x, y1, y2, 'wall');
+  for (const l of field.ladders.slice(start.ladders))
+    vertical(l.x, l.y1, l.y2, l.rope ? 'rope' : 'ladder');
+  return new Turf(pieces);
+}
 interface MobState {
   x: number;
   y: number;
@@ -535,6 +584,7 @@ export class Scene {
   private scenery: ReturnType<typeof art.scenery> = [];
   private sceneryOf?: art.MapScene;
   private turf?: Turf;
+  private additions?: Turf;
   private sharpness = new Sharpness();
   private last = 0;
   private opened = 0;
@@ -606,10 +656,15 @@ export class Scene {
             vy: to.y - from.y,
           }
         : { p: to, x: to.x, y: to.y, vx: 0, vy: 0 };
+    const between = <T extends Point & { id: number }>(from: Map<number, T>, to: Map<number, T>) => {
+      const out = [];
+      for (const p of to.values()) out.push(at(p, from.get(p.id)));
+      return out;
+    };
     return {
-      players: [...B.players.values()].map((p) => at(p, A.players.get(p.id))),
-      mobs: [...B.mobs.values()].map((m) => at(m, A.mobs.get(m.id))),
-      companions: [...B.companions.values()].map((m) => at(m, A.companions.get(m.id))),
+      players: between(A.players, B.players),
+      mobs: between(A.mobs, B.mobs),
+      companions: between(A.companions, B.companions),
     };
   }
   open(field: MapView) {
@@ -617,7 +672,13 @@ export class Scene {
     this.minimap?.open(field);
     this.sharpness.rest();
     this.turf?.close();
-    this.turf = new Turf(field.lines.map(ground));
+    this.turf = new Turf(
+      (field.overlay ? field.lines.slice(0, field.overlay.lines) : field.lines).map(ground),
+    );
+    this.additions?.close();
+    this.additions = additions(field);
+    this.sceneryOf = undefined;
+    this.scenery = [];
     this.frame = undefined;
     this.camera = undefined;
     this.positions.clear();
@@ -661,11 +722,20 @@ export class Scene {
   }
   stop() {
     this.active = false;
+    this.turf?.close();
+    this.additions?.close();
+    this.turf = this.additions = undefined;
+    this.sceneryOf = undefined;
+    this.scenery = [];
+    this.frame = undefined;
+    this.snaps.length = 0;
     this.field = undefined;
     music(undefined);
   }
   update(frame: Frame) {
     const now = performance.now();
+    const previous = this.frame,
+      last = this.snaps.at(-1);
     this.frame = frame;
     const lag = now - frame.t;
     // Follow the fastest arrival, relax slowly for clock drift, and start over
@@ -678,38 +748,44 @@ export class Scene {
     this.jitter = late > this.jitter ? late : this.jitter + (late - this.jitter) * 0.004;
     const delay = Math.min(mostDelay, Math.max(leastDelay, tickMs + 8 + this.jitter));
     this.delay += (delay - this.delay) * (delay > this.delay ? 0.2 : 0.02);
-    this.snaps.push({
+    const snap = {
       t: frame.t,
-      players: new Map(frame.players.map((p) => [p.id, p])),
-      mobs: new Map(frame.mobs.map((m) => [m.id, m])),
-      companions: new Map(frame.companions.map((m) => [m.id, m])),
-    });
+      players: index(frame.players, previous?.players, last?.players),
+      mobs: index(frame.mobs, previous?.mobs, last?.mobs),
+      companions: index(frame.companions, previous?.companions, last?.companions),
+    };
+    this.snaps.push(snap);
     for (const m of frame.companions) {
       const was = this.acts.get(m.id);
       if (was?.act !== m.act) this.acts.set(m.id, { act: m.act, since: now });
     }
     for (const id of this.acts.keys())
-      if (!frame.companions.some((m) => m.id === id)) this.acts.delete(id);
+      if (!snap.companions.has(id)) {
+        this.acts.delete(id);
+        this.answers.delete(id);
+      }
     if (this.snaps.length > 12) this.snaps.shift();
     for (const id of this.positions.keys())
-      if (!frame.players.some((p) => p.id === id)) {
+      if (!snap.players.has(id)) {
+        this.expressions.delete(id);
+        this.balloons.delete(id);
         this.positions.delete(id);
         this.swings.delete(id);
       }
-    const present = new Set<number>();
-    let dropped = false;
-    for (const d of frame.drops) {
-      present.add(d.id);
-      if (!this.drops.has(d.id)) {
-        this.drops.set(d.id, { start: now, from: d.from });
-        dropped ||= !!d.from;
+    if (frame.drops !== previous?.drops) {
+      const present = new Set<number>();
+      let dropped = false;
+      for (const d of frame.drops) {
+        present.add(d.id);
+        if (!this.drops.has(d.id)) {
+          this.drops.set(d.id, { start: now, from: d.from });
+          dropped ||= !!d.from;
+        }
       }
+      if (dropped) sfx('Game/DropItem');
+      for (const id of this.drops.keys()) if (!present.has(id)) this.drops.delete(id);
     }
-    if (dropped) sfx('Game/DropItem');
-    for (const id of this.drops.keys()) if (!present.has(id)) this.drops.delete(id);
-    const seen = new Set<number>();
     for (const m of frame.mobs) {
-      seen.add(m.id);
       const prev = this.mobs.get(m.id);
       if (!prev) {
         this.mobs.set(m.id, {
@@ -741,7 +817,7 @@ export class Scene {
       prev.hp = m.hp;
     }
     for (const [id, m] of this.mobs)
-      if (!seen.has(id)) {
+      if (!snap.mobs.has(id)) {
         // A monster that was hurt before it vanished was defeated.
         if (now - m.hit < 3000) {
           this.dying.push({ ...m, start: now });
@@ -1171,14 +1247,11 @@ export class Scene {
       if (mine.p.act !== 'dead') mine.p = { ...mine.p, act: own.act, left: own.left };
     }
     const me = { ...mine.p, x: mine.x, y: mine.y };
-    this.minimap?.draw(
-      me,
-      view.players.filter((v) => v.p.id !== field.self),
-    );
+    this.minimap?.draw(me, view.players, mine);
     const s = art.scene(field.id);
     if (s && this.tune !== field.id) {
       this.tune = field.id;
-      music(s.bgm);
+      music(field.music ?? s.bgm);
     }
     const anchor = innerHeight < 510 ? 0.47 : 0.59;
     const center = (this.camera ??= { x: me.x, y: me.y });
@@ -1229,6 +1302,7 @@ export class Scene {
     const t = now - this.opened;
     if (s) {
       if (this.sceneryOf !== s) {
+        this.turf?.close();
         this.sceneryOf = s;
         this.scenery = art.scenery(s);
       }
@@ -1244,6 +1318,7 @@ export class Scene {
         if (p.left < w - ox && p.right > -ox && p.top < h - oy && p.bottom > -oy) p.draw(c, t);
       }
     } else this.turf!.draw(c, scale, ox, oy, cw, ch);
+    this.additions?.draw(c, scale, ox, oy, cw, ch);
     // Snowball: each lane's snowman, standing or fallen, and its giant ball, rolling.
     if (s?.snow && this.snow)
       this.snow.lanes.forEach((lane, i) => {
@@ -1266,23 +1341,22 @@ export class Scene {
         if (Math.hypot(p.x - me.x, p.y - me.y) < 90)
           label(ink, '↑', p.x, p.y - 100, '#633719', '#ffe17b');
       }
-    else
-      for (const { x, y, name, hidden } of field.portals) {
-        if (hidden) continue;
-        c.save();
-        c.translate(x, y - 29);
-        for (let i = 0; i < 3; i++) {
-          c.beginPath();
-          c.ellipse(0, 0, 16 + i * 5 + Math.sin(now / 280), 33 + i * 4, 0, 0, Math.PI * 2);
-          c.fillStyle = '#58eaff55';
-          c.fill();
-          c.strokeStyle = i === 1 ? 'white' : '#1960d8';
-          c.lineWidth = 2;
-          c.stroke();
-        }
-        c.restore();
-        label(ink, '↑ ' + name, x, y - 81);
+    for (const { x, y, name, hidden } of field.portals) {
+      if (hidden || (s && !name.startsWith('wm'))) continue;
+      c.save();
+      c.translate(x, y - 29);
+      for (let i = 0; i < 3; i++) {
+        c.beginPath();
+        c.ellipse(0, 0, 16 + i * 5 + Math.sin(now / 280), 33 + i * 4, 0, 0, Math.PI * 2);
+        c.fillStyle = '#58eaff55';
+        c.fill();
+        c.strokeStyle = i === 1 ? 'white' : '#1960d8';
+        c.lineWidth = 2;
+        c.stroke();
       }
+      c.restore();
+      label(ink, '↑ ' + name, x, y - 81);
+    }
     for (const r of this.reactors.values()) {
       if (r.x + ox < -260 || r.x + ox > w + 260 || r.y + oy < -260 || r.y + oy > h + 260) continue;
       // A struck reactor plays the hit animation of the state it left, then rests in its new state.

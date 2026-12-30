@@ -1,9 +1,9 @@
 // The connection: what arrives, and getting back after losing it.
 import type { Event as Message } from '../browser/messages.ts';
-import { desk, keymap, keys, ledger, lobby, macros, my, scene, weather, wire } from './state.ts';
+import { desk, keymap, ledger, lobby, macros, my, scene, weather, wire } from './state.ts';
 import { button, content, dialog, el, game, home, log, node, say } from './page.ts';
 import { lobbyRoster, quickPlay, signInAgain } from './title.ts';
-import { movement, reset, send } from './controls.ts';
+import { enteredField, reset, send } from './controls.ts';
 import { timers } from './hud.ts';
 import { close, panel } from './panel.ts';
 import { Predictor } from './predict.ts';
@@ -95,8 +95,10 @@ function receive(msg: Message) {
       }
       break;
     case 'field':
-      my.modal = '';
-      close();
+      if (!msg.revision) {
+        my.modal = '';
+        close();
+      }
       home.hidden = true;
       game.hidden = false;
       lobby.stop();
@@ -121,7 +123,8 @@ function receive(msg: Message) {
       }
       my.field = msg;
       scene.open(msg);
-      movement();
+      enteredField();
+      if (msg.revision) break;
       el('place').textContent = msg.name;
       el('channel').textContent = my.hello!.world + ' · Channel ' + msg.channel;
       const touch = matchMedia('(pointer:coarse)').matches;
@@ -138,16 +141,18 @@ function receive(msg: Message) {
         my.dead = me.act === 'dead';
         if (my.dead) sfx('Game/Tombstone');
       }
-      if (me && my.looks?.look !== me.look) {
+      if (me && my.looks?.look !== (me.look ?? '')) {
         my.looks = { look: me.look ?? '', style: me.style };
+        refreshDock();
         refreshWindows();
       }
       break;
     }
     case 'stats':
+      // Fetch art only when the learned skill list changes.
+      if (msg.skills !== my.stats?.skills)
+        for (const k of msg.skills) if (k.level) scene.prepareSkill(k.id);
       update(msg);
-      // Fetch learned skills' art ahead, so a first cast already shows it.
-      for (const k of msg.skills) if (k.level) scene.prepareSkill(k.id);
       break;
     case 'pickup':
       scene.pickup(msg.id, msg.by);
@@ -341,8 +346,7 @@ export function connect() {
     if (my.kicked) return offline(my.kicked);
     my.lostAt ||= Date.now();
     if (Date.now() - my.lostAt > giveUp) return offline('The server cannot be reached.');
-    keys.clear();
-    my.direction = my.vertical = 0;
+    reset();
     if (my.signedIn && my.modal !== 'offline') {
       desk.closeAll();
       panel('Connection lost', 'offline', false);

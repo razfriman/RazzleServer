@@ -9,7 +9,8 @@ import { refreshWindows } from './windows.ts';
 import { button, el, node, say } from './page.ts';
 import { clientButton, frame, iconOf, pngPath, skillPicture } from './parts.ts';
 import * as art from './art.ts';
-import { boundKeys, run } from './controls.ts';
+import { confirmThen } from './panel.ts';
+import { boundKeys, run, reset } from './controls.ts';
 import { timers } from './hud.ts';
 import { tabOf } from './bag.ts';
 
@@ -43,6 +44,7 @@ export function nameOf(b: Binding) {
 const faceName = (n: number) => faces[n - 1]!.replace(/^./, (l) => l.toUpperCase());
 
 function bound() {
+  reset();
   my.keyVersion++;
   refreshDock();
   refreshWindows();
@@ -51,9 +53,21 @@ function bound() {
 export function bind(code: string, b: Binding | undefined) {
   if (code in keyset.fixed)
     return say(keyset.label(code) + ' is kept for ' + (keyset.fixed[code] || 'the game') + '.');
-  keymap.set(code, b);
-  if (b) say(nameOf(b) + ' → ' + keyset.label(code));
-  bound();
+  if (!keyset.bindable(code)) return say('Choose another key.');
+  const old = keymap.get(code);
+  const owner = my.field?.self;
+  const apply = () => {
+    if (my.field?.self !== owner || old !== keymap.get(code)) return;
+    keymap.set(code, b);
+    if (b) say(nameOf(b) + ' → ' + keyset.label(code));
+    bound();
+  };
+  if (old && b && !keyset.same(old, b))
+    confirmThen(
+      'Replace ' + nameOf(old) + ' on ' + keyset.label(code) + ' with ' + nameOf(b) + '?',
+      apply,
+    );
+  else apply();
 }
 
 /** Wait for the next key press and bind it. */
@@ -96,14 +110,15 @@ function target(cap: HTMLElement, code: string) {
     const data = e.dataTransfer!.getData(dragType);
     if (!data) return;
     e.preventDefault();
+    if (!dragging) return;
     const { b, from } = JSON.parse(data) as { b: Binding; from?: string };
-    if (from === code) return;
+    if (from === code || !keyset.isBinding(b)) return;
     if (from) {
       // Moving a binding swaps it with whatever the key held.
-      const there = keymap.get(code);
-      if (!(from in keyset.fixed)) keymap.set(from, there);
-    }
-    bind(code, b);
+      keymap.set(from, keymap.get(code));
+      keymap.set(code, b);
+      bound();
+    } else bind(code, b);
   };
 }
 
@@ -197,12 +212,60 @@ function pickBinding(b: Binding) {
   refreshWindows('keys');
 }
 
+let pad = false;
+function exportLayout() {
+  const a = node('a');
+  const url = URL.createObjectURL(new Blob([keymap.serialize()], { type: 'application/json' }));
+  a.download = 'razzle-keys.json';
+  a.href = url;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function importLayout() {
+  const picker = node('input');
+  picker.type = 'file';
+  picker.accept = '.json';
+  const owner = my.field?.self;
+  picker.onchange = async () => {
+    const file = picker.files?.[0];
+    if (!file || file.size > 65536) return say('Choose a layout smaller than 64 KB.');
+    const text = await file.text().catch(() => '');
+    if (my.field?.self !== owner) return;
+    confirmThen('Replace this character’s keyboard and controller layout?', () => {
+      if (my.field?.self !== owner) return;
+      if (!keymap.restore(text)) return say('Invalid layout. Your current bindings are unchanged.');
+      keyPick = {};
+      bound();
+      say('Layout imported.');
+    });
+  };
+  picker.click();
+}
+
 // The Key setting window: a keyboard of caps over a palette of everything
 // that can be bound. Drag between them, or click one and then the other.
 export function keyWindow(s: Stats) {
   const w = frame('w-keys', 'Key setting');
+  const bar = node('div', '', 'key-tools');
+  for (const [i, title] of ['Keyboard', 'Controller'].entries()) {
+    const selected = pad === !!i;
+    const pick = clientButton(
+      title,
+      () => {
+        pad = !!i;
+        keyPick = {};
+        refreshWindows('keys');
+      },
+      selected ? 'orange' : 'blue',
+    );
+    pick.setAttribute('aria-pressed', String(selected));
+    bar.append(pick);
+  }
+  bar.append(clientButton('Import', importLayout, 'blue'), clientButton('Export', exportLayout, 'blue'));
   const board = node('div', '', 'board');
-  for (const row of keyset.layout) {
+  if (pad) board.append(node('b', 'Standard controller · Left stick uses the D-pad bindings.'));
+  for (const row of pad ? keyset.padLayout : keyset.layout) {
     const r = node('div', '', 'row');
     r.append(...row.map((code) => keyCap(code, 'board')));
     board.append(r);
@@ -217,11 +280,11 @@ export function keyWindow(s: Stats) {
     for (const [b, name, draw] of entries) {
       const chip = button('', () => pickBinding(b), 'chip');
       chip.classList.toggle('picked', !!keyPick.binding && keyset.same(keyPick.binding, b));
-      chip.classList.toggle('used', boundKeys(b).length > 0);
+      const keys = boundKeys(b);
+      chip.classList.toggle('used', keys.length > 0);
       const pic = node('span', '', 'pic');
       draw(pic);
       chip.append(pic, node('span', name, 'name'));
-      const keys = boundKeys(b);
       if (keys.length) chip.append(node('kbd', keys.join(' ')));
       chip.title = name + (keys.length ? ' · ' + keys.join(', ') : ' · not bound');
       carry(chip, b);
@@ -326,6 +389,6 @@ export function keyWindow(s: Stats) {
       'green',
     ),
   );
-  w.append(board, palette, foot);
+  w.append(bar, board, palette, foot);
   return w;
 }

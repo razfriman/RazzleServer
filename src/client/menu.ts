@@ -73,15 +73,15 @@ function channelPanel() {
 export function help() {
   panel('How to play');
   const rows: [string, string][] = [
-    ['← → / A D', 'Move'],
-    ['↑ / W', 'Portal, climb'],
+    ['← →', 'Move'],
+    ['↑', 'Portal, climb'],
     ['↓ + jump', 'Drop down'],
     ['Enter', 'Chat'],
     ['Esc', 'Close a window, or the menu'],
   ];
   // Controls and windows only: skills, items and macros are in Key setting.
   const seen = new Map<string, string[]>();
-  for (const row of keyset.layout.flat().concat('ControlRight', 'F1')) {
+  for (const row of keyset.layout.flat().concat(keyset.padLayout.flat())) {
     const b = keymap.get(row);
     if (!b || (b.t !== 'act' && b.t !== 'win')) continue;
     const name = nameOf(b);
@@ -162,13 +162,27 @@ dialog.addEventListener('keydown', (e) => {
     return;
   }
   const d = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.code];
-  const items = focusables().filter((b) => b.id !== 'close' && b.offsetParent);
-  if (!d || !items.length) return;
+  if (!d) return;
   e.preventDefault();
+  moveFocus(d);
+});
+
+function moveFocus(d: number) {
+  const items = focusables().filter((b) => b.id !== 'close' && b.offsetParent);
+  if (!items.length) return;
   const i = items.indexOf(document.activeElement as HTMLElement);
   const next = i < 0 ? (d > 0 ? 0 : items.length - 1) : (i + d + items.length) % items.length;
   items[next]!.focus();
-});
+}
+
+export function padDialog(button: number) {
+  if (button === 0) {
+    const active = document.activeElement;
+    if (active instanceof HTMLButtonElement && dialog.contains(active)) active.click();
+  } else if (button === 1 || button === 9) {
+    if (!el('close').hidden) close();
+  } else if (button >= 12) moveFocus(button % 2 ? 1 : -1);
+}
 
 dialog.oncancel = (e) => {
   e.preventDefault();

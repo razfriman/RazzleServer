@@ -62,6 +62,12 @@ export class Predictor {
   get last() {
     return this.n;
   }
+  /** Advance without sending an input while a jump waits for landing. */
+  falling(now: number) {
+    this.advance(now);
+    const m = this.motion;
+    return !!m && !this.hold && !m.floor && !m.climb && m.vy > 0;
+  }
   /** Take an input: its number to send, and whether it made the character leave the ground. */
   input(kind: MoveKind, dir: number, now: number) {
     this.advance(now);

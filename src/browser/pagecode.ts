@@ -21,7 +21,7 @@ export function readPage(folder = 'dist/client', web = 'web'): PageCode | undefi
   let html: string;
   try {
     for (const file of readdirSync(folder))
-      if (file.endsWith('.js') && file !== 'admin.js')
+      if (file.endsWith('.js') && !['admin.js', 'world.js', 'inspector.js'].includes(file))
         files.set(file, readFileSync(`${folder}/${file}`));
     files.set('boot.js', readFileSync(`${web}/boot.js`));
     files.set('style.css', readFileSync(`${web}/style.css`));

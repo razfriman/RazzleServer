@@ -113,11 +113,13 @@ class Known<Row extends [number, ...unknown[]], Info, Shown> {
   private readonly rows = new Map<number, Row>();
   private readonly infos = new Map<number, Info>();
   private readonly shown = new Map<number, Shown>();
+  private visible?: Shown[];
   private readonly make: (row: Row, info: Info) => Shown;
   constructor(make: (row: Row, info: Info) => Shown) {
     this.make = make;
   }
   clear() {
+    this.visible = undefined;
     this.rows.clear();
     this.infos.clear();
     this.shown.clear();
@@ -136,27 +138,32 @@ class Known<Row extends [number, ...unknown[]], Info, Shown> {
     }
     return out;
   }
-  apply(rows: Row[] = [], infos: Record<number, Info> = {}, gone: number[] = []) {
-    for (const id of gone) {
-      this.rows.delete(id);
-      this.infos.delete(id);
-      this.shown.delete(id);
-    }
-    const changed = new Set<number>();
+  apply(rows?: Row[], infos?: Record<number, Info>, gone?: number[]) {
+    if (!rows?.length && !infos && !gone?.length && this.visible) return this.visible;
+    if (gone)
+      for (const id of gone) {
+        this.rows.delete(id);
+        this.infos.delete(id);
+        this.shown.delete(id);
+      }
+    // A new entity usually brings both halves. Store the rows first and
+    // compose each changed entity once, preserving the original wire order.
+    if (rows) for (const row of rows) this.rows.set(row[0], row);
     for (const key in infos) {
-      this.infos.set(Number(key), infos[key]!);
-      changed.add(Number(key));
+      const id = Number(key);
+      const info = infos[id]!;
+      this.infos.set(id, info);
+      const row = this.rows.get(id);
+      if (row) this.shown.set(id, this.make(row, info));
     }
-    for (const row of rows) {
-      this.rows.set(row[0], row);
-      changed.add(row[0]);
-    }
-    for (const id of changed) {
-      const row = this.rows.get(id),
-        info = this.infos.get(id);
-      if (row && info) this.shown.set(id, this.make(row, info));
-    }
-    return [...this.shown.values()];
+    if (rows)
+      for (const row of rows) {
+        const id = row[0];
+        if (infos?.[id]) continue;
+        const info = this.infos.get(id);
+        if (info) this.shown.set(id, this.make(row, info));
+      }
+    return (this.visible = [...this.shown.values()]);
   }
 }
 const text = new TextDecoder();
@@ -164,12 +171,14 @@ export class Expander {
   private readonly players = new Known(player);
   private readonly mobs = new Known(mob);
   private readonly drops = new Map<number, Frame['drops'][number]>();
+  private visibleDrops: Frame['drops'] = [];
   private readonly companions = new Known(companion);
   /** Forget everything, as on entering a new field. */
   reset() {
     this.players.clear();
     this.mobs.clear();
     this.drops.clear();
+    this.visibleDrops = [];
     this.companions.clear();
   }
   /** A frame as sent, in numbers. Read each once, in order: the next builds on it. */
@@ -184,14 +193,17 @@ export class Expander {
     return { ...more, type: 'frame', t, p, m, c };
   }
   expand(w: FrameWire): Frame {
-    for (const id of w.dx ?? []) this.drops.delete(id);
-    for (const key in w.di) this.drops.set(Number(key), drop(Number(key), w.di[Number(key)]!));
+    if (w.dx || w.di) {
+      if (w.dx) for (const id of w.dx) this.drops.delete(id);
+      for (const key in w.di) this.drops.set(Number(key), drop(Number(key), w.di[Number(key)]!));
+      this.visibleDrops = [...this.drops.values()];
+    }
     return {
       type: 'frame',
       t: w.t,
       players: this.players.apply(w.p, w.pi, w.px),
       mobs: this.mobs.apply(w.m, w.mi, w.mx),
-      drops: [...this.drops.values()],
+      drops: this.visibleDrops,
       companions: this.companions.apply(w.c, w.ci, w.cx),
     };
   }

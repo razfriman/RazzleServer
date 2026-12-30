@@ -1,8 +1,10 @@
 // Moving and acting: keys, touch buttons and clicks on the world.
 import type { Action, Command } from '../browser/messages.ts';
 import type { MoveKind } from './predict.ts';
-import type { Binding } from './keys.ts';
-import { desk, keymap, keys, minimap, my, scene } from './state.ts';
+import type { ActKey, Binding } from './keys.ts';
+import { Input, padButtons } from './input.ts';
+import { timers } from './hud.ts';
+import { desk, keymap, minimap, my, scene } from './state.ts';
 import { sfx, tone } from './sound.ts';
 import { openWindow, refreshWindows } from './windows.ts';
 import { runMacro } from './macrowindow.ts';
@@ -12,7 +14,7 @@ import { useItem } from './special.ts';
 import { dialog, el, log, message, say } from './page.ts';
 import * as keyset from './keys.ts';
 import { bind, pendingName } from './keyboard.ts';
-import { menu } from './menu.ts';
+import { menu, padDialog } from './menu.ts';
 import { dropItem, itemDrag } from './bag.ts';
 import { playerMenu } from './friends.ts';
 
@@ -40,41 +42,75 @@ export function action(key: Action) {
   if (key === 'attack') tone(160, 0.08);
 }
 
-export function reset() {
-  keys.clear();
-  if (my.direction) {
-    my.direction = 0;
-    move('walk');
-  }
-  if (my.vertical) {
-    my.vertical = 0;
-    move('climb');
-  }
+const input = new Input({
+  move: movement,
+  run: perform,
+  cooldown: (id, now) => timers.remaining(id, now),
+  waiting: (ms) => say('Skill ready in ' + (ms / 1000).toFixed(1) + 's.'),
+  falling: (now) => keymap.bufferJumps && !!my.predictor?.falling(now),
+});
+let timer: number | undefined;
+function schedule() {
+  clearTimeout(timer);
+  const due = input.next;
+  if (due === Infinity) return;
+  timer = window.setTimeout(
+    () => {
+      input.tick(performance.now());
+      schedule();
+    },
+    Math.max(1, Math.min(2147483647, Math.ceil(due - performance.now()))),
+  );
 }
 
-export function movement() {
-  const next =
-    keys.has('ArrowLeft') || keys.has('KeyA') ? -1 : keys.has('ArrowRight') || keys.has('KeyD') ? 1 : 0;
+function press(source: string, b: Binding) {
+  if (!my.field || dialog.open || my.socket?.readyState !== WebSocket.OPEN) return;
+  input.press(source, b, performance.now());
+  schedule();
+}
+function release(source: string) {
+  input.release(source);
+  schedule();
+}
+/** Quick slot clicks and keyboard/pointer activations share the same timing. */
+export function run(b: Binding) {
+  press('click', b);
+  release('click');
+}
+
+export function reset() {
+  input.clear();
+  schedule();
+  movement();
+}
+
+/** Keep walking across a portal, but discard old buffered inputs. */
+export function enteredField() {
+  input.clear(true);
+  schedule();
+  movement();
+}
+
+function movement() {
+  const next = input.has('left') ? -1 : input.has('right') ? 1 : 0;
   if (next !== my.direction) {
     my.direction = next;
     move('walk', next);
   }
   // Up and down climb ladders and ropes from the client data.
-  const climb =
-    keys.has('ArrowUp') || keys.has('KeyW') ? -1 : keys.has('ArrowDown') || keys.has('KeyS') ? 1 : 0;
+  const climb = input.has('up') ? -1 : input.has('down') ? 1 : 0;
   if (climb !== my.vertical) {
     my.vertical = climb;
     move('climb', climb);
   }
 }
 
-const downward = () => keys.has('ArrowDown') || keys.has('KeyS');
-
-export function run(b: Binding) {
+function perform(b: Binding) {
   switch (b.t) {
     case 'act':
       if (b.k === 'map') return toggleMap();
-      return action(b.k === 'jump' && downward() ? 'drop' : b.k);
+      if (b.k === 'left' || b.k === 'right' || b.k === 'up' || b.k === 'down') return;
+      return action(b.k);
     case 'win':
       return openWindow(b.k, true);
     case 'skill':
@@ -117,16 +153,20 @@ export function boundKeys(b: Binding) {
   return [...new Set(keymap.keysFor((x) => keyset.same(x, b)).map(keyset.label))];
 }
 
+function assign(code: string) {
+  const b = my.pending;
+  my.pending = undefined;
+  if (code !== 'Escape') bind(code, b);
+  else say('Cancelled binding ' + pendingName + '.');
+  refreshWindows();
+}
+
 function keyDown(e: KeyboardEvent) {
   if (!my.field || e.metaKey) return;
   // After "Set key", the next key press takes the binding.
   if (my.pending) {
     e.preventDefault();
-    const b = my.pending;
-    my.pending = undefined;
-    if (e.code !== 'Escape') bind(e.code, b);
-    else say('Cancelled binding ' + pendingName + '.');
-    refreshWindows();
+    if (!e.repeat) assign(e.code);
     return;
   }
   if (document.activeElement === message) {
@@ -147,8 +187,6 @@ function keyDown(e: KeyboardEvent) {
     return;
   e.preventDefault();
   if (e.repeat) return;
-  keys.add(e.code);
-  movement();
   switch (e.code) {
     case 'Enter':
     case 'NumpadEnter':
@@ -159,20 +197,16 @@ function keyDown(e: KeyboardEvent) {
       if (target.closest('.fw')) target.blur();
       else if (!desk.closeTop()) menu();
       return;
-    case 'KeyW':
-    case 'ArrowUp':
-      action('portal');
-      return;
   }
-  const b = keymap.get(e.code);
-  if (b) run(b);
+  const arrow = Object.hasOwn(keyset.arrows, e.code) ? keyset.arrows[e.code] : undefined;
+  const b = arrow ? { t: 'act' as const, k: arrow } : keymap.get(e.code);
+  if (b) press(e.code, b);
 }
 
 window.addEventListener('keydown', keyDown);
 
 window.addEventListener('keyup', (e) => {
-  keys.delete(e.code);
-  movement();
+  release(e.code);
 });
 
 window.addEventListener('blur', reset);
@@ -183,20 +217,59 @@ window.addEventListener('blur', reset);
 // their binding) still get it.
 window.addEventListener('contextmenu', (e) => e.preventDefault(), { capture: true });
 
-// Held attack, pick-up and skill keys repeat, as in the client. Pick-up
-// repeats fastest, so walking over a floor of loot with it held takes it all.
-let repeatTick = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) reset();
+});
+document.addEventListener('focusin', (e) => {
+  if (e.target instanceof HTMLElement && e.target.closest('input, select, textarea, [contenteditable]'))
+    reset();
+});
 
-setInterval(() => {
-  repeatTick++;
-  for (const code of keys) {
-    const b = keymap.get(code);
-    if (!b) continue;
-    if (b.t === 'act' && b.k === 'loot') action('loot');
-    else if (b.t === 'act' && b.k === 'attack' && repeatTick % 2 === 0) action('attack');
-    else if (b.t === 'skill' && repeatTick % 4 === 0) run(b);
+// Poll only while a standard controller is connected. Keep tracking its edges
+// when a menu is open, so a held button cannot carry through to the field.
+let padFrame = 0;
+const pads = new Map<number, number>();
+function pollPads() {
+  padFrame = 0;
+  const all = navigator.getGamepads();
+  for (const pad of all) {
+    if (!pad || pad.mapping !== 'standard') continue;
+    const previous = pads.get(pad.index) ?? 0;
+    const buttons = padButtons(pad, previous);
+    pads.set(pad.index, buttons);
+    if (previous === buttons) continue;
+    const modal = dialog.open;
+    const binding = my.pending;
+    for (let i = 15; i >= 0; i--) {
+      const bit = 1 << i;
+      if (!((previous ^ buttons) & bit)) continue;
+      const code = 'Pad' + i;
+      const source = pad.index + ':' + code;
+      if (!(buttons & bit)) release(source);
+      else if (
+        document.hasFocus() &&
+        !document.activeElement?.closest('input, select, textarea, [contenteditable]')
+      ) {
+        if (modal) {
+          if (dialog.open) padDialog(i);
+        } else if (binding) {
+          if (my.pending) assign(code);
+        } else {
+          const b = keymap.get(code);
+          if (b) press(source, b);
+        }
+      }
+    }
   }
-}, 95);
+  if (pads.size) padFrame = requestAnimationFrame(pollPads);
+}
+window.addEventListener('gamepadconnected', () => {
+  if (!padFrame) padFrame = requestAnimationFrame(pollPads);
+});
+window.addEventListener('gamepaddisconnected', ({ gamepad }) => {
+  pads.delete(gamepad.index);
+  for (let i = 0; i < 16; i++) release(gamepad.index + ':Pad' + i);
+});
 
 // An item dragged out of the bag and let go over the field is dropped there.
 el('world').addEventListener('dragover', (e) => {
@@ -242,32 +315,16 @@ document.addEventListener('click', (e) => {
   }
 });
 
-for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-action]')) {
-  const key = btn.dataset.action as Action;
-  if (key === 'attack' || key === 'loot') {
-    const code = key === 'attack' ? 'KeyX' : 'KeyZ';
-    btn.onpointerdown = (e) => {
-      btn.setPointerCapture(e.pointerId);
-      keys.add(code);
-      action(key);
-    };
-    btn.onlostpointercapture = () => keys.delete(code);
-    btn.onclick = (e) => {
-      if (e.detail === 0) action(key);
-    };
-  } else btn.onclick = () => action(key);
-}
-
-for (const id of ['left', 'right']) {
-  const b = el(id),
-    key = id === 'left' ? 'ArrowLeft' : 'ArrowRight';
-  b.onpointerdown = (e) => {
-    b.setPointerCapture(e.pointerId);
-    keys.add(key);
-    movement();
+for (const btn of document.querySelectorAll<HTMLButtonElement>('#touch button')) {
+  const b: Binding = { t: 'act', k: (btn.dataset.action ?? btn.id) as ActKey };
+  btn.onpointerdown = (e) => {
+    if (e.button !== 0) return;
+    btn.setPointerCapture(e.pointerId);
+    press('pointer:' + e.pointerId, b);
   };
-  b.onlostpointercapture = () => {
-    keys.delete(key);
-    movement();
+  btn.onlostpointercapture = (e) => release('pointer:' + e.pointerId);
+  // Keyboard and assistive technology clicks have no pointer-down.
+  btn.onclick = (e) => {
+    if (e.detail === 0) run(b);
   };
 }

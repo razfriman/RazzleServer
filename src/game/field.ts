@@ -151,10 +151,12 @@ export class Channel {
     this.data = data;
     this.loot = loot;
   }
+  /** Only public fields receive edits. Instances continue to use the shipped definitions. */
+  readonly overrides = new Map<number, MapInfo>();
   field(id: number) {
     let f = this.fields.get(id);
     if (!f) {
-      const info = this.data.maps.get(id);
+      const info = this.overrides.get(id) ?? this.data.maps.get(id);
       if (!info) return;
       f = new Field(this, info, id);
       this.fields.set(id, f);
@@ -202,16 +204,16 @@ export class Field {
   /** Which of the map's spawn points may bring their monster back; all of them when unset. */
   allow?: (s: Spawn) => boolean;
   /** When a spawn point's monster comes back, at the world's spawn rate. */
-  private due(s: Spawn, died: number) {
+  due(s: Spawn, died: number) {
     const rate = this.channel.world.SpawnRate;
     return rate > 0 ? died + ((s.RespawnTime || 7) * 1000) / rate : Infinity;
   }
-  readonly info: MapInfo;
+  info: MapInfo;
   readonly channel: Channel;
   musicUntil = 0;
   weatherUntil = 0;
   emptySince: number;
-  private readonly herd: Herd;
+  private herd: Herd;
   private next = 100000;
   /** A fresh object id, for something placed in the field. */
   oid() {
@@ -227,7 +229,13 @@ export class Field {
     this.id = id;
     for (const n of info.Npcs) this.npcs.set(this.next++, n);
     for (const s of info.SpawnPoints) this.spawn(s);
-    this.herd = new Herd(
+    this.herd = this.makeHerd();
+    this.reactors = new Reactors(this, id >= 0 ? (channel.reactors?.(id) ?? []) : [], () => this.next++);
+    for (const spawn of info.additions ?? []) this.reactors.add(spawn, this.oid());
+  }
+  private makeHerd() {
+    const { info, channel } = this;
+    return new Herd(
       terrain(info),
       walls(info),
       (mob) => {
@@ -240,7 +248,39 @@ export class Field {
       },
       channel.random,
     );
-    this.reactors = new Reactors(this, id >= 0 ? (channel.reactors?.(id) ?? []) : [], () => this.next++);
+  }
+  /** Replace only the edited templates. Keep live HP, drops, quests and respawn clocks. */
+  revise(info: MapInfo) {
+    const old = this.info;
+    this.info = info;
+    for (const [id, n] of this.npcs)
+      if (old.Npcs.includes(n) && !info.Npcs.includes(n)) this.npcs.delete(id);
+    for (const n of info.Npcs) if (!old.Npcs.includes(n)) this.npcs.set(this.oid(), n);
+    for (const s of old.SpawnPoints)
+      if (!info.SpawnPoints.includes(s)) {
+        this.remove((m) => m.spawn === s);
+        this.waiting.delete(s);
+      }
+    for (const s of info.SpawnPoints) if (!old.SpawnPoints.includes(s)) this.spawn(s);
+    for (const [id, r] of this.reactors.list)
+      if (old.additions?.includes(r.spawn) && !info.additions?.includes(r.spawn))
+        this.reactors.remove(id);
+    for (const r of info.additions ?? [])
+      if (!old.additions?.includes(r)) this.reactors.add(r, this.oid());
+    if (info.Footholds !== old.Footholds) this.herd = this.makeHerd();
+    if (
+      info.Footholds !== old.Footholds ||
+      info.climbs !== old.climbs ||
+      info.Portals !== old.Portals ||
+      info.music !== old.music
+    )
+      this.broadcast({ type: 'terrain' });
+    else if (info.Npcs !== old.Npcs) this.broadcast({ type: 'npcs' });
+  }
+  zone(at: Point, kind: 'safe' | 'restricted') {
+    return this.info.zones?.some(
+      (z) => z.kind === kind && z.x <= at.x && at.x <= z.x2 && z.y <= at.y && at.y <= z.y2,
+    );
   }
   broadcast(signal: Signal, except?: Player) {
     for (const player of this.players.values()) if (player !== except) player.send(signal);

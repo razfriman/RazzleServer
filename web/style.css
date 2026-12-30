@@ -305,6 +305,7 @@ dialog .error {
   gap: 5px;
 }
 #touch button {
+  touch-action: none;
   padding: 6px;
   width: 61px;
   height: 67px;
@@ -2790,6 +2791,22 @@ body.binding .cap:not(.fixed) {
 .w.w-keys {
   width: 640px;
   padding-bottom: 0;
+}
+.w-keys .key-tools {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 7px;
+}
+.w-keys .key-tools button:nth-child(3) {
+  margin-left: auto;
+}
+.w-keys .board > b {
+  text-align: center;
+  color: #344662;
+  font-size: 12px;
+}
+.w-keys .cap[data-key^='Pad'] {
+  width: 62px;
 }
 .w-keys .board {
   display: grid;

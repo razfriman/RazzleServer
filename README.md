@@ -70,6 +70,8 @@ Administrators can use `!map 40000` (with a portal name to arrive there, as in `
 
 Open [the admin portal](http://127.0.0.1:3000/admin) and sign in with an administrator's game account. Other accounts are refused. It has:
 
+- **[World explorer and map editor](docs/world.md)** lets administrators inspect live maps, test terrain, schedule changes and reverse them by channel.
+- **[Player inspector and quick search](docs/inspector.md)** opens with Ctrl+K or ⌘K. Find a player, compare the live character with the last save, and review a support action before applying it.
 - **Overview**: players online, account and character totals, open reports, bans, uptime and memory, each world's rates, ticker and channels, and the latest administrator actions.
 - **Players online**: everyone playing in every world, with level, job, map and channel. Mute, kick or open their account from here.
 - **Accounts**: search by account or character name. An account shows when it joined and last signed in, its characters with level, job, map and mesos, and its bans and mutes. From there you can make it an administrator or remove the role, kick, mute, ban for a time or for good with a reason, lift bans and mutes, and set a new password. Role changes apply at once, even to a player in the game.

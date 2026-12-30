@@ -1,3 +1,4 @@
+import { ArtCache } from './cache.ts';
 import * as art from './art.ts';
 
 let ctx: AudioContext | undefined;
@@ -79,7 +80,7 @@ export function tone(frequency: number, duration = 0.09, delay = 0) {
 }
 
 // Decoded effects keyed by name. A missing sound resolves to null once.
-const buffers = new Map<string, Promise<AudioBuffer | null>>();
+const buffers = new ArtCache<Promise<AudioBuffer | null>>(256, 32 * 1024 * 1024);
 let effects: GainNode | undefined;
 /** Play a client sound effect such as "Weapon/swordL/Attack" or "Game/PickUpItem". */
 export function sfx(name: string | undefined) {
@@ -91,7 +92,12 @@ export function sfx(name: string | undefined) {
       .then((r) => (r.ok ? r.arrayBuffer() : null))
       .then((b) => (b ? audio.decodeAudioData(b) : null))
       .catch(() => null);
-    buffers.set(name, buffer);
+    const loading = buffer;
+    buffers.set(name, loading);
+    void loading.then((b) => {
+      if (b && buffers.get(name) === loading)
+        buffers.set(name, loading, b.length * b.numberOfChannels * 4);
+    });
   }
   void buffer.then((b) => {
     if (!b || !enabled) return;

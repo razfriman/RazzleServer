@@ -234,6 +234,7 @@ export const shielded = (field: Field, mob: Mob) =>
 export const horntail = 8810018;
 const horntailPart = (id: number) => id >= 8810002 && id <= 8810009;
 export function damageMob(p: Player, mob: Mob, total: number) {
+  if (p.field.zone(p.body.position, 'restricted')) return;
   if (total <= 0 || !p.field.mobs.has(mob.oid) || shielded(p.field, mob)) return;
   const dealt = Math.min(mob.hp, total);
   mob.damage.set(p.c.id, (mob.damage.get(p.c.id) ?? 0) + dealt);
@@ -274,7 +275,7 @@ export function touched(p: Player, m: Mob, amount: number) {
 export function hurt(p: Player, m: Mob, amount: number, knock = true, magic = false) {
   if (p.buffs.value(0x400) || !p.c.hp || p.invulnerable) return -1;
   const now = p.channel.now();
-  if (inSmoke(p, now)) return -1;
+  if (inSmoke(p, now) || p.field.zone(p.body.position, 'safe')) return -1;
   // A blinded monster's touch often misses.
   if ((m.blindUntil ?? 0) > now && p.channel.random() * 100 < (m.blindness ?? 0)) return miss(p, 'MISS');
   const own = (id: number) => p.data.skills.get(id)?.[p.c.skills[id] ?? 0];

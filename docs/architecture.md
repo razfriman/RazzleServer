@@ -87,3 +87,13 @@ A channel owns public fields by map ID and a separate set of [private instances]
 Buddy requests, reputation limits and account wallets have dedicated tables. Quest progress lives in the character's JSON column, and upgrades on the item's own row. A locker transfer commits inventory and wallet together. A gift commits both wallets together. Parties, invitations, messenger rooms and private fields are transient. Reconnecting from a saved private field sends the character to a public map.
 
 See [operations](operations.md) for backup, recovery and load tests.
+
+## Verifying frame performance and browser behavior
+
+Run `pnpm bench:frames` for a deterministic comparison on the same machine and Node version. It measures building one shared field and encoding updates for 64 viewers, then replays one viewer's packets through the browser decoder in Node. The field contains 60 monsters and 150 drops. Every eighth player and every fourth monster moves. Compare the median of repeated runs and check the total byte count. No graphics, sockets, AI or persistence run in this measurement. To study allocation pressure separately, use `node --trace-gc-nvp test/bench-frames.ts`. Cumulative allocations include setup and differ from retained memory.
+
+Rows are shared across viewers and frames while unchanged. The encoder replaces changed rows so a lagging viewer keeps an accurate baseline. The browser likewise treats expanded arrays as immutable, reusing an index when that group is unchanged. Cache entries for decoded sprites and audio are budgeted using estimated uncompressed bytes. Pack blobs use their compressed size. In-flight downloads, references from active scenes and the most recent oversized asset can exceed the cache budgets.
+
+Run `pnpm bench:scene` for three headless Chrome trials of frame expansion, scene updates, interpolation and position tracking for 90 players, 60 monsters and 150 drops. Each trial warms up for 1,000 updates and times 12,000 more. To interleave two already built revisions, use `node test/bench-scene.ts ../baseline/dist/client dist/client`. These times exclude rendering and do not measure FPS. Both browser tools respect `RAZZLE_CHROME`.
+
+Run `pnpm smoke:browser` with Chrome installed, or set `RAZZLE_CHROME` to a Chromium executable. This launches a local in-memory world, signs into the administrator portal, uses quick search, contacts a player, tests a map, publishes and reverses a temporary change, then creates and moves a guest. It uses the fallback artwork.
