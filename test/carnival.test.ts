@@ -326,3 +326,22 @@ test('Guardian effects follow sent spawns through respawn, stack independently a
   run.reactor(b, field, field.reactors.list.get(oid)!);
   assert(cancels(replacement, true, now()) && !cancels(replacement, false, now()));
 });
+
+test('Personal potions act on pickup and party cures lift only the specified ailments', async (t) => {
+  const { red, blue } = await teams(t);
+  const run = match(red, blue);
+  const a = red[0]!,
+    b = blue[0]!;
+  a.c.hp = 30;
+  const drop = a.field.drop(0, 0, a.body.position, 2022174, 1)!;
+  assert(drop);
+  assert(takeDrop(a, [...a.field.drops.values()].at(-1)!));
+  assert.equal(a.c.hp, 330);
+  assert.equal(held(a, 2022174), 0);
+  assert(run.picked(b, 2022165));
+  assert(red.every((q) => q.ailing(120)));
+  assert(run.picked(a, 2022178));
+  assert(!a.ailing(120) && red[1]!.ailing(120));
+  assert(run.picked(a, 2022163));
+  assert(red.every((q) => !q.ailing(120)));
+});

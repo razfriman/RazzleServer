@@ -320,12 +320,13 @@ export class Carnival implements Instance {
       if (!enemies.length) return 'There is no one on the other side to curse.';
       if (!this.spend(p, curse.Cost)) return `You need ${curse.Cost} CP.`;
       const name = curse.Name;
+      const party = curse.Target === 2;
       // A random curse picks one of the others.
       if (!curse.Skill) {
         kind = Math.floor(this.channel.random() * 8);
         curse = data.Curses[kind]!;
       }
-      this.curse(curse.Skill!, curse.Level ?? 1, curse.Target === 2, enemies, now);
+      this.curse(curse.Skill!, curse.Level ?? 1, party, enemies, now);
       this.notice(`${p.c.name} (${teamNames[t]}) used ${name}.`);
       return undefined;
     }
@@ -542,17 +543,21 @@ export class Carnival implements Instance {
       if (curse && enemies.length) {
         let use = curse;
         if (!use.Skill) use = this.channel.data.carnival.Curses[Math.floor(this.channel.random() * 8)]!;
-        this.curse(use.Skill!, use.Level ?? 1, use.Target === 2, enemies, this.channel.now());
+        this.curse(use.Skill!, use.Level ?? 1, curse.Target === 2, enemies, this.channel.now());
         this.notice(
           `${p.c.name} (${teamNames[t]}) used ${this.channel.data.names.Items[item] ?? curse.Name}: ${use.Name}.`,
         );
       }
       return true;
     }
-    if (info.Party) {
-      // A party potion heals everyone on the picker's side.
-      for (const q of this.teams[t]!) {
+    if (info.OnPickup && (info.Party || (item >= 2022174 && item <= 2022178))) {
+      // Both all-cure items clear the five ailments flagged in the item table.
+      for (const q of info.Party ? this.teams[t]! : [p]) {
         if (!q.c.hp || q.c.map !== p.c.map) continue;
+        if (item === 2022163 || item === 2022178) {
+          q.cure([125, 122, 120, 121, 124]);
+          continue;
+        }
         const hp =
           (info.CHealth ?? 0) + Math.floor((q.buffs.maxHp * (info.CHealthPercentage ?? 0)) / 100);
         const mp = (info.CMana ?? 0) + Math.floor((q.buffs.maxMp * (info.CManaPercentage ?? 0)) / 100);
