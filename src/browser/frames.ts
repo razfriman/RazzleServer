@@ -229,13 +229,13 @@ export function fieldFrame(field: Field, data: Data, stamp: number): FieldFrame 
     }
     drops.push(saved.entry);
   }
-  // A player has at most one pet, one summon and one door, so the owner's id
-  // and the kind make each one's id.
+  // Pets keep a stable key when their leader changes. Each player also
+  // has at most one summon, one stall and one door.
   const companions: Entry[] = [];
   for (const q of field.players.values())
     for (const v of q.companions.views())
       companions.push({
-        id: q.c.id * 4 + v.kind,
+        id: v.key ?? q.c.id * 4 + v.kind,
         x: v.x,
         y: v.y,
         row: [v.x, v.y, v.act, v.left ? 1 : 0],

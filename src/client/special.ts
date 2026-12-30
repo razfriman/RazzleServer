@@ -162,7 +162,7 @@ function specialWindow() {
       clientButton('Close', close, 'blue'),
     );
   } else if (sp.kind === 'nameTag') {
-    const pet = my.stats?.items.find((i) => i.pet?.out)?.pet;
+    const pet = my.stats?.items.find((i) => i.pet?.out && (i.pet.order ?? 1) === 1)?.pet;
     if (!pet) w.append(node('p', 'Call your pet out first.', 'hint'));
     else
       w.append(

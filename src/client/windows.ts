@@ -102,7 +102,7 @@ export function signature(kind: string) {
     case 'items':
       return JSON.stringify([s.items.filter((i) => i.slot > 0), s.meso, bagTab, my.pending]);
     case 'equip':
-      return JSON.stringify([s.items.filter((i) => i.slot < 0), look]);
+      return JSON.stringify([s.items.filter((i) => i.slot < 0 || i.pet?.out), look]);
     case 'stats': {
       const { skills: _, items: __, admin: ___, ...rest } = s;
       return JSON.stringify([rest, look, statDetail, crowd?.guild?.name]);

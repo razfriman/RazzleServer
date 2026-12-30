@@ -309,7 +309,10 @@ export function profileWindow() {
   row('Job', jobName(d.job));
   row('Fame', d.fame.toLocaleString());
   row('Guild', d.guild ?? 'None');
-  if (d.pet) row('Pet', `${d.pet.name} · Lv. ${d.pet.level}`);
+  if (d.pets)
+    for (const [i, pet] of d.pets.entries())
+      row(i ? 'Pet' : 'Lead pet', pet.name + ' · Lv. ' + pet.level);
+  else if (d.pet) row('Pet', `${d.pet.name} · Lv. ${d.pet.level}`);
   if (d.mount) row('Mount', `Lv. ${d.mount.level}`);
   cols.append(portrait, list);
   const { id } = d;

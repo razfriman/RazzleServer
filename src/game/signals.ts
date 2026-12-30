@@ -62,7 +62,7 @@ export type Signal =
   /** Someone pulled a face, by its number in client/faces.ts. */
   | { type: 'face'; id: number; face: number }
   /** A pet answered its owner. */
-  | { type: 'petSays'; owner: number; act: string; text: string }
+  | { type: 'petSays'; owner: number; petId?: number; act: string; text: string }
   /** Someone picked a drop up. */
   | { type: 'pickup'; id: number; by: number }
   | { type: 'rock'; result: RockResult }
