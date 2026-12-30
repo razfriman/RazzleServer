@@ -40,5 +40,10 @@ export const treats = new Set([
   5240000, 5240001, 5240002, 5240003, 5240004, 5240005, 5240006, 5240007, 5240008, 5240009, 5240010,
   5240012, 5240013, 5240015, 5240017, 5240020,
 ]);
+/** Timed clerk offers. Several serials share the same art but have different durations. */
+export const hiredMerchants = new Set([
+  5030000, 5030001, 5030002, 5030003, 5030004, 5030005, 5030006, 5030008, 5030010,
+]);
+export const merchantSlots = 10;
 export const isBenefit = (id: number) =>
-  cards.has(id) || id === safetyCharm || id === nameTag || treats.has(id);
+  hiredMerchants.has(id) || cards.has(id) || id === safetyCharm || id === nameTag || treats.has(id);

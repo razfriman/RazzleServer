@@ -1,6 +1,8 @@
 import {
   active,
   cards,
+  hiredMerchants,
+  merchantSlots,
   nameTag,
   safetyCharm,
   schedule,
@@ -14,6 +16,9 @@ import type { Player } from './player.ts';
 
 function heldNow(item: Item, now: number) {
   return item.cash && item.slot > 0 && (item.expires === undefined || item.expires > now);
+}
+export function extraListings(c: Character, now: number) {
+  return c.items.some((i) => hiredMerchants.has(i.id) && heldNow(i, now)) ? merchantSlots : 0;
 }
 /** One card per kind, independently of the channel's rate. Check the clock
  * at the kill, even before the next inventory expiration tick. */
@@ -78,6 +83,12 @@ export function renamePet(p: Player, name = '', uid?: number) {
 export function useBenefit(p: Player, item: Item) {
   const now = p.channel.now();
   if (!p.c.items.includes(item) || !heldNow(item, now)) return p.notice('This item is unavailable.');
+  if (hiredMerchants.has(item.id))
+    return p.notice(
+      'Hired merchant active. You have ' +
+        merchantSlots +
+        ' extra listings with Fredrick and the Trading Post. Multiple merchants do not stack.',
+    );
   const card = cards.get(item.id);
   if (card) {
     const expires = item.expires ? ' Expires ' + new Date(item.expires).toUTCString() + '.' : '';

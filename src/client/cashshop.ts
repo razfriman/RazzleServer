@@ -1,5 +1,5 @@
 // The Cash Shop.
-import { cards, schedule, treats } from './benefits.ts';
+import { cards, hiredMerchants, merchantSlots, schedule, treats } from './benefits.ts';
 import type { Stats } from '../browser/messages.ts';
 import { clientButton, frame } from './parts.ts';
 import { my } from './state.ts';
@@ -150,6 +150,7 @@ export function cashWindow(s: Stats) {
     note.append(node('b', `${p.cost.toLocaleString()} NX`, 'nx'));
     const card = cards.get(p.id);
     if (!card?.hours) note.append(' · ' + (p.days ? `${p.days} days` : 'Permanent'));
+    if (hiredMerchants.has(p.id)) note.append(' · +' + merchantSlots + ' Trading Post slots (once)');
     if (card) note.append(' · ' + schedule(card));
     if (treats.has(p.id)) note.append(' · All pets, +100 closeness');
     list.append(tradeRow(p.id, p.name + (p.count ? ` ×${p.count}` : ''), note, buy, give));
