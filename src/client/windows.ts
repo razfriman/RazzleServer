@@ -12,6 +12,7 @@ import { crowd, friendsTab, friendsWindow } from './friends.ts';
 import { messengerWindow } from './messenger.ts';
 import { guildTab, guildWindow, noticeEditing } from './guild.ts';
 import { cashWindow } from './cashshop.ts';
+import { achievementsWindow } from './achievements.ts';
 import { mailWindow } from './mail.ts';
 import { marketMode, marketWindow } from './market.ts';
 import { macroPick, macroWindow } from './macrowindow.ts';
@@ -52,6 +53,8 @@ function spec(kind: WinKey): Spec | undefined {
       return { build: () => guildWindow(), at: [0.3, 0.18] };
     case 'cash':
       return { build: () => cashWindow(my.stats!), at: [0.5, 0.3] };
+    case 'achievements':
+      return { build: achievementsWindow, at: [0.5, 0.25] };
     case 'mail':
       return { build: mailWindow, at: [0.5, 0.25] };
     case 'market':
@@ -75,6 +78,7 @@ export function openWindow(kind: WinKey, toggle = false) {
   if (!s) return kind === 'admin' && my.stats ? say('Only administrators can open that.') : undefined;
   if (toggle && desk.has(kind)) return desk.close(kind);
   if (kind === 'cash') send({ type: 'cash', op: 'open' });
+  if (kind === 'achievements') send({ type: 'achievements' });
   if (kind === 'mail') send({ type: 'mail', request: { op: 'open' } });
   if (kind === 'market') {
     send({ type: 'market', op: 'open' });

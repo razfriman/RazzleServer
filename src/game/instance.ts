@@ -1,3 +1,4 @@
+import { recordClear } from './achievements.ts';
 import { guildRules } from './guilds.ts';
 import { Field } from './field.ts';
 import type { Player } from './player.ts';
@@ -71,6 +72,7 @@ export class Kerning implements Instance {
   private players: Player[];
   private leader: Player;
   private active = true;
+  private readonly started: number;
   static start(p: Player) {
     const party = p.social.party(p);
     const group = p.social.nearby(p);
@@ -93,7 +95,8 @@ export class Kerning implements Instance {
   private constructor(leader: Player, players: Player[]) {
     this.players = players;
     this.leader = leader;
-    this.deadline = leader.channel.now() + 1800000;
+    this.started = leader.channel.now();
+    this.deadline = this.started + 1800000;
   }
   private next() {
     const channel = this.leader.channel;
@@ -162,7 +165,7 @@ export class Kerning implements Instance {
     for (const q of this.players) {
       award(q, [100, 200, 400, 800, 1500][this.stage]!);
       if (this.stage === 4) {
-        q.c.flags.kerning = (q.c.flags.kerning ?? 0) + 1;
+        recordClear(q, 'kerning', this.leader.channel.now() - this.started);
         if (!q.give(2000002, 10)) q.money(1500);
       }
     }

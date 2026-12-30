@@ -7049,3 +7049,23 @@ body.boss-bar #quiz-card {
 .w-mail .post-compose input:disabled {
   background: #e5ebf5;
 }
+
+/* Achievement collection and personal records. */
+.w.w-achievements {
+  width: 472px;
+}
+.w-achievements .pic {
+  color: #7082a4;
+  font-size: 21px;
+}
+.w-achievements .earned .pic {
+  color: #ad5b00;
+  background: #ffe4a0;
+}
+.w-achievements progress {
+  width: 112px;
+  accent-color: #4b7cc2;
+}
+.w-achievements .earned progress {
+  accent-color: #23805d;
+}

@@ -129,6 +129,7 @@ test('Henesys party quest: plant the seeds, protect the Moon Bunny, feed Growlie
   talk(a, 1012114);
   pick(a, 1);
   assert(players.every((p) => p.c.map === 910010100 && p.c.flags.pq_henesys === 1));
+  assert(players.every((p) => p.c.flags.best_pq_henesys === 6500));
   assert.equal(held(a, 4001101), 0);
   // Tommy takes the party to Pig Town; time running out there sends them to the shortcut.
   talk(a, 1012113);

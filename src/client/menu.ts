@@ -39,6 +39,7 @@ export function menu() {
     to('Skill macros', 'macros'),
     to('Trading Post', 'market'),
     to('Mail', 'mail'),
+    to('Achievements', 'achievements'),
     button('Return to town', () => {
       close();
       action('town');

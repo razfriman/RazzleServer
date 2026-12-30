@@ -106,7 +106,13 @@ test('Papulatus: a Ludibrium Medal opens the gate, and the crack calls him throu
   slay(p, 8500000);
   slay(p, 8500001);
   assert(find(p, Clocktower.papulatus));
+  assert.equal(p.c.flags.boss_papulatus, undefined);
+  clock.now += 12340;
   slay(p, Clocktower.papulatus);
+  pq.finish('boss');
+  assert.equal(p.c.flags.boss_papulatus, 1);
+  assert.equal(p.c.flags.best_boss_papulatus, 12340);
+  assert.equal(p.c.flags.pq_papulatus, undefined);
   assert.equal(find(p, Clocktower.papulatus), undefined);
   // The Machine Apparatus takes the party back out.
   clock.now += 1000;
@@ -203,6 +209,7 @@ test('Horntail: two heads break the seals, and his parts share one health that f
   for (const id of [8810009, 8810007, 8810008, 8810006, 8810005, 8810004, 8810002, 8810003]) slay(p, id);
   assert.equal(find(p, horntail), undefined);
   assert.equal(pq.state.won, 1);
+  assert.equal(p.c.flags.boss_horntail, 1);
   assert(p.field.drops.size > 0);
 });
 
