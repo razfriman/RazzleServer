@@ -116,6 +116,7 @@ gate(105090700, 's4rush', 910500100, trial(6110));
 gate(105090800, 's4berserk', 910500200, enterShrine);
 gate(101030104, 's4hitman', 910200000, trial(6201));
 gate(211040700, 's4iceeagle', 921100210, trial(6242, findAtSite(4001114)));
+gate(211042300, 'Zakum05', 211042400);
 gate(211042200, 's4firehawk', 921100200, trial(6240, findAtSite(4001113)));
 gate(240010700, 's4nest', 924000100, (p, to) => {
   const bird = active(p, 6241) ? 9300089 : active(p, 6243) ? 9300090 : undefined;

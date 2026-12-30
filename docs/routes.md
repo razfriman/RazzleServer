@@ -30,3 +30,11 @@ The Valley of the Antelope leads to the Forest of the Priest, where the four ins
 | A Piece of Will | Carta opens the Warped Dimension for one Miniature Pianus. |
 
 The seed price, allocation of the two forests, instant lift, shuttle, challenge timers and combat rules are server choices. If the archive has no matching interactive object for the eggs or note, the quest uses an arrival reward instead. Keep those quest items until hand-in. When no hatching object is present, arriving with the matching egg on the follow-up quest summons the bird.
+
+## Special rooms
+
+After #3229, start Dollhouse with Delv on Eos Tower's 100th floor. Olson opens a private ten-minute room for #3230. Strike the house with a different handle, pick up the pendulum, then hand it to Mark. An ordinary house sends you back to Olson. Mark can also end an attempt early. If the map extract lacks the quest reactors, the game places three houses on the starting platform with one randomly chosen target. The timer and fallback placement are local design choices. At level 33, Olson starts #3231 with a fresh pendulum.
+
+In the Cave of Life, the stump reports how many distinct crystal keys the party holds. It uses the same first-room gate as the portal, including its last-player and key restrictions. The Crystal of Roots still handles exits.
+
+The gate beside Adobis at the Door to Zakum leads to the altar entrance. Adobis there checks level 50 and completion of the three missions before admitting players to the altar. Anyone can return to the Door.

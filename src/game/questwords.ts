@@ -6,6 +6,16 @@ import type { QuestData } from './questdata.ts';
 type Patch = (q: QuestData) => void;
 
 const words = new Map<number, Patch>([
+  // The cache names Delv as the starter but omits the scripted turn-in.
+  // The journal directs the player through Olson to Mark in the secret room.
+  [
+    3230,
+    (q) => {
+      q.check[1] = { ...q.check[1], npc: 2040028, items: [[4031094, 1]], script: 'dollhouse' };
+      q.act[1] = { ...q.act[1], items: [{ id: 4031094, count: -1 }] };
+      q.say[1].stop = { item: ['Bring me the pendulum. Look for the house with a different handle.'] };
+    },
+  ],
   // The nest's original world interaction consumed the egg. The cached
   // quest omits that check, so require and consume it at hand-in instead.
   [
