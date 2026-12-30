@@ -76,7 +76,11 @@ export function openWindow(kind: WinKey, toggle = false) {
   if (toggle && desk.has(kind)) return desk.close(kind);
   if (kind === 'cash') send({ type: 'cash', op: 'open' });
   if (kind === 'mail') send({ type: 'mail', request: { op: 'open' } });
-  if (kind === 'market') send({ type: 'market', op: 'open' });
+  if (kind === 'market') {
+    send({ type: 'market', op: 'open' });
+    if (marketMode === 'sales' || marketMode === 'receipts' || marketMode === 'ranks')
+      send({ type: 'marketRecords', mode: marketMode });
+  }
   if (kind === 'messenger' && !crowd?.messenger) send({ type: 'messenger', op: 'open' });
   signatures.set(kind, signature(kind));
   desk.show(kind, s);

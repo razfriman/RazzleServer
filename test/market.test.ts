@@ -112,6 +112,25 @@ test(
     await ada.read('notice', (n) => n.text === 'Nothing to collect there.');
     await ada.read('market');
 
+    ada.send({ type: 'marketRecords', mode: 'sales', item: etc });
+    const prices = await ada.read('marketRecords');
+    assert(prices.mode === 'sales');
+    assert.equal(prices.rows.length, 1);
+    assert(!('buyer' in prices.rows[0]!));
+    assert(!('seller' in prices.rows[0]!));
+    bo.send({ type: 'marketRecords', mode: 'receipts' });
+    const receipts = await bo.read('marketRecords');
+    assert(receipts.mode === 'receipts');
+    assert.equal(receipts.rows[0]!.other, 'Adalyn');
+    assert.equal(receipts.rows[0]!.sale, false);
+    ada.send({ type: 'marketRecords', mode: 'ranks', family: 0 });
+    const ranks = await ada.read('marketRecords');
+    assert(ranks.mode === 'ranks');
+    assert.deepEqual(
+      ranks.rows.map((r) => r.name),
+      ['Adalyn', 'Bonnie'],
+    );
+
     // Unsold listings come back after a week.
     ada.send({ type: 'market', op: 'sell', uid: uid(seller(), etc), quantity: 2, price: 99 });
     view = await ada.read('market');

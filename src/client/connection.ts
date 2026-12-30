@@ -9,6 +9,7 @@ import { close, panel } from './panel.ts';
 import { Predictor } from './predict.ts';
 import { music, sfx } from './sound.ts';
 import { refreshDock } from './keyboard.ts';
+import { receiveRecords } from './market.ts';
 import { receiveMail } from './mail.ts';
 import { openWindow, refreshWindows, signature, signatures, update } from './windows.ts';
 import { announce, clock, ticker } from './notices.ts';
@@ -85,6 +86,7 @@ function receive(msg: Message) {
       reset();
       my.stats = undefined;
       receiveMail();
+      receiveRecords();
       my.roster = msg;
       el('log').replaceChildren();
       if (my.pendingCreate && msg.characters.length) {
@@ -260,6 +262,9 @@ function receive(msg: Message) {
       break;
     case 'mail':
       receiveMail(msg);
+      break;
+    case 'marketRecords':
+      receiveRecords(msg);
       break;
     case 'market':
       my.marketData = msg;

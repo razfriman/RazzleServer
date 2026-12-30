@@ -87,7 +87,7 @@ export function sell(p: Player, item: Item | undefined, quantity: number, price:
 /** Buy a listing. Returns why not, or nothing. */
 export function buy(p: Player, id: number) {
   const { c, data, store } = p;
-  const l = store.marketListing(id);
+  const l = store.marketListing(id, c.world);
   if (!l || l.status !== 'open' || l.expires <= now(p) || l.item.id === undefined)
     return 'That item has already sold.';
   if (l.seller === c.id) return 'That is your own listing. Take it back from My listings.';
@@ -110,7 +110,7 @@ export function buy(p: Player, id: number) {
 /** Collect a sale's mesos, or take back an unsold or returned item. Returns why not, or nothing. */
 export function settle(p: Player, id: number) {
   const { c, data, store } = p;
-  const l = store.marketListing(id);
+  const l = store.marketListing(id, c.world);
   if (!l || l.seller !== c.id || l.status === 'done') return 'Nothing to collect there.';
   const copy = structuredClone(c);
   if (l.status === 'sold') {

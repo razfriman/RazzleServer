@@ -10,7 +10,7 @@ import { settingKeys, type SettingsView } from '../server/settings.ts';
 import { moderationOps, type online } from '../game/moderation.ts';
 import type { cashView } from '../game/shop.ts';
 import { faces } from '../client/faces.ts';
-import type { AuditEntry, ReportEntry } from '../server/store.ts';
+import type { AuditEntry, ReportEntry, Store } from '../server/store.ts';
 
 export const creationKeys = [
   'Faces',
@@ -294,6 +294,12 @@ export const command = z.discriminatedUnion('type', [
         attachment: z.object({ uid, quantity: z.int().min(1).max(32767) }).optional(),
       }),
     ]),
+  }),
+  z.object({
+    type: z.literal('marketRecords'),
+    mode: z.enum(['sales', 'receipts', 'ranks']),
+    item: id.optional(),
+    family: z.int().min(0).max(4).optional(),
   }),
   // The Trading Post: browse a tab, sell from the bag, buy, and collect or take back.
   z.object({
@@ -819,6 +825,9 @@ export type Event =
   | ({ type: 'cash' } & ReturnType<typeof cashView>)
   | { type: 'mailbox' }
   | ({ type: 'mail'; sent?: boolean; error?: string } & ReturnType<typeof inbox>)
+  | { type: 'marketRecords'; mode: 'sales'; item?: number; rows: ReturnType<Store['prices']> }
+  | { type: 'marketRecords'; mode: 'receipts'; rows: ReturnType<Store['receipts']> }
+  | { type: 'marketRecords'; mode: 'ranks'; family?: number; rows: ReturnType<Store['playerRanks']> }
   | ({ type: 'market' } & ReturnType<typeof marketView>)
   | {
       type: 'moderation';
